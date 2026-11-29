@@ -4678,6 +4678,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     <div class="ctrls-sec">rig · looper <span class="ctrls-tag">keys</span></div>
     <div class="ctrls-grid">
       <div class="ctrl-row"><span class="ctrl-keys"><kbd>0</kbd><kbd>1</kbd><kbd>2</kbd></span><span class="ctrl-lbl">tuner (opens rig) / earth / metal</span></div>
+      <div class="ctrl-row"><span class="ctrl-keys"><kbd>`</kbd></span><span class="ctrl-lbl">solo boost on / off</span></div>
       <div class="ctrl-row"><span class="ctrl-keys"><kbd>G</kbd></span><span class="ctrl-lbl">rig panel show/hide · <kbd>⇧G</kbd> mini / full</span></div>
       <div class="ctrl-row"><span class="ctrl-keys"><kbd>4</kbd></span><span class="ctrl-lbl">loop play / stop</span></div>
       <div class="ctrl-row"><span class="ctrl-keys"><kbd>5</kbd><kbd>6</kbd></span><span class="ctrl-lbl">record start / stop</span></div>
@@ -5028,9 +5029,9 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
   </section>
   <section id="rig-drive" class="rig-subpanel" data-zone="drive" style="display:none">
     <div class="rig-subhead">
-      <button class="ctrl-btn rig-collapse" id="btn-rig-drive-collapse" title="Collapse / expand the drive pedals — earth (JFET soft clip) into metal (high-gain), each with its own noise gate built in">▾</button>
+      <button class="ctrl-btn rig-collapse" id="btn-rig-drive-collapse" title="Collapse / expand the drive pedals — earth (JFET soft clip) into metal (high-gain), each with its own noise gate built in, then the solo boost (stackable mid push · bloom · ep clean · saturate voices into the amp)">▾</button>
       <span class="sp-subtitle">drive</span>
-      <span class="rig-util-hint">earth · metal</span>
+      <span class="rig-util-hint">earth · metal · boost</span>
       <span class="rig-head-toggles" id="rig-drive-toggles"></span>
     </div>
     <div id="rig-drive-body" class="rig-zone-body"></div>

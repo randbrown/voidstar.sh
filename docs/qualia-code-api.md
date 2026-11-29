@@ -611,6 +611,8 @@ qualia.rig.stopAll()               // the header ■ — whole-rig stop: signal 
                                    // all loops + the freeze stack (+ closes a
                                    // running take)
 qualia.rig.toggle("delay")         // flip a pedalboard stage
+qualia.rig.toggle("boost")         // the solo switch; voices: boostMid ·
+                                   // boostBloom · boostEp · boostSat
 qualia.rig.param("reverb", "mix", .5)
 qualia.rig.tone("glassy steel")    // apply a saved tone preset (amp+eq+cab)
 qualia.rig.saveTone("glassy steel"); qualia.rig.tones()

@@ -9075,6 +9075,14 @@ export function initQualiaPage() {
     tuner:        () => looper.showTuner?.(),   // opens the rig first if it's hidden
     earth:        () => looper.toggleStripStage?.('earth'),
     metal:        () => looper.toggleStripStage?.('metal'),
+    // Solo boost — `solo` is the one-press macro (the boost stage's own toggle:
+    // arms its voices, lifts the rig + nudges delay); the four voice toggles
+    // pick which boosts stack while it's on (tether rig tab).
+    solo:         () => looper.toggleStripStage?.('boost'),
+    boostMid:     () => looper.toggleStripStage?.('boostMid'),
+    boostBloom:   () => looper.toggleStripStage?.('boostBloom'),
+    boostEp:      () => looper.toggleStripStage?.('boostEp'),
+    boostSat:     () => looper.toggleStripStage?.('boostSat'),
     rigPanel:     () => document.getElementById('btn-looper')?.click(),
     loopPlayStop: () => document.getElementById(looper.isPlaying?.() ? 'btn-looper-stop' : 'btn-looper-play')?.click(),
     // recStart / recStop are idempotent on purpose — the DOIO pad and MIDI map
@@ -9303,6 +9311,7 @@ export function initQualiaPage() {
     68: 'camSize',   69: 'camNext',     70: 'camMirror',    71: 'camRotate',
     72: 'qualePrev', 73: 'qualeNext',   74: 'phasePrev',    75: 'phaseNext',
     76: 'pause',     77: 'delayToggle', 78: 'reverbToggle', 79: 'blackout',
+    80: 'solo',      // past the 16-key grid — map a spare key/knob-push to it
   };
 
   window.addEventListener('keydown', (e) => {
@@ -9411,6 +9420,7 @@ export function initQualiaPage() {
       // ── Rig / looper performance hotkeys (Megalodon macro-pad friendly) ──
       case '1': padActions.earth(); break;                       // Earth drive on/off
       case '2': padActions.metal(); break;                       // Metal zone on/off
+      case '`': padActions.solo(); break;                        // Solo boost on/off
       case '3': {                                                 // Start/stop looper recording
         const recBtn = document.getElementById('btn-looper-record');
         if (recBtn) recBtn.click();
@@ -9852,6 +9862,13 @@ export function initQualiaPage() {
             // Rig strip + stage toggles — lights the tether's on/off pads.
             earthOn:    !!looper.isStripStageOn?.('earth'),
             metalOn:    !!looper.isStripStageOn?.('metal'),
+            // Solo boost + its stackable voices (voice pads light from their
+            // own toggles; the solo pad says whether any of them is sounding).
+            soloOn:       !!looper.isStripStageOn?.('boost'),
+            boostMidOn:   !!looper.isStripStageOn?.('boostMid'),
+            boostBloomOn: !!looper.isStripStageOn?.('boostBloom'),
+            boostEpOn:    !!looper.isStripStageOn?.('boostEp'),
+            boostSatOn:   !!looper.isStripStageOn?.('boostSat'),
             springOn:   !!looper.isStripStageOn?.('spring'),
             delayOn:    !!looper.isStripStageOn?.('delay'),
             reverbOn:   !!looper.isStripStageOn?.('reverb'),

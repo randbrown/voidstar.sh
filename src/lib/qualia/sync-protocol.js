@@ -54,6 +54,8 @@ export const CTL_ACTIONS = new Set([
   // rig drives + strip toggles
   'tuner', 'earth', 'metal', 'springToggle', 'delayToggle', 'reverbToggle',
   'compToggle',
+  // solo boost: the one-press macro + its individually-toggled voices
+  'solo', 'boostMid', 'boostBloom', 'boostEp', 'boostSat',
   // freeze stack (Frippertronics)
   'freeze', 'freezePop', 'freezeRegrab', 'freezeClear',
   // looper transport. `recToggle` is the tether's single rec button (arm /

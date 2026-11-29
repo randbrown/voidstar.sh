@@ -123,6 +123,28 @@ export const STRIP_DEFAULTS = {   // listed in chain order
   // so the noise floor is far higher: a higher threshold and a fast release,
   // which is also what the genre wants (tight, chugging cutoff).
   metalGate: { on: false, thresh: 0.28, release: 0.18 },
+  // Solo boost — a pre-amp boost block after the drives (and their gates),
+  // before the spring + amp, so it hits the NAM capture harder and the amp's
+  // own breakup does the work. `boost.on` is the SOLO switch (one key / pad):
+  // it arms the block's voices, lifts the strip output by `lift` dB and adds
+  // `delay` to the delay mix (an effective offset — the delay's own `mix` is
+  // never rewritten, so a solo can't leak into saved tones). The four voices
+  // below are sub-stages, each individually enabled, stacked in chain order
+  // mid → bloom → ep → sat; a voice only runs while its own toggle AND the
+  // solo switch are on. EP is on by default so the first press does something.
+  boost:      { on: false, lift: 1.5, delay: 0.1 },
+  // Tube Screamer-style mid push: a 720 Hz-high-passed clipped leg summed with
+  // the clean signal (the TS808 topology), then a tone low-pass.
+  boostMid:   { on: false, drive: 0.4, tone: 0.5, level: 0.5 },
+  // Baby Bloomer-voiced silicon boost (voiced by ear, not measured): tightened
+  // lows, a little low-mid body, a soft asymmetric transistor knee up top.
+  boostBloom: { on: false, gain: 0.4, body: 0.4 },
+  // EP Booster-style JFET clean boost: 0…+20 dB with bass / bright shelves (the
+  // real pedal's internal switches as knobs), clean until pushed hard.
+  boostEp:    { on: true,  gain: 0.4, bass: 0.3, bright: 0.3 },
+  // Reaper-style soft-knee saturation (the classic (1+k)x/(1+k|x|) shaper),
+  // with a parallel blend and an output level.
+  boostSat:   { on: false, amount: 0.4, mix: 1, level: 0.5 },
   // Pre-amp spring tank. `dwell` drives the spring's input (a Fender reverb
   // driver is a tube run hot, so hard picking splashes), `decay` is the tank's
   // low-mid RT60, `tone` the return's low-pass, `mix` the reverb knob.
@@ -161,6 +183,10 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
 // given rig's input level differs.
 const EARTH_OUT_TRIM = 0.12;   // -18.4 dB
 const METAL_OUT_TRIM = 0.35;   // -9.1 dB
+// Mid push output trim — the clipped leg is far hotter than the clean one at
+// any drive, so `level` at noon is pulled back to ~unity (see the measurement
+// note in docs/audio-engine.md; tune by ear like the drives).
+const BOOST_MID_TRIM = 0.5;
 
 // ── Latency bookkeeping ───────────────────────────────────────────────────
 // Two node types in this chain add REAL signal delay (group delay / lookahead),
@@ -175,6 +201,7 @@ const METAL_OUT_TRIM = 0.35;   // -9.1 dB
 // - DynamicsCompressor: Chromium runs a fixed ~6 ms lookahead pre-delay, even
 //   when "transparent" (ratio 1 / threshold 0) — hence the hard bypass below.
 const OS4X_LATENCY_FRAMES = 192;
+const OS2X_LATENCY_FRAMES = 96;    // one 2x stage — half the 4x pair
 const COMP_LOOKAHEAD_SEC  = 0.006;
 
 /** Estimated added latency (seconds) for one strip stage when enabled. */
@@ -183,6 +210,9 @@ export function stageLatencySeconds(stage, sampleRate = 48000) {
     case 'earth': return OS4X_LATENCY_FRAMES / sampleRate;        // 1 shaper
     case 'metal': return (2 * OS4X_LATENCY_FRAMES) / sampleRate;  // 2 cascaded shapers
     case 'comp':  return COMP_LOOKAHEAD_SEC;
+    // Solo boost voices: one 2x-oversampled shaper each (only while live).
+    case 'boostMid': case 'boostBloom': case 'boostEp': case 'boostSat':
+      return OS2X_LATENCY_FRAMES / sampleRate;
     default:      return 0;
   }
 }
@@ -307,6 +337,50 @@ function makeMetalCurve(amount) {
   return c;
 }
 
+// ── Solo boost curves ─────────────────────────────────────────────────────
+// A WaveShaper clamps its input to [-1, 1], and a clean boost has to pass up to
+// +20 dB without hard-clipping at 0 dBFS. So the boost shapers run in a scaled
+// domain: the curve spans ±BOOST_HEADROOM of real signal (pre-gain ÷H, curve
+// f(xH)/H, post-gain ×H), which keeps the transfer exactly f(x) up to +12 dB
+// over full scale. Each f has unity small-signal slope, so a quiet note passes
+// at the voice's gain and only the peaks round off.
+const BOOST_HEADROOM = 4;
+function makeScaledCurve(fn, n = 4096) {
+  const c = new Float32Array(n), H = BOOST_HEADROOM;
+  for (let i = 0; i < n; i++) c[i] = fn(((i / (n - 1)) * 2 - 1) * H) / H;
+  return c;
+}
+// Biased tanh with unity slope at 0 and no DC at rest: the bias makes the two
+// half-waves round off at different levels (even harmonics — the JFET /
+// single-transistor character). `k` sets how early the knee comes.
+function asymTanh(k, b) {
+  const off = Math.tanh(k * b);
+  const slope = k * (1 - off * off);
+  return (x) => (Math.tanh(k * (x + b)) - off) / slope;
+}
+// EP: a JFET with lots of headroom — linear until well past full scale.
+const BOOST_EP_CURVE    = makeScaledCurve(asymTanh(0.55, 0.15));
+// Bloom: a silicon transistor stage that rounds off sooner and more lopsided.
+const BOOST_BLOOM_CURVE = makeScaledCurve(asymTanh(0.9, 0.25));
+// Mid push: symmetric diode clipping (TS clipping diodes in the feedback loop).
+const BOOST_MID_CURVE   = makeScaledCurve((x) => Math.tanh(x));
+// Identity in the scaled domain — exact pass-through up to ±H. The PARALLEL
+// voices (mid's clean leg, sat's dry leg) run their clean side through one of
+// these at the same oversampling as the clipped side, so both legs carry the
+// browser's resampler delay and sum in phase. Without it the ~2 ms of 2x
+// group delay on the clipped leg comb-filters against the clean one (measured:
+// a 220 Hz note dropped ~6 dB). Matching by construction, not by a delay
+// constant, keeps it right in every browser's resampler.
+const BOOST_LINEAR_CURVE = makeScaledCurve((x) => x, 2);
+// Reaper-style saturation: y = (1+k)x / (1+k|x|), k = 2a/(1-a). Normalised to
+// unity small-signal slope (÷(1+k)) so `amount` changes the knee, not the
+// level; the output makeup in applyBoost puts a little of the level back.
+function makeSatCurve(amount) {
+  const a = clamp(amount, 0, 1) * 0.95;
+  const k = (2 * a) / (1 - a);
+  return makeScaledCurve((x) => x / (1 + k * Math.abs(x)), 2048);
+}
+
 function deepMerge(base, over) {
   const out = {};
   for (const k of Object.keys(base)) {
@@ -370,6 +444,57 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   const mMid  = ctx.createBiquadFilter(); mMid.type = 'peaking';   mMid.frequency.value = 600; mMid.Q.value = 0.7;
   const mHigh = ctx.createBiquadFilter(); mHigh.type = 'highshelf'; mHigh.frequency.value = 3500;
   const metalPost   = ctx.createGain();
+
+  // Solo boost — four stacked voices (mid → bloom → ep → sat) between the
+  // drive block and the spring/amp. Every voice bypasses to neutral (unity
+  // gains, flat filters, curve = null, oversample 'none'), so toggling a voice
+  // or the solo switch never re-wires the graph and a bypassed voice adds no
+  // latency. See STRIP_DEFAULTS for the voicing of each.
+  // Mid push: in → [clean leg] + [HPF 720 → pre → diode clip → drive leg] → tone LPF → post
+  const midIn    = ctx.createGain();
+  const midClean = ctx.createGain();
+  // Latency-matching clean leg (see BOOST_LINEAR_CURVE): fixed ÷H into the
+  // scaled-domain shaper, ×H back out in midClean — unity whether the shaper
+  // holds the linear curve (live) or none (bypass).
+  const midCleanPre = ctx.createGain(); midCleanPre.gain.value = 1 / BOOST_HEADROOM;
+  const midCleanShaper = ctx.createWaveShaper();
+  // FIRST-order 720 Hz high-pass (the TS's 4.7k/0.047µF leg), as an IIR —
+  // a 2nd-order biquad's ~180° phase below the corner made the clipped leg
+  // cancel the clean one on low notes; a 1st-order leg sits at ≤90° and sums.
+  const midHp = (() => {
+    const K = Math.tan(Math.PI * 720 / ctx.sampleRate), n = 1 / (1 + K);
+    return ctx.createIIRFilter([n, -n], [1, (K - 1) / (K + 1)]);
+  })();
+  const midPre   = ctx.createGain();
+  const midShaper = ctx.createWaveShaper();
+  const midDrv   = ctx.createGain();
+  const midSum   = ctx.createGain();
+  const midTone  = ctx.createBiquadFilter(); midTone.type = 'lowpass'; midTone.Q.value = 0.6;
+  const midPost  = ctx.createGain();
+  // Bloom: HPF (low tighten) → body peak → pre → transistor knee → post → top LPF
+  const bloomHp   = ctx.createBiquadFilter(); bloomHp.type = 'highpass'; bloomHp.Q.value = 0.6;
+  const bloomBody = ctx.createBiquadFilter(); bloomBody.type = 'peaking'; bloomBody.frequency.value = 650; bloomBody.Q.value = 0.8;
+  const bloomPre  = ctx.createGain();
+  const bloomShaper = ctx.createWaveShaper();
+  const bloomPost = ctx.createGain();
+  const bloomLp   = ctx.createBiquadFilter(); bloomLp.type = 'lowpass'; bloomLp.Q.value = 0.5;
+  // EP: bass shelf → bright shelf → pre → JFET knee → post
+  const epLow   = ctx.createBiquadFilter(); epLow.type = 'lowshelf';  epLow.frequency.value = 120;
+  const epHigh  = ctx.createBiquadFilter(); epHigh.type = 'highshelf'; epHigh.frequency.value = 3000;
+  const epPre   = ctx.createGain();
+  const epShaper = ctx.createWaveShaper();
+  const epPost  = ctx.createGain();
+  // Sat: in → [dry] + [pre → soft knee → wet] → level
+  const satIn   = ctx.createGain();
+  const satDry  = ctx.createGain();
+  const satDryPre = ctx.createGain(); satDryPre.gain.value = 1 / BOOST_HEADROOM;   // as midCleanPre
+  const satDryShaper = ctx.createWaveShaper();
+  const satPre  = ctx.createGain();
+  const satShaper = ctx.createWaveShaper();
+  const satWet  = ctx.createGain();
+  const satSum  = ctx.createGain();
+  const satPost = ctx.createGain();
+  let satCurveAmount = -1;   // rebuild the sat curve only when `amount` moves
 
   // Compressor — up front (post-geq, pre-drives) as an instrument compressor:
   // evens picking dynamics, brings up low notes / attack into the drives.
@@ -520,7 +645,21 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   // Metal's gate VCA closes out the drive block, then the spring tank feeds
   // the amp — the drives hit the spring (as on a real board into a Twin).
   metalPost.connect(metalGate.vca);
-  metalGate.vca.connect(springIn);
+  // Solo boost block: metal gate → mid → bloom → ep → sat → spring.
+  metalGate.vca.connect(midIn);
+  midIn.connect(midCleanPre); midCleanPre.connect(midCleanShaper); midCleanShaper.connect(midClean); midClean.connect(midSum);
+  midIn.connect(midHp); midHp.connect(midPre); midPre.connect(midShaper);
+  midShaper.connect(midDrv); midDrv.connect(midSum);
+  midSum.connect(midTone); midTone.connect(midPost);
+  midPost.connect(bloomHp); bloomHp.connect(bloomBody); bloomBody.connect(bloomPre);
+  bloomPre.connect(bloomShaper); bloomShaper.connect(bloomPost); bloomPost.connect(bloomLp);
+  bloomLp.connect(epLow); epLow.connect(epHigh); epHigh.connect(epPre);
+  epPre.connect(epShaper); epShaper.connect(epPost);
+  epPost.connect(satIn);
+  satIn.connect(satDryPre); satDryPre.connect(satDryShaper); satDryShaper.connect(satDry); satDry.connect(satSum);
+  satIn.connect(satPre); satPre.connect(satShaper); satShaper.connect(satWet); satWet.connect(satSum);
+  satSum.connect(satPost);
+  satPost.connect(springIn);
   springIn.connect(springDry); springDry.connect(springSum);
   springIn.connect(springDwell);
   springDwell.connect(springDrive);
@@ -700,6 +839,91 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     mHigh.gain.value = clamp(d.high, -15, 15);
     metalPost.gain.value = level * METAL_OUT_TRIM;   // makeup, calibrated to ~unity at noon
   }
+  // Solo boost. A voice is live only while its own toggle AND the solo switch
+  // (boost.on) are on. Gains glide (~10 ms) so a solo stomp doesn't click; the
+  // curve + oversample swap happen at the same instant as on the drives.
+  const BOOST_TC = 0.01;
+  const glide = (param, v) => param.setTargetAtTime(v, ctx.currentTime, BOOST_TC);
+  const voiceLive = (id) => !!(state.boost.on && state[id].on);
+  const dbToGain = (db) => Math.pow(10, db / 20);
+  function applyBoostMid() {
+    const d = state.boostMid, live = voiceLive('boostMid'), H = BOOST_HEADROOM;
+    setOversample(midShaper, live ? '2x' : 'none');
+    setOversample(midCleanShaper, live ? '2x' : 'none');
+    if (!live) {
+      midShaper.curve = null; midCleanShaper.curve = null;
+      glide(midClean.gain, H); glide(midDrv.gain, 0); glide(midPre.gain, 1);
+      glide(midTone.frequency, 20000); glide(midPost.gain, 1);
+      return;
+    }
+    const drive = clamp(d.drive, 0, 1);
+    midShaper.curve = BOOST_MID_CURVE;
+    midCleanShaper.curve = BOOST_LINEAR_CURVE;
+    glide(midClean.gain, H);
+
+    glide(midPre.gain, (1 + drive * drive * 60) / H);   // up to ~+36 dB into the diodes
+    glide(midDrv.gain, H * 0.5);                        // the clipped leg sits a bit under the clean
+    glide(midTone.frequency, 1000 * Math.pow(2, clamp(d.tone, 0, 1) * 2.6));   // ~1k…6k
+    glide(midPost.gain, clamp(d.level, 0, 1) * 2 * BOOST_MID_TRIM);
+  }
+  function applyBoostBloom() {
+    const d = state.boostBloom, live = voiceLive('boostBloom'), H = BOOST_HEADROOM;
+    setOversample(bloomShaper, live ? '2x' : 'none');
+    if (!live) {
+      bloomShaper.curve = null;
+      glide(bloomHp.frequency, 10); glide(bloomBody.gain, 0);
+      glide(bloomPre.gain, 1); glide(bloomPost.gain, 1); glide(bloomLp.frequency, 20000);
+      return;
+    }
+    bloomShaper.curve = BOOST_BLOOM_CURVE;
+    glide(bloomHp.frequency, 90);                                   // low-end tightening
+    glide(bloomBody.gain, clamp(d.body, 0, 1) * 6);                 // 0…+6 dB low-mid body
+    glide(bloomPre.gain, dbToGain(clamp(d.gain, 0, 1) * 20) / H);   // 0…+20 dB
+    glide(bloomPost.gain, H);
+    glide(bloomLp.frequency, 9000);                                 // takes the fizz off the top
+  }
+  function applyBoostEp() {
+    const d = state.boostEp, live = voiceLive('boostEp'), H = BOOST_HEADROOM;
+    setOversample(epShaper, live ? '2x' : 'none');
+    if (!live) {
+      epShaper.curve = null;
+      glide(epLow.gain, 0); glide(epHigh.gain, 0); glide(epPre.gain, 1); glide(epPost.gain, 1);
+      return;
+    }
+    epShaper.curve = BOOST_EP_CURVE;
+    glide(epLow.gain, clamp(d.bass, 0, 1) * 6);       // 0…+6 dB @ 120 Hz
+    glide(epHigh.gain, clamp(d.bright, 0, 1) * 5);    // 0…+5 dB @ 3 kHz
+    glide(epPre.gain, dbToGain(clamp(d.gain, 0, 1) * 20) / H);   // 0…+20 dB
+    glide(epPost.gain, H);
+  }
+  function applyBoostSat() {
+    const d = state.boostSat, live = voiceLive('boostSat'), H = BOOST_HEADROOM;
+    setOversample(satShaper, live ? '2x' : 'none');
+    setOversample(satDryShaper, live ? '2x' : 'none');
+    if (!live) {
+      satShaper.curve = null; satDryShaper.curve = null; satCurveAmount = -1;
+      glide(satDry.gain, H); glide(satWet.gain, 0); glide(satPre.gain, 1); glide(satPost.gain, 1);
+      return;
+    }
+    const amount = clamp(d.amount, 0, 1), mix = clamp(d.mix, 0, 1);
+    if (amount !== satCurveAmount) { satShaper.curve = makeSatCurve(amount); satCurveAmount = amount; }
+    satDryShaper.curve = BOOST_LINEAR_CURVE;
+    // Makeup: the normalised curve only ever compresses, so give back about
+    // half (in dB) of what the knee takes at full scale — more amount reads
+    // as thicker and a touch hotter, like the plugin, without jumping.
+    const a = amount * 0.95, k = (2 * a) / (1 - a);
+    glide(satPre.gain, 1 / H);
+    glide(satWet.gain, H * mix * Math.sqrt(1 + k));
+    glide(satDry.gain, H * (1 - mix));
+    glide(satPost.gain, clamp(d.level, 0, 1) * 2);
+  }
+  // The solo switch: arms the voices, lifts the strip output, nudges delay.
+  function applyBoost() {
+    applyBoostMid(); applyBoostBloom(); applyBoostEp(); applyBoostSat();
+    glide(output.gain, state.boost.on ? dbToGain(clamp(state.boost.lift, 0, 6)) : 1);
+    applyDelay();
+  }
+
   // Route compIn → comp (on) or compIn → earthPre (off). Rewiring the graph live
   // can click, so the swap happens inside a short gain dip on compIn (~6 ms
   // down, rewire, ~6 ms up — well under audibility as a gap). The dip also
@@ -793,7 +1017,10 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     delayL.delayTime.setTargetAtTime(t, ctx.currentTime, 0.02);
     delayR.delayTime.setTargetAtTime(t, ctx.currentTime, 0.02);
     delayFb.gain.value = on ? clamp(state.delay.feedback, 0, 0.95) : 0;
-    delayWet.gain.value = on ? clamp(state.delay.mix, 0, 1) : 0;
+    // A solo adds its `delay` offset on top of the performer's mix — applied
+    // here, never written back, so saved tones keep the un-soloed mix.
+    const solo = state.boost.on ? clamp(state.boost.delay, 0, 0.5) : 0;
+    delayWet.gain.value = on ? clamp(clamp(state.delay.mix, 0, 1) + solo, 0, 1) : 0;
   }
   // A bypassed convolver still convolves (at zero wet gain) — a multi-second
   // IR is real CPU for nothing, so the buffer is dropped shortly after bypass
@@ -917,10 +1144,11 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     panner.pan.setTargetAtTime(clamp(state.pan.pan, -1, 1), ctx.currentTime, 0.01);
   }
   // applyEarth/applyMetal each re-run their own pedal gate.
-  function applyAll() { applyGeq(); applyComp(); applyEarth(); applyMetal(); applySpring(); applyAmp(); applyEq(); applyCab(); applyHpf(); applyGate(); applyDelay(); applyReverb(); applyPeq(); applyPan(); }
+  function applyAll() { applyGeq(); applyComp(); applyEarth(); applyMetal(); applyBoost(); applySpring(); applyAmp(); applyEq(); applyCab(); applyHpf(); applyGate(); applyDelay(); applyReverb(); applyPeq(); applyPan(); }
 
   const APPLY = { hpf: applyHpf, gate: applyGate, earth: applyEarth, metal: applyMetal,
     earthGate: applyEarthGate, metalGate: applyMetalGate,
+    boost: applyBoost, boostMid: applyBoostMid, boostBloom: applyBoostBloom, boostEp: applyBoostEp, boostSat: applyBoostSat,
     comp: applyComp, eq: applyEq, geq: applyGeq, peq: applyPeq, spring: applySpring, amp: applyAmp, cab: applyCab, delay: applyDelay, reverb: applyReverb, pan: applyPan };
 
   applyAll();
@@ -960,6 +1188,9 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     if (state.earth.on) s += stageLatencySeconds('earth', sr);
     if (state.metal.on) s += stageLatencySeconds('metal', sr);
     if (state.comp.on)  s += stageLatencySeconds('comp', sr);
+    for (const v of ['boostMid', 'boostBloom', 'boostEp', 'boostSat']) {
+      if (state.boost.on && state[v].on) s += stageLatencySeconds(v, sr);
+    }
     return s;
   }
 
@@ -968,6 +1199,10 @@ export function createRigStrip(ctx, cfg, opts = {}) {
                      earthPre, earthShaper, earthTone, earthPost,
                      metalPre, metalShaper1, metalStage, metalShaper2,
                      mLow, mMid, mHigh, metalPost,
+                     midIn, midClean, midCleanPre, midCleanShaper, midHp, midPre, midShaper, midDrv, midSum, midTone, midPost,
+                     bloomHp, bloomBody, bloomPre, bloomShaper, bloomPost, bloomLp,
+                     epLow, epHigh, epPre, epShaper, epPost,
+                     satIn, satDry, satDryPre, satDryShaper, satPre, satShaper, satWet, satSum, satPost,
                      springIn, springDry, springDwell, springDrive, springConv, springTone, springWet, springSum,
                      ampIn, ampDrive, ampDry, ampWet, ampSum,
                      eqLow, eqMid, eqHigh,

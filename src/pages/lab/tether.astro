@@ -167,6 +167,13 @@ import '../../styles/themes.css';
     .sp-pad.warn { border-color: color-mix(in srgb, var(--amber, #fbbf24) 70%, transparent);
       background: linear-gradient(165deg, color-mix(in srgb, var(--amber, #fbbf24) 12%, transparent), rgba(13,11,29,.92) 55%);
       text-shadow: 0 0 12px color-mix(in srgb, var(--amber, #fbbf24) 30%, transparent); }
+    /* Solo boost: the macro pad is the big target (taller, its own glow), and
+       a voice that's enabled while solo is off reads as "armed" — outlined in
+       pink, not filled — since it won't sound until solo goes on. */
+    .sp-pad.solo { min-height: 5.4rem; font-size: 1.2rem; letter-spacing: .08em; }
+    .sp-pad.armed { color: var(--text); font-weight: 650;
+      background: linear-gradient(165deg, color-mix(in srgb, var(--pink) 14%, transparent), rgba(13,11,29,.92) 60%);
+      box-shadow: inset 0 0 0 1px var(--pink); text-shadow: none; }
     .sp-pad-sub { font-size: .66rem; font-weight: 400; color: var(--muted); letter-spacing: .08em;
       text-transform: uppercase; text-shadow: none; }
     /* Undo/redo pads grey out when the host reports an empty history. */
