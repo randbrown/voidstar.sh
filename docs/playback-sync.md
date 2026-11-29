@@ -89,7 +89,9 @@ and MIDI notes (`page-init.js`) — three input paths, one behavior, no drift. I
 allowlisted (`CTL_ACTIONS`, `CTL_SLIDERS` + clamps in `sync-protocol.js`), rate-limited
 per peer, and never eval'd — same posture as entangle ingress.
 
-Tabs: **rig** (freeze stack + **grab**, drives, strip toggles, the **signal ▶/■** state
+Tabs: **rig** (freeze stack + **grab**, drives, the **★ solo** macro pad with the four
+solo-boost voice pads under it — mid · bloom · ep · sat, each its own on/off, outlined
+as *armed* while solo is off since they only sound with it on — strip toggles, the **signal ▶/■** state
 pad beside pause — the rig's signal transport is session-local, so after a rig reload
 the phone is where you notice it's stopped and start it; spring/delay/reverb on/off pads
 (signal order — spring is the pre-amp tank); rig/spring/delay/reverb + earth/metal
@@ -111,7 +113,7 @@ cam walk — the **set clock** τ readout + reset, camera, pause, blackout).
 
 Feedback: the leader broadcasts a 1 Hz `cstate` snapshot (transport lit-states —
 including the rig signal ▶/■ — the record-arm state — `recArming` + `recArm {delaySec, countIn, transient, free}` — freeze
-depth, strip toggles — earth/metal/spring/delay/reverb/tuner — pause, vox mute, blackout,
+depth, strip toggles — earth/metal/spring/delay/reverb/tuner, solo + its four voices — pause, vox mute, blackout,
 active quale, pad voices, cps, tap-history depths, auto/walk toggle states, and the
 chron clock `tau`/`horizonMin` behind the τ readout) so the phone reflects reality;
 every on/off pad on the remote is stateful (lit from the snapshot, flipped

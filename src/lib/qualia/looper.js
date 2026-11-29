@@ -106,7 +106,9 @@ const LIB_MAX        = 24;                  // cap on saved files per library
 const AMPTONE_KEY    = `${NS}.ampTones`;    // per-amp remembered tone slice: { ampId: {strip:{amp,eq,cab}, cabFile} }
 // The tone cluster — the stages a "tone" couples (see the tone layer below).
 const TONE_STAGES    = ['amp', 'eq', 'cab'];
-const INPUT_DEFAULT  = 0.7;                // double-click-reset target for the input fader
+const INPUT_DEFAULT  = 0.7;
+// The solo boost's voices (sub-stages of `boost`, in chain order).
+const BOOST_VOICES   = ['boostMid', 'boostBloom', 'boostEp', 'boostSat'];                // double-click-reset target for the input fader
 
 // Channel strip UI schema — stages + params, listed in audio-chain order (the
 // audio side lives in rig-strip.js; STRIP_DEFAULTS supplies initial values).
@@ -159,6 +161,36 @@ const STRIP_SCHEMA = [
   { id: 'metalGate', name: 'gate', chip: 'm·gate', group: 'sub', parent: 'metal', toggle: true, params: [
     { id: 'thresh',  label: 'thr', min: 0, max: 1, step: 0.01 },
     { id: 'release', label: 'rel', min: 0, max: 1, step: 0.01 },
+  ] },
+  // boost — the SOLO switch: a pre-amp boost block after the drives (it hits
+  // the amp capture harder, so the solo voice is the amp's own breakup). Its
+  // toggle arms the voices, lifts the strip output by `lift` dB and adds
+  // `delay` to the delay mix while on. The four voices are sub-stages, each
+  // with its own toggle — stack any of them; a voice only sounds while the
+  // solo switch is on too. Chain order mid → bloom → ep → sat (rig-strip.js).
+  { id: 'boost',  name: 'boost', chip: 'solo', group: 'main', cluster: 'drive', toggle: true,
+    sub: ['boostMid', 'boostBloom', 'boostEp', 'boostSat'], params: [
+    { id: 'lift',  label: 'lift', min: 0, max: 6, step: 0.5, fmt: v => `+${(+v).toFixed(1)}dB` },
+    { id: 'delay', label: 'dly+', min: 0, max: 0.5, step: 0.01 },
+  ] },
+  { id: 'boostMid', name: 'mid push', chip: 'mid', group: 'sub', parent: 'boost', toggle: true, params: [
+    { id: 'drive', label: 'drv',  min: 0, max: 1, step: 0.01 },
+    { id: 'tone',  label: 'tone', min: 0, max: 1, step: 0.01 },
+    { id: 'level', label: 'lvl',  min: 0, max: 1, step: 0.01 },
+  ] },
+  { id: 'boostBloom', name: 'bloom', chip: 'bloom', group: 'sub', parent: 'boost', toggle: true, params: [
+    { id: 'gain', label: 'gain', min: 0, max: 1, step: 0.01, fmt: v => `+${Math.round(v * 20)}dB` },
+    { id: 'body', label: 'body', min: 0, max: 1, step: 0.01 },
+  ] },
+  { id: 'boostEp', name: 'ep clean', chip: 'ep', group: 'sub', parent: 'boost', toggle: true, params: [
+    { id: 'gain',   label: 'gain', min: 0, max: 1, step: 0.01, fmt: v => `+${Math.round(v * 20)}dB` },
+    { id: 'bass',   label: 'bass', min: 0, max: 1, step: 0.01 },
+    { id: 'bright', label: 'brt',  min: 0, max: 1, step: 0.01 },
+  ] },
+  { id: 'boostSat', name: 'saturate', chip: 'sat', group: 'sub', parent: 'boost', toggle: true, params: [
+    { id: 'amount', label: 'amt', min: 0, max: 1, step: 0.01 },
+    { id: 'mix',    label: 'mix', min: 0, max: 1, step: 0.01 },
+    { id: 'level',  label: 'lvl', min: 0, max: 1, step: 0.01 },
   ] },
   // spring — the pre-amp tank (a Twin's own reverb sits in front of its power
   // section). Audio position is between the drives and the amp; on screen it
@@ -1756,7 +1788,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // its box and only run while it's engaged) — they don't earn top-level pills.
   const HEAD_TOGGLE_STAGES = {
     strip: ['earth', 'metal', 'amp', 'cab', 'delay', 'reverb'],
-    drive: ['earth', 'metal'],
+    drive: ['earth', 'metal', 'boost'],
     tone:  ['amp', 'eq', 'cab'],
     space: ['spring', 'delay', 'reverb'],
     util:  ['geq', 'comp', 'hpf', 'gate', 'peq'],
@@ -1903,6 +1935,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
     earth: '4× oversampling',
     metal: '2 shapers, 4× oversampled',
     comp:  'compressor lookahead',
+    boostMid:   '2× oversampled clip, while solo is on',
+    boostBloom: '2× oversampled clip, while solo is on',
+    boostEp:    '2× oversampled clip, while solo is on',
+    boostSat:   '2× oversampled clip, while solo is on',
   };
   let _latToastEl = null, _latToastTimer = null;
   const _latDefaultTitle = latencyEl ? latencyEl.title : null;
@@ -1923,9 +1959,19 @@ export function createLooper({ audio, syncStrudel } = {}) {
     _latToastTimer = setTimeout(() => { _latToastTimer = null; _latToastEl.classList.remove('show'); }, holdMs);
   }
   function showLatencyNote(stage) {
-    const reason = LATENCY_NOTE_REASON[stage];
-    if (!reason || !panel) return;
+    if (!panel) return;
     const sr = looperAudio.getLatencyInfo?.()?.sampleRate || 48000;
+    // Solo boost: a voice only costs latency while the solo switch is on, and
+    // the switch itself costs whatever its enabled voices do.
+    if (stage === 'boost') {
+      const voices = BOOST_VOICES.filter(v => model.strip[v]?.on);
+      const ms = Math.round(voices.reduce((t, v) => t + stageLatencySeconds(v, sr), 0) * 1000);
+      if (ms) showRigToast(`solo adds ~${ms} ms latency (${voices.length} oversampled voice${voices.length > 1 ? 's' : ''}) — bypassing removes it`);
+      return;
+    }
+    if (BOOST_VOICES.includes(stage) && !model.strip.boost?.on) return;
+    const reason = LATENCY_NOTE_REASON[stage];
+    if (!reason) return;
     const ms = Math.round(stageLatencySeconds(stage, sr) * 1000);
     if (!ms) return;
     showRigToast(`${stage} adds ~${ms} ms latency (${reason}) — bypassing removes it`);
@@ -3074,10 +3120,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
     { stage: 'delay',  param: 'mix',   label: 'delay'  },
     { stage: 'reverb', param: 'mix',   label: 'reverb' },
   ];
-  // Toggle-only pill columns, placed in chain order: amp·cab between the
+  // Toggle-only pill columns, placed in chain order: solo·amp·cab between the
   // drives and the time effects, comp·gate (the utility pair) after them.
   const MINI_PILL_COLS = [
-    { after: 'metal',  stages: ['amp', 'cab'] },
+    { after: 'metal',  stages: ['boost', 'amp', 'cab'] },
     { after: 'reverb', stages: ['comp', 'gate'] },
   ];
   const miniKnobs = new Map();   // `${stage}:${param}` -> { knob, valEl, min, max, fmt }
@@ -3178,8 +3224,8 @@ export function createLooper({ audio, syncStrudel } = {}) {
         const st = STRIP_SCHEMA.find(s => s.id === id);
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'ctrl-btn rig-mini-pill';
-        b.textContent = st?.name || id;
-        b.title = `Enable / bypass ${id === 'gate' ? 'the strip noise gate' : id === 'comp' ? 'the compressor' : st?.name || id}`;
+        b.textContent = st?.chip || st?.name || id;   // boost reads as 'solo' on the board
+        b.title = `Enable / bypass ${id === 'gate' ? 'the strip noise gate' : id === 'comp' ? 'the compressor' : id === 'boost' ? 'the solo boost' : st?.name || id}`;
         b.addEventListener('click', () => stripToggle(id, !model.strip[id].on));
         miniPills.set(id, b);
         col.append(b);
