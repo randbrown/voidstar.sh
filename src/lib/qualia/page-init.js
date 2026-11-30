@@ -181,11 +181,21 @@ const BLIP_DURATION_MS = 280;
 //   - cooldown since last fire (turns it into "occasional flare", not a
 //     stutter on every sub-loaded beat)
 const HARD_KICK_PULSE_THRESH = 0.95;     // rising-edge pulse minimum
-const HARD_KICK_FLOOR        = 0.70;     // absolute bass minimum
-const HARD_KICK_RATIO        = 0.92;     // ≥ 92% of recent rolling peak
-const HARD_KICK_DOMINANCE    = 1.15;     // bass ≥ 1.15× max(mids, highs)
+const HARD_KICK_WINDOW_MS    = 120;      // gates read the bass PEAK this long after the onset
 const HARD_KICK_PEAK_HALF_S  = 6;        // rolling-peak half-life (seconds)
-const HARD_KICK_COOLDOWN_MS  = 10000;    // ~10s between fires
+// The tunable gates — `qualia.audio.kick({...})`, persisted with the page
+// settings. The level gate is RELATIVE (ratio × the recent loudest kick), so
+// it follows the mix and the gain; `floor` is only a silence guard. An
+// absolute floor (it was 0.70 on the onset frame) silently stopped firing
+// whenever a mix sat a little quieter — a lpf'd kick under a bass line.
+//   floor     — bass minimum at the kick's peak (0–1, silence guard)
+//   ratio     — kick peak ≥ ratio × recent rolling peak (lower = more kicks)
+//   dominance — bass ≥ dominance × max(mids, highs) (rejects snares/crashes)
+//   cooldown  — ms between fires (the "occasional" part)
+const HARD_KICK_DEFAULTS = { floor: 0.30, ratio: 0.88, dominance: 1.15, cooldown: 10000 };
+const HARD_KICK_LIMITS = {
+  floor: [0, 1], ratio: [0.5, 1], dominance: [0.5, 4], cooldown: [250, 60000],
+};
 
 export function initQualiaPage() {
   // ── Registry ──────────────────────────────────────────────────────────────
@@ -306,6 +316,15 @@ export function initQualiaPage() {
   // on detection ('' = silent); `logoMs` is the void* logo flash length
   // (0 = no flash).
   const HORNS_DEFAULTS = { sound: 'voidstar', logoMs: 3000, eyesMs: 3000 };
+  // Hard-kick gates (detector far below) — up here so settings can persist it.
+  const hardKickConfig = { ...HARD_KICK_DEFAULTS };
+  function patchHardKickConfig(c) {
+    if (!c || typeof c !== 'object') return;
+    for (const [k, [lo, hi]] of Object.entries(HARD_KICK_LIMITS)) {
+      const v = Number(c[k]);
+      if (k in c && Number.isFinite(v)) hardKickConfig[k] = Math.min(hi, Math.max(lo, v));
+    }
+  }
   let hornsOn = false;
   const hornsConfig = { ...HORNS_DEFAULTS };
   const hornsDetector = createHornsDetector();
@@ -575,6 +594,7 @@ export function initQualiaPage() {
     crawlerConfig:  overlay.getCrawlerConfig(),
     hornsOn,
     hornsConfig:    { ...hornsConfig },
+    hardKickConfig: { ...hardKickConfig },
     glitchModes:    { ...glitchModes },
     moshConfig:     overlay.getMoshConfig(),
     edgeConfig:     overlay.getEdgeConfig(),
@@ -701,6 +721,7 @@ export function initQualiaPage() {
   // Horns 🤘 — config first, then the toggle (wired further down with the
   // rest of the pose menu; enabling here just arms pose.setHandsEnabled).
   if (stored.hornsConfig && typeof stored.hornsConfig === 'object') Object.assign(hornsConfig, stored.hornsConfig);
+  patchHardKickConfig(stored.hardKickConfig);
   hornsOn = stored.hornsOn === true;
   // Glitch modes (per-button mode for ascii / mosh / edge). Migrate any
   // legacy stored.asciiMode / stored.moshOn / stored.edgeOn shape into the
@@ -3704,6 +3725,10 @@ export function initQualiaPage() {
   function setGlitchMode(glitch, mode) {
     if (!GLITCH_MODES.includes(mode)) return;
     if (!GLITCH_KEYS.includes(glitch)) return;
+    // Re-asserting the current mode is a no-op — a Strudel lane re-sends its
+    // value every event, and resetting here would knock down a blip/flip the
+    // last kick just put up.
+    if (glitchModes[glitch] === mode) return;
     glitchModes[glitch] = mode;
     blipExpiresAt[glitch] = 0;
     // Sync overlay option: 'on' shows, reactive modes start hidden and
@@ -9359,6 +9384,16 @@ export function initQualiaPage() {
       setHornsOn,
       getHornsOn: () => hornsOn,
       getHornsConfig: () => ({ ...hornsConfig }),
+      getHardKickConfig: () => ({ ...hardKickConfig }),
+      patchHardKickConfig: (c) => {
+        if (c === 'default') Object.assign(hardKickConfig, HARD_KICK_DEFAULTS);
+        else patchHardKickConfig(c);
+        settings.save();
+      },
+      getHardKicks: () => ({
+        count: hardKickCount,
+        agoMs: lastHardKickAt ? Math.round(performance.now() - lastHardKickAt) : null,
+      }),
       // ASCII tunables via the page so the card repaints and settings persist.
       patchAsciiConfig: (c) => { overlay.setAsciiConfig(c); syncAsciiCard(); settings.save(); },
       patchHornsConfig: (c) => {
@@ -9764,11 +9799,11 @@ export function initQualiaPage() {
 
   // ── Hard-kick detector (shared) ──────────────────────────────────────────
   // Detects rising-edge sub-bass kicks: bass pulse above a strict threshold,
-  // band absolutely loud, ≥92% of a slowly-decaying recent-rolling peak
-  // (~6s half-life @ 60fps so quiet stretches re-calibrate), and bass
-  // dominates mids/highs (rejects snares + full-spectrum metal hits). The
-  // detector also enforces a 10s cooldown so it fires "occasionally" rather
-  // than every kick.
+  // the kick's peak bass ≥ `ratio` of a slowly-decaying recent-rolling peak
+  // (~6s half-life so quiet stretches re-calibrate) and over a small silence
+  // floor, and bass dominates mids/highs (rejects snares + full-spectrum
+  // metal hits). A cooldown (10s default) keeps it "occasional" rather than
+  // every kick. Gates are tunable: qualia.audio.kick({...}).
   //
   // Two consumers downstream:
   //   - the glitch blip/flip handler (ASCII / mosh / edge flares)
@@ -9783,6 +9818,9 @@ export function initQualiaPage() {
   let prevAnyBeat      = 0;
   let lastHardKickAt   = 0;
   let lastBeatAt       = 0;
+  let kickPendingUntil = 0;   // onset window open (see HARD_KICK_WINDOW_MS)
+  let kickBass = 0, kickOther = 0;
+  let hardKickCount = 0;
   // onTick (full rAF rate): the hard-kick detector's per-frame EMA decay and
   // rising-edge detection are tuned to display cadence — gating them behind a
   // low viz fps cap would miss kicks and mis-calibrate the rolling peak.
@@ -9804,14 +9842,28 @@ export function initQualiaPage() {
     bassPeakEma = decay(bassPeakEma, field.reactDt, HARD_KICK_PEAK_HALF_S);
     const rising = beat > HARD_KICK_PULSE_THRESH && prevReactiveBeat <= HARD_KICK_PULSE_THRESH;
     prevReactiveBeat = beat;
-    if (rising) {
-      const cooledDown = (now - lastHardKickAt) >= HARD_KICK_COOLDOWN_MS;
-      const isLoud      = bass >= HARD_KICK_FLOOR;
-      const isPeakLevel = bass >= bassPeakEma * HARD_KICK_RATIO;
-      const isSubBass   = bass >= Math.max(mids, highs) * HARD_KICK_DOMINANCE;
-      if (bass > bassPeakEma) bassPeakEma = bass;
+    // The beat fires on the onset frame, but the bass band is smoothed (band
+    // EMA), so on that frame it's still climbing — a loud kick read there sat
+    // well under its real level and the floor almost never passed. So an onset
+    // opens a short window and the gates judge the kick by its PEAK bass
+    // (with mids/highs taken on that same frame).
+    if (rising && !kickPendingUntil) {
+      kickPendingUntil = now + HARD_KICK_WINDOW_MS;
+      kickBass = bass; kickOther = Math.max(mids, highs);
+    } else if (kickPendingUntil && bass > kickBass) {
+      kickBass = bass; kickOther = Math.max(mids, highs);
+    }
+    if (kickPendingUntil && now >= kickPendingUntil) {
+      kickPendingUntil = 0;
+      const k = hardKickConfig;
+      const cooledDown  = (now - lastHardKickAt) >= k.cooldown;
+      const isLoud      = kickBass >= k.floor;
+      const isPeakLevel = kickBass >= bassPeakEma * k.ratio;
+      const isSubBass   = kickBass >= kickOther * k.dominance;
+      if (kickBass > bassPeakEma) bassPeakEma = kickBass;
       if (cooledDown && isLoud && isPeakLevel && isSubBass) {
         lastHardKickAt = now;
+        hardKickCount++;
       }
     }
   });
@@ -9835,6 +9887,19 @@ export function initQualiaPage() {
   let glitchLastConsumedHardKickAt = 0;
   let glitchLastWinner = null;
   let flipShowing = null;   // the flip glitch the last kick brought up, if any
+  function dropFlip() {
+    overlay.setOption(flipShowing, false);
+    flipShowing = null;
+    restoreDefaultGlitch();
+  }
+  function raiseGlitch(winner, now) {
+    flipShowing = null;
+    captureDefaultGlitch();
+    glitchLastWinner = winner;
+    overlay.setOption(winner, true);
+    if (glitchModes[winner] === 'blip') blipExpiresAt[winner] = now + BLIP_DURATION_MS;
+    else flipShowing = winner;
+  }
   // onTick (full rAF rate): consume hard-kicks and auto-clear blip windows
   // promptly regardless of the viz frame cap; overlay.setOption just flips a
   // flag, the visible change lands on the next rendered frame.
@@ -9851,19 +9916,11 @@ export function initQualiaPage() {
       glitchLastConsumedHardKickAt = lastHardKickAt;
       if (flipShowing && glitchModes[flipShowing] === 'flip' && overlay.getOption(flipShowing)) {
         // Return kick — drop the flip, bring the default back.
-        overlay.setOption(flipShowing, false);
-        flipShowing = null;
-        restoreDefaultGlitch();
+        dropFlip();
       } else {
-        flipShowing = null;
-        captureDefaultGlitch();
         // indexOf is -1 when the last winner left the set (mode changed) or
         // on the first kick — either way the rotation restarts at entry 0.
-        const winner = reactive[(reactive.indexOf(glitchLastWinner) + 1) % reactive.length];
-        glitchLastWinner = winner;
-        overlay.setOption(winner, true);
-        if (glitchModes[winner] === 'blip') blipExpiresAt[winner] = now + BLIP_DURATION_MS;
-        else flipShowing = winner;
+        raiseGlitch(reactive[(reactive.indexOf(glitchLastWinner) + 1) % reactive.length], now);
       }
     }
     // Auto-clear any active blips whose windows have elapsed.

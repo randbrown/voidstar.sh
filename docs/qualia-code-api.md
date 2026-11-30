@@ -578,6 +578,11 @@ qualia.entangle.peers(); qualia.entangle.room(); qualia.entangle.close()
 qualia.audio.mode("mix")           // off | mic | mix | all (reactivity source)
 qualia.audio.preset("metal")       // default|ambient|acoustic|edm|metal
 qualia.audio.tunables({ ema: .4 }) // {gain, ema, thresh, cooldown}
+qualia.audio.kick()                // hard-kick gates (blip/flip glitches, cam walk re-aim):
+                                   // {floor, ratio, dominance, cooldown} — ratio is vs the recent
+                                   // loudest kick, so it follows the mix; lower ratio = more kicks
+qualia.audio.kick({ cooldown: 4000 })  // merge; kick('default') resets
+qualia.audio.kicks()               // {count, agoMs} — is anything counting as a hard kick?
 qualia.audio.levels(); qualia.audio.clipping()
 
 // Audio-file player — run an existing track through the qualia signal (drives
