@@ -164,10 +164,11 @@ banks are keystroke-only for now.
 | 76 | pause (brake all audio) | 78 | reverb on/off |
 | 77 | delay on/off | 79 | blackout (screen off) |
 | 80 | solo boost on/off | | |
+| 81 | octave pedal on/off | | |
 
-Note 80 sits past the 16-key grid: map a spare key or knob-push to it if you want
-the solo on the pad. Its keystroke is `` ` `` (backquote), and the tether's rig tab
-has the same **★ solo** pad.
+Notes 80–81 sit past the 16-key grid: map a spare key or knob-push to them if you want
+them on the pad. The solo's keystroke is `` ` `` (backquote) and the octave's is `~`
+(⇧`), and the tether's rig tab has the same **★ solo** and **octave** pads.
 
 **Knob turns → Control Change** (absolute, 0–127 → 0–1):
 

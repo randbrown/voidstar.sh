@@ -9218,6 +9218,8 @@ export function initQualiaPage() {
     // arms its voices, lifts the rig + nudges delay); the four voice toggles
     // pick which boosts stack while it's on (tether rig tab).
     solo:         () => looper.toggleStripStage?.('boost'),
+    // Polyphonic octave pedal on/off (front of the chain, ahead of the drives).
+    octave:       () => looper.toggleStripStage?.('octave'),
     boostMid:     () => looper.toggleStripStage?.('boostMid'),
     boostBloom:   () => looper.toggleStripStage?.('boostBloom'),
     boostEp:      () => looper.toggleStripStage?.('boostEp'),
@@ -9477,6 +9479,7 @@ export function initQualiaPage() {
     72: 'qualePrev', 73: 'qualeNext',   74: 'phasePrev',    75: 'phaseNext',
     76: 'pause',     77: 'delayToggle', 78: 'reverbToggle', 79: 'blackout',
     80: 'solo',      // past the 16-key grid — map a spare key/knob-push to it
+    81: 'octave',
   };
 
   window.addEventListener('keydown', (e) => {
@@ -9586,6 +9589,7 @@ export function initQualiaPage() {
       case '1': padActions.earth(); break;                       // Earth drive on/off
       case '2': padActions.metal(); break;                       // Metal zone on/off
       case '`': padActions.solo(); break;                        // Solo boost on/off
+      case '~': padActions.octave(); break;                      // ⇧` — octave pedal on/off
       case '3': {                                                 // Start/stop looper recording
         const recBtn = document.getElementById('btn-looper-record');
         if (recBtn) recBtn.click();
@@ -10030,6 +10034,7 @@ export function initQualiaPage() {
             // Solo boost + its stackable voices (voice pads light from their
             // own toggles; the solo pad says whether any of them is sounding).
             soloOn:       !!looper.isStripStageOn?.('boost'),
+            octaveOn:     !!looper.isStripStageOn?.('octave'),
             boostMidOn:   !!looper.isStripStageOn?.('boostMid'),
             boostBloomOn: !!looper.isStripStageOn?.('boostBloom'),
             boostEpOn:    !!looper.isStripStageOn?.('boostEp'),

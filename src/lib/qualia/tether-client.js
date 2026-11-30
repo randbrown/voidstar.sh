@@ -213,7 +213,7 @@ export async function initTetherClient(root) {
     tapUndoDepth: 0, tapRedoDepth: 0,
     walkOn: false, autoCycleOn: false, autoPhaseOn: false,
     earthOn: false, metalOn: false, springOn: false, delayOn: false, reverbOn: false, compOn: false,
-    soloOn: false, boostMidOn: false, boostBloomOn: false, boostEpOn: false, boostSatOn: false,
+    octaveOn: false, soloOn: false, boostMidOn: false, boostBloomOn: false, boostEpOn: false, boostSatOn: false,
     tunerOn: false, paused: false, voxMuted: false, blackoutOn: false,
     tau: null, horizonMin: 0,
     // deck (audio-file backing track)
@@ -366,7 +366,9 @@ export async function initTetherClient(root) {
         grid(1,
           padBtn('⧉ grab', 'grab', { sub: 'retro-loop the last cycles' })),
         el('h3', 'sp-h', 'drives & strip'),
-        grid(3,
+        // Chain order: the octave sits ahead of the drives.
+        grid(4,
+          padBtn('octave', 'octave', { sub: 'poly −1', lit: 'octave', flip: 'octaveOn' }),
           padBtn('earth', 'earth', { sub: 'drive', lit: 'earth', flip: 'earthOn' }),
           padBtn('metal', 'metal', { sub: 'zone', lit: 'metal', flip: 'metalOn' }),
           padBtn('tuner', 'tuner', { sub: 'toggle', lit: 'tuner', flip: 'tunerOn' })),
@@ -602,6 +604,7 @@ export async function initTetherClient(root) {
         : kind === 'reverb'    ? state.reverbOn
         : kind === 'comp'      ? state.compOn
         : kind === 'solo'      ? state.soloOn
+        : kind === 'octave'    ? state.octaveOn
         : kind === 'boostMid'   ? state.boostMidOn
         : kind === 'boostBloom' ? state.boostBloomOn
         : kind === 'boostEp'    ? state.boostEpOn

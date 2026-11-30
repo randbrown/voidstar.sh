@@ -149,7 +149,7 @@ hard-bypasses (rewired around, under a ~6 ms gain dip): a "transparent" `Dynamic
 still delays the signal by its ~6 ms lookahead, and this is the live monitoring path.
 
 ```
-in → GEQ(7-band graphic) → comp → Earth(drive) → earth gate → Metal(drive) → metal gate
+in → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth gate → Metal(drive) → metal gate
    → solo boost(mid → bloom → ep → sat) → spring(IR, pre-amp) → neural amp → EQ(lo/mid/hi) → cab(IR) → HPF → gate
    → ping-pong delay → reverb → PEQ(8-band parametric) → pan → output
 ```
@@ -161,6 +161,30 @@ in → GEQ(7-band graphic) → comp → Earth(drive) → earth gate → Metal(dr
   and share the dry signal's room. **Comp** sits up front as an instrument compressor (clarity /
   attack into the drives); output limiting stays at the rig master (`limiter.js`), never in the
   strip. The **HPF** is post-cab: it de-woofs the cab'd tone and keeps low mud out of the wash.
+- **Octave** (`worklets/octave.js`) — a polyphonic octave pedal in the OC-5 Poly / POG
+  family, right after the GEQ so the sub voice goes through comp, drives and amp like the
+  dry note. **No pitch detection**: a bank of 40 complex band-pass filters (two cascaded
+  complex one-poles each, 55 Hz–2.4 kHz, ≥24 Hz per stage at the bottom, ~12 % above
+  ~200 Hz) splits the signal into analytic bands, ideally one partial per band, and each
+  band is shifted by acting on its phase: `y²/|y|` doubles it (+1, exact), `±√y·√|y|`
+  halves it (−1), and the same again on the −1 signal quarters it (−2). The √ sign
+  ambiguity is made continuous per band by a branch tracker (a sign bit toggled when the
+  phase crosses the negative real axis — a complex flip-flop divider); a once-per-quantum
+  coherence pass then re-aligns the **weaker** band of any neighbouring pair whose
+  sub-octaves oppose (±1 for −1, a quarter-turn for −2), so one partial straddling two
+  bands can't cancel itself. Chords, bar slides and pedal/lever bends track for free.
+  Knobs (all 0–1): `direct` (dry), `sub1`/`sub2`/`up` (≈0.67 = unity), `range` (highest
+  note that still gets octaved, 80 Hz–2.4 kHz, max = all), `tone` (2-pole low-pass on the
+  sub voices, 250 Hz–6 kHz). One worklet node carries dry + voices and ramps every gain over
+  a render quantum (no clicks); bypass is a bit-exact copy with no DSP, and without the
+  worklet the GEQ feeds the comp fork directly. **Latency:** the dry path adds none (same
+  render quantum); the octave voice trails by the band filters' rise time — measured to
+  half level ~10 ms below ~250 Hz, ~5 ms at 400 Hz, ~2 ms at 1 kHz. Narrower low bands
+  would separate close low voicings better at the cost of more lag; the hard case is two
+  partials sharing one band (they beat instead of dividing). CPU ≈3 % of a core for −1,
+  ≈6 % with all three voices (node). `scripts/check-qualia-octave.mjs` (in `npm run check`)
+  drives the real worklet: bit-exact bypass, per-voice level/purity sweeps 80 Hz–1 kHz,
+  onset level, a transposed four-note chord, range, lag, NaN recovery, CPU.
 - **Solo boost** — a pre-amp boost block after the drives, so it pushes the **NAM capture**
   harder and the solo voice is the amp's own breakup (a boost after the amp would only be
   louder, which the rig fader already does). `boost.on` is the **solo switch** (`` ` `` key,
