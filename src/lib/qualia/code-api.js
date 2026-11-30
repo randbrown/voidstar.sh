@@ -475,6 +475,28 @@ export function installCodeApi(deps) {
       mirror: gsBool(() => getMirror(), (on) => setMirror(on)),
       /** Flip between user/environment cameras (phones). Async. */
       flip: () => safe(() => pose.flipFacing()),
+      /** Video inputs: [{index, id, label, active}]. Async (enumerateDevices). */
+      list: () => safe(() => page.listCams()),
+      /** device() → {id, label} of the open camera (null when off).
+       *  device(ref) switches camera — ref is an index into list() (wraps,
+       *  negatives count from the end), a deviceId, or a label (exact, then
+       *  case-insensitive substring: device('logitech')). Opens the camera if
+       *  it's off. Async: resolves to {index, id, label}. A pattern gives a
+       *  lane — device("<0 1>/8") — but every switch reopens the track. */
+      device: (ref) => {
+        if (ref === undefined) return page.getActiveCam();
+        if (isPattern(ref)) return knobLane(ref, (v) => { page.selectCam(v).catch(() => {}); });
+        return safe(() => page.selectCam(ref));
+      },
+      /** Cycle to the next / previous video input (wraps). Async. */
+      next: () => safe(() => page.stepCam(1)),
+      prev: () => safe(() => page.stepCam(-1)),
+      /** Preview size: 'small' | 'large' | 'full' | 'hidden'. 'hidden' only
+       *  hides the preview — the camera keeps running for pose + quales. */
+      size: gs(() => page.getCamSize(), (v) => page.setCamSize(v)),
+      /** Preview on/off without touching the camera: show(false) hides it
+       *  (pose keeps tracking), show(true) restores the last visible size. */
+      show: gsBool(() => page.getCamSize() !== 'hidden', (on) => page.setCamShown(on)),
       /** Hardware camera zoom where supported; zoom() reads caps' value. */
       zoom: (v) => {
         if (isPattern(v)) return knobLane(v, (x) => pose.setZoom(+x));

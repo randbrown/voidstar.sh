@@ -505,6 +505,17 @@ qualia.cam.source("camera")        // webcam feed on ("off" stops it)
 qualia.cam.rotate(90); qualia.cam.mirror(true); qualia.cam.flip()
                                    // rotate/mirror persist PER CAMERA (deviceId) —
                                    // switching cameras restores each one's own
+await qualia.cam.list()            // [{index, id, label, active}] video inputs
+qualia.cam.device()                // {id, label} of the open camera (null when off)
+qualia.cam.device(1)               // switch by index (wraps, -1 = last), deviceId,
+qualia.cam.device('logitech')      // or label (exact, then substring); opens the
+                                   // camera if it's off. Async → {index, id, label}
+qualia.cam.next(); qualia.cam.prev()
+                                   // cycle through the video inputs
+qualia.cam.show(false)             // hide the PREVIEW only — the camera keeps
+                                   // running, so pose + camera quale carry on;
+                                   // show(true) restores the last visible size
+qualia.cam.size('full')            // preview size: small | large | full | hidden
 qualia.cam.zoom(2)                 // hardware zoom where supported
 qualia.cam.caps()                  // hardware controls the track reports (exposure,
                                    // shutter, iso, torch, …) — null when none

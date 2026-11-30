@@ -2677,6 +2677,90 @@ export function initQualiaPage() {
   btnCamera.addEventListener('click', () => setCamSize(camSizeIdx + 1));
   setCamSize(camSizeIdx);
 
+  // ── Code-API camera helpers (qualia.cam.list/device/next/size/show) ───────
+  // Preview size by name. 'hidden' only fades the <video> (opacity 0) — the
+  // track keeps running, so pose detection and the camera quale carry on.
+  // show(false)/show(true) remember the last visible size to come back to.
+  let lastVisibleCamSizeIdx = CAM_SIZES[camSizeIdx] === 'hidden' ? 0 : camSizeIdx;
+  function getCamSizeName() { return CAM_SIZES[camSizeIdx]; }
+  function setCamSizeByName(v) {
+    const idx = typeof v === 'number' ? v : CAM_SIZES.indexOf(String(v).toLowerCase());
+    if (idx < 0 || !Number.isFinite(idx)) {
+      console.warn(`[qualia] cam.size: expected ${CAM_SIZES.join(' | ')}, got "${v}"`);
+      return;
+    }
+    const cur = CAM_SIZES[camSizeIdx];
+    if (cur !== 'hidden') lastVisibleCamSizeIdx = camSizeIdx;
+    setCamSize(idx | 0);
+  }
+  function setCamShown(on) {
+    const hidden = CAM_SIZES[camSizeIdx] === 'hidden';
+    if (on && hidden) setCamSize(lastVisibleCamSizeIdx);
+    else if (!on && !hidden) setCamSizeByName('hidden');
+  }
+
+  async function listCams() {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const activeId = pose.getActiveDeviceId?.() || null;
+    return all.filter(d => d.kind === 'videoinput').map((d, i) => ({
+      index: i,
+      id: d.deviceId,
+      label: d.label || `Camera ${i + 1}`,
+      active: !!activeId && d.deviceId === activeId,
+    }));
+  }
+  // Selections are serialized — a patterned cam.device("<0 1>") lane can fire
+  // again before the previous getUserMedia settles, and two overlapping opens
+  // fight over the track.
+  let camSwitchChain = Promise.resolve();
+  function selectCam(ref) {
+    const run = async () => {
+      const cams = await listCams();
+      if (!cams.length) { console.warn('[qualia] cam.device: no cameras found'); return null; }
+      let target = null;
+      const n = typeof ref === 'number' ? ref
+              : (typeof ref === 'string' && /^-?\d+$/.test(ref.trim())) ? +ref : null;
+      if (n !== null) {
+        target = cams[((n % cams.length) + cams.length) % cams.length];
+      } else {
+        const s = String(ref ?? '');
+        const lower = s.toLowerCase();
+        target = cams.find(c => c.id === s)
+              || cams.find(c => c.label.toLowerCase() === lower)
+              || cams.find(c => c.label.toLowerCase().includes(lower));
+      }
+      if (!target) { console.warn(`[qualia] cam.device: no camera matches "${ref}"`); return null; }
+      if (poseSelect.value === 'off') {
+        // Camera is off: remember the choice and open it via the normal
+        // pose-source path (which reads the stored id).
+        storeDeviceId('cam', target.id);
+        poseSelect.value = 'camera';
+        poseSelect.dispatchEvent(new Event('change'));
+        return { index: target.index, id: target.id, label: target.label };
+      }
+      if (target.active) return { index: target.index, id: target.id, label: target.label };
+      pose.stopCamera();
+      const chosen = await pose.startCamera({ deviceId: target.id, video: videoEl });
+      activateCameraTransform(chosen);
+      if (chosen) storeDeviceId('cam', chosen);
+      camPicker.populate(chosen);
+      restoreCamAdjust();
+      setTimeout(refreshCameraCard, 1200);
+      const c = (await listCams()).find(x => x.id === chosen) || target;
+      return { index: c.index, id: c.id, label: c.label };
+    };
+    const p = camSwitchChain.then(run, run);
+    camSwitchChain = p.catch((err) => console.warn('[qualia] camera switch failed:', err));
+    return p;
+  }
+  async function stepCam(dir = 1) {
+    const cams = await listCams();
+    if (!cams.length) return null;
+    const cur = cams.findIndex(c => c.active);
+    const from = cur < 0 ? (dir > 0 ? -1 : 0) : cur;
+    return selectCam(from + (dir < 0 ? -1 : 1));
+  }
+
   // ── Split-screen (camera ⟂ visualizer) ────────────────────────────────────
   // A dedicated control, separate from the floating cam-size cycle: split is a
   // layout mode (the fx stage shrinks to one half, the camera fills the other),
@@ -9284,6 +9368,16 @@ export function initQualiaPage() {
         poseSelect.dispatchEvent(new Event('change'));
       },
       getPoseSource: () => poseSelect?.value ?? 'off',
+      listCams,
+      selectCam,
+      stepCam,
+      getActiveCam: () => {
+        const id = pose.getActiveDeviceId?.() || null;
+        return id ? { id, label: pose.getActiveLabel?.() || '' } : null;
+      },
+      getCamSize: getCamSizeName,
+      setCamSize: setCamSizeByName,
+      setCamShown,
       captureQualem,
       applyQualem,
       refreshQualemList: () => renderQualemList(),
