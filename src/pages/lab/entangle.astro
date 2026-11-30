@@ -78,6 +78,9 @@ import '../../styles/themes.css';
     .ent-oribtn { padding: .55rem .8rem; font: inherit; font-size: .82rem; cursor: pointer; border-radius: .5rem;
       background: #120f24; color: var(--text); border: 1px solid var(--border); transition: .12s; }
     .ent-oribtn.on { border-color: var(--cyan); color: var(--cyan); }
+    .ent-inputs { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0 0 .2rem; }
+    .ent-inputs .ent-oribtn { padding: .5rem .3rem; font-size: .76rem; line-height: 1.25; }
+    .ent-inputs + .ent-posenote { margin: .35rem 0 .6rem; }
     .ent-posenote { margin-top: .55rem; font-size: .8rem; text-align: center; }
     .ent-posenote[data-kind="ok"]    { color: var(--cyan); }
     .ent-posenote[data-kind="muted"] { color: var(--muted); font-style: italic; }

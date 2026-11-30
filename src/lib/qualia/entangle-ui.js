@@ -10,7 +10,7 @@
 // no markup changes; colors come from the existing voidstar CSS tokens.
 
 import { createEntangle } from './entangle.js';
-import { SKELETON_BONES } from './pose-features.js';
+import { SKELETON_BONES, reachBones } from './pose-features.js';
 import { readKnobs } from './theme.js';
 
 const STYLE_ID = 'entangle-style';
@@ -405,10 +405,20 @@ export function initEntangleUI({ core, mesh, actions = {} }) {
     const head = P(joints[0]), shL = P(joints[1]), shR = P(joints[2]);
     if (head && shL && shR) line(head, { x: (shL.x + shR.x) / 2, y: (shL.y + shR.y) / 2 });
     for (const [a, b] of SKELETON_BONES) { const pa = P(joints[a]), pb = P(joints[b]); if (pa && pb) line(pa, pb); }
+    // Face + hands phones ship head + palms only: dashed "reach" strands tie
+    // each hand to its head, and the palms draw larger so they read as hands.
+    const reach = reachBones(joints);
+    if (reach.length) {
+      sctx.save();
+      sctx.globalAlpha = 0.5; sctx.setLineDash([drawH * 0.04, drawH * 0.05]);
+      for (const [a, b] of reach) line(P(joints[a]), P(joints[b]));
+      sctx.restore();
+    }
 
     const r = Math.max(1.5, drawH * 0.02);
     for (const j of joints) { const p = P(j); if (p) dot(p, r); }
     if (head) dot(head, r * 2.4);
+    for (const [, b] of reach) dot(P(joints[b]), r * 1.8);
     sctx.restore();
   }
   function line(a, b) { sctx.beginPath(); sctx.moveTo(a.x, a.y); sctx.lineTo(b.x, b.y); sctx.stroke(); }

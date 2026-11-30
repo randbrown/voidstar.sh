@@ -169,7 +169,8 @@ export function createEntangle({ core, mesh, actions = {} }) {
       // Instantaneous motion = how much the tracked body moved since last msg.
       const m = Math.abs(f.headX - p.feat.headX)
               + Math.abs(f.headY - p.feat.headY)
-              + Math.abs(f.wristSpread - p.feat.wristSpread);
+              + Math.abs(f.wristSpread - p.feat.wristSpread)
+              + Math.abs(f.wristMidY - p.feat.wristMidY);   // a waved / raised hand
       p.motionInst = (p.motionInst || 0) + m;   // accumulate; drained in reduceInto
     }
     p.feat = f;

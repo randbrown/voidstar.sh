@@ -104,6 +104,10 @@ export function createPose() {
   let poseScale = 1;
   // Model quality — baked into the landmarker at create time, like numPoses.
   let modelQuality = 'lite';
+  // false = face-only: the worker skips the pose model entirely and the face
+  // anchor's head-only stand-in is the person (entangle phones' face + hands
+  // input). Worker-only — the main-thread fallback always runs the body.
+  let bodyWanted = true;
   // Confidence thresholds — baked into the landmarker at create time.
   let detectConf = 0.05, presenceConf = 0.05, trackConf = 0.05;
   // Low-light boost — brightens the frames the DETECTOR sees (the on-screen
@@ -184,7 +188,7 @@ export function createPose() {
     return useWorker;
   }
   function workerConfig() {
-    return { numPoses, detectConf, presenceConf, trackConf, model: modelQuality };
+    return { numPoses, detectConf, presenceConf, trackConf, model: modelQuality, body: bodyWanted };
   }
   function pushLowLight() {
     if (worker && useWorker) {
@@ -1072,6 +1076,15 @@ export function createPose() {
     if (hasLandmarker()) await buildLandmarker();
     return modelQuality;
   }
+  /** Body model on/off. Off only makes sense with the face anchor on (the
+   *  face is then the whole person); rebuilds the worker landmarker in place. */
+  async function setBodyEnabled(on) {
+    const b = !!on;
+    if (b === bodyWanted) return bodyWanted;
+    bodyWanted = b;
+    if (hasLandmarker()) await buildLandmarker();
+    return bodyWanted;
+  }
   /** Low-light boost config, partial patch: {amount 0..1, auto bool}. */
   function setLowLight(cfg = {}) {
     if (cfg.amount != null) {
@@ -1143,6 +1156,8 @@ export function createPose() {
     setInputPad,
     setFaceAnchor,
     isFaceAnchored: () => faceWanted,
+    setBodyEnabled,
+    isBodyEnabled: () => bodyWanted,
     getInputPad:   () => inputPad,
     getInferMs:    () => Math.round(inferMs),
     setHandsEnabled,
