@@ -378,10 +378,16 @@ export function installCodeApi(deps) {
       return overlay.getOption(key);
     },
     sparkStyle: gs(() => overlay.getSparkStyle(), (s) => overlay.setSparkStyle(s)),
-    /** glitch() → all modes; glitch('mosh') reads; glitch('mosh','flip') writes. */
+    /** glitch() → all modes; glitch('mosh') reads; glitch('mosh','flip') writes.
+     *  From code a 'blip' / 'flip' write is also a hit: it fires right away
+     *  (blip flashes, flip toggles), then the glitch keeps reacting to hard
+     *  kicks as usual — so a qglitch lane's blip/flip steps land on the beat. */
     glitch: (name, mode) => {
       if (name === undefined) return page.getGlitchModes();
-      if (mode !== undefined) page.setGlitchMode(name, mode);
+      if (mode !== undefined) {
+        page.setGlitchMode(name, mode);
+        if (mode === 'blip' || mode === 'flip') page.fireGlitch?.(name);
+      }
       return page.getGlitchModes()[name];
     },
     mosh:   gsConfig(() => overlay.getMoshConfig(),   (c) => overlay.setMoshConfig(c)),
@@ -835,7 +841,9 @@ export function installCodeApi(deps) {
         expr: (v) => `qualia.autoPhase(${v})` },
       ...Object.keys(page.getGlitchModes()).map((name) => ({
         key: `glitch.${name}`, label: name, off: 'off',
-        get: () => page.getGlitchModes()[name], set: (v) => api.glitch(name, v),
+        // Straight to the mode setter: restoring a blip/flip on exit re-arms
+        // it, it shouldn't fire a hit the way a typed call does.
+        get: () => page.getGlitchModes()[name], set: (v) => page.setGlitchMode(name, v),
         expr: (v) => `qualia.glitch('${name}', '${v}')`,
       })),
       ...CODE_OVERLAYS.map((key) => ({

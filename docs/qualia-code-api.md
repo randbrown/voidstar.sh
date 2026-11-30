@@ -57,7 +57,7 @@ stack(
 | `qset(paramId, pat)` | Set an **active-quale** param per event. Continuous signals need `.segment(n)`. Claims **auto-phase** on a colliding param. |
 | `qpreset(pat)` | Apply factory/user presets by name per event. Claims **auto-phase**. |
 | `qphase(pat)` | Step the quale's phase per event (value = direction ±1). Claims **auto-phase**. |
-| `qglitch(name, pat)` | Set a glitch post's mode per event (`ascii/mosh/edge/stitch/voxel/negative` × `off/on/blip/flip`). |
+| `qglitch(name, pat)` | Set a glitch post's mode per event (`ascii/mosh/edge/stitch/voxel/negative` × `off/on/blip/flip`). A `blip`/`flip` event is also a hit: blip flashes, flip toggles, on that event. |
 | `qtext(pat)` | Write the **Text** quale's text per event (the text video-synth — pair with `quale("text")`). Underscores render as spaces: `qtext("<VOID one_more_time>")`. |
 | `qcall(fn, pat)` | Call `fn(value, hap)` per event — the generic escape hatch. |
 | `pat.qtrig(fn)` | **Chainable, keeps the audio**: fires `fn(value, hap)` on each event of the pattern it's chained to — `s("bd*4").qtrig(() => qualia.phase())`. |
@@ -413,7 +413,9 @@ qualia.crawler({ follow: "pose" }) // the spider layer's tunables: follow auto|p
                                    // palette theme|reel|mono — overlay('crawler', on) toggles
 qualia.glitch("mosh", "flip")      // modes: off | on | blip | flip
                                    // blip/flip fire on hard kicks, round-robin across glitches;
-                                   // a flip returns to the default (the 'on' glitch, else none)
+                                   // a flip returns to the default (the 'on' glitch, else none).
+                                   // From code the call itself is also a hit: blip flashes now,
+                                   // flip toggles now (call 'flip' again to toggle it back).
                                    // on the next kick: default → flip1 → default → flip2 → …
 qualia.mosh({ intensity: .8 })     // tunables; also qualia.edge / qualia.stitch / qualia.voxel
 qualia.ascii({ color: 'color' })   // ascii: color mono|color|theme (per-character colour from

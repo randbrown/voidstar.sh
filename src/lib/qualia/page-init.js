@@ -3704,6 +3704,10 @@ export function initQualiaPage() {
   function setGlitchMode(glitch, mode) {
     if (!GLITCH_MODES.includes(mode)) return;
     if (!GLITCH_KEYS.includes(glitch)) return;
+    // Re-asserting the current mode is a no-op — a Strudel lane re-sends its
+    // value every event, and resetting here would knock down a blip/flip the
+    // last kick (or fireGlitch) just put up.
+    if (glitchModes[glitch] === mode) return;
     glitchModes[glitch] = mode;
     blipExpiresAt[glitch] = 0;
     // Sync overlay option: 'on' shows, reactive modes start hidden and
@@ -9343,6 +9347,7 @@ export function initQualiaPage() {
         return quantizeScene;
       },
       setGlitchMode,
+      fireGlitch,
       getGlitchModes: () => ({ ...glitchModes }),
       setBlackout,
       setZen,
@@ -9835,6 +9840,32 @@ export function initQualiaPage() {
   let glitchLastConsumedHardKickAt = 0;
   let glitchLastWinner = null;
   let flipShowing = null;   // the flip glitch the last kick brought up, if any
+  function dropFlip() {
+    overlay.setOption(flipShowing, false);
+    flipShowing = null;
+    restoreDefaultGlitch();
+  }
+  function raiseGlitch(winner, now) {
+    flipShowing = null;
+    captureDefaultGlitch();
+    glitchLastWinner = winner;
+    overlay.setOption(winner, true);
+    if (glitchModes[winner] === 'blip') blipExpiresAt[winner] = now + BLIP_DURATION_MS;
+    else flipShowing = winner;
+  }
+  // Fire one blip/flip hit on a specific glitch NOW, as if a hard kick had
+  // landed on it — the code path (qualia.glitch / qglitch), where the pattern
+  // event IS the hit. Without it a blip/flip set from Strudel only arms the
+  // glitch for the hard-kick detector, which is gated hard and cools down
+  // for 10s, so a one-cycle `qglitch("voxel", "<off flip>")` step almost
+  // never lines up with a kick and looks like it did nothing. A flip toggles:
+  // a hit on the flip that's up drops it back to the default.
+  function fireGlitch(glitch) {
+    const mode = glitchModes[glitch];
+    if (mode !== 'blip' && mode !== 'flip') return;
+    if (mode === 'flip' && flipShowing === glitch && overlay.getOption(glitch)) dropFlip();
+    else raiseGlitch(glitch, performance.now());
+  }
   // onTick (full rAF rate): consume hard-kicks and auto-clear blip windows
   // promptly regardless of the viz frame cap; overlay.setOption just flips a
   // flag, the visible change lands on the next rendered frame.
@@ -9851,19 +9882,11 @@ export function initQualiaPage() {
       glitchLastConsumedHardKickAt = lastHardKickAt;
       if (flipShowing && glitchModes[flipShowing] === 'flip' && overlay.getOption(flipShowing)) {
         // Return kick — drop the flip, bring the default back.
-        overlay.setOption(flipShowing, false);
-        flipShowing = null;
-        restoreDefaultGlitch();
+        dropFlip();
       } else {
-        flipShowing = null;
-        captureDefaultGlitch();
         // indexOf is -1 when the last winner left the set (mode changed) or
         // on the first kick — either way the rotation restarts at entry 0.
-        const winner = reactive[(reactive.indexOf(glitchLastWinner) + 1) % reactive.length];
-        glitchLastWinner = winner;
-        overlay.setOption(winner, true);
-        if (glitchModes[winner] === 'blip') blipExpiresAt[winner] = now + BLIP_DURATION_MS;
-        else flipShowing = winner;
+        raiseGlitch(reactive[(reactive.indexOf(glitchLastWinner) + 1) % reactive.length], now);
       }
     }
     // Auto-clear any active blips whose windows have elapsed.
