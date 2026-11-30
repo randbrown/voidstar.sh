@@ -471,8 +471,8 @@ export function installCodeApi(deps) {
       walkConfig: gsConfig(() => camWalk.getConfig(), (c) => camWalk.setConfig(c)),
       /** Webcam feed into pose/quales: source('camera'|'off'). */
       source: gs(() => page.getPoseSource(), (v) => page.setPoseSource(v)),
-      rotate: gs(() => getRotation(), (deg) => setRotation(deg)),
-      mirror: gsBool(() => getMirror(), (on) => setMirror(on)),
+      rotate: gs(() => getRotation(), (deg) => page.setCamRotation ? page.setCamRotation(+deg) : setRotation(deg)),
+      mirror: gsBool(() => getMirror(), (on) => page.setCamMirror ? page.setCamMirror(on) : setMirror(on)),
       /** Flip between user/environment cameras (phones). Async. */
       flip: () => safe(() => pose.flipFacing()),
       /** Video inputs: [{index, id, label, active}]. Async (enumerateDevices). */
@@ -497,6 +497,9 @@ export function installCodeApi(deps) {
       /** Preview on/off without touching the camera: show(false) hides it
        *  (pose keeps tracking), show(true) restores the last visible size. */
       show: gsBool(() => page.getCamSize() !== 'hidden', (on) => page.setCamShown(on)),
+      /** Split screen (live camera beside the visualizer):
+       *  'off' | 'right' | 'left' | 'below' | 'above'. */
+      split: gs(() => page.getCamSplit(), (v) => page.setCamSplit(v)),
       /** Hardware camera zoom where supported; zoom() reads caps' value. */
       zoom: (v) => {
         if (isPattern(v)) return knobLane(v, (x) => pose.setZoom(+x));
@@ -521,12 +524,12 @@ export function installCodeApi(deps) {
     // — pose pipeline —
     pose: {
       smoothing:  gs(() => pose.getSmoothing(),  (v) => page.setPoseSmoothing(+v)),
-      poses:      gs(() => pose.getNumPoses(),   (n) => pose.setNumPoses(n | 0)),
-      thresholds: gsConfig(() => pose.getThresholds(), (t) => pose.setThresholds(t)),
-      linger:     gs(() => pose.getLingerMs(),   (ms) => pose.setLingerMs(+ms)),
+      poses:      gs(() => pose.getNumPoses(),   (n) => page.setNumPoses(n | 0)),
+      thresholds: gsConfig(() => pose.getThresholds(), (t) => page.setPoseThresholds(t)),
+      linger:     gs(() => pose.getLingerMs(),   (ms) => page.setPoseLinger(+ms)),
       /** Skeleton size about the screen centre — 1 = raw landmarks. */
       scale:      gs(() => pose.getScale(),      (v) => page.setPoseScale(+v)),
-      fps:        gs(() => pose.getDetectFps(),  (v) => pose.setDetectFps(+v)),
+      fps:        gs(() => pose.getDetectFps(),  (v) => page.setPoseFps(+v)),
       /** Landmarker model: 'lite' (fast) | 'full' (low-light robust) |
        *  'heavy' (accurate, slow). Rebuilds the landmarker on change. */
       model:      gs(() => pose.getModelQuality(), (q) => page.setPoseModel?.(q)),
