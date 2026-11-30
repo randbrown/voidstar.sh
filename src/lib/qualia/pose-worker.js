@@ -11,7 +11,7 @@
 // + transfer and keeps the smoothing / linger / joint-reshaping (all cheap).
 //
 // Protocol (main ⇄ worker):
-//   → { type:'init'|'config', opts }      build/rebuild the landmarker
+//   → { type:'init'|'config', opts }      build/rebuild the landmarker (opts.body:false = none)
 //   ← { type:'ready' }                     landmarker is live
 //   → { type:'detect', bitmap, t, source } run inference on a transferred bmp
 //   ← { type:'result', landmarks, t, source[, gain][, face] }
@@ -52,7 +52,9 @@ let faceWanted = false;
 let faceFailed = false;
 let fileset = null;
 let landmarker = null;
-let opts = { numPoses: 3, detectConf: 0.05, presenceConf: 0.05, trackConf: 0.05, model: 'lite' };
+// body:false = face-only (entangle phones' face + hands input): the pose model
+// is never fetched or run, only the face detector rides the detect tick.
+let opts = { numPoses: 3, detectConf: 0.05, presenceConf: 0.05, trackConf: 0.05, model: 'lite', body: true };
 
 // ── Low-light boost ──────────────────────────────────────────────────────────
 // Brightens the frames the DETECTOR sees before inference — the on-screen
@@ -229,6 +231,7 @@ function pickFace(detections, iw, ih, map) {
 async function buildLandmarker() {
   await ensureVision();
   if (landmarker) { try { landmarker.close(); } catch {} landmarker = null; }
+  if (opts.body === false) return;   // face-only: no pose model at all
   const common = {
     runningMode: 'VIDEO',
     numPoses: opts.numPoses,

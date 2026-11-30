@@ -104,6 +104,74 @@ export function poseFeatures(person) {
   };
 }
 
+// ── Face + hands (entangle phones' default input) ───────────────────────────
+// A front-camera selfie reliably shows a face and, when raised, a hand — almost
+// never a body. These fill the SAME 8 floats from that framing, so the host's
+// crowd reduction is untouched:
+//   headX/headY   ← the face (nose), exactly as the body path
+//   wristSpread   ← two hands: their distance; one hand (the other holds the
+//                   phone): twice its distance from the face, i.e. a mirrored
+//                   pair — so "reach out" reads like "arms wide". No hand → 0.
+//   wristMidY     ← mean hand height → crowd.rise when hands go up. No hand → 0.
+//   shoulderSpan  ← face size (lean in = bigger)
+//   shoulderRoll  ← head tilt (eye line)
+//   headPitch     ← rough nod from the nose between eye line and mouth
+//   confidence    ← 0.8 × head visibility, floored at 0.5 while a hand is held
+// All inputs are in the raw camera frame (normalized 0..1).
+
+/** Palm centre of one 21-point MediaPipe hand (wrist + index/middle/pinky MCPs). */
+export function palmCenter(lms) {
+  if (!lms || lms.length < 18) return null;
+  const ids = [0, 5, 9, 17];
+  let x = 0, y = 0;
+  for (const i of ids) { x += lms[i].x; y += lms[i].y; }
+  return { x: x / 4, y: y / 4 };
+}
+
+const clamp1 = (v) => (v < -1 ? -1 : v > 1 ? 1 : v);
+
+/**
+ * @param {{ person?: object|null, face?: object|null, hands?: Array<{x:number,y:number}> }} s
+ *   person: head-only Person from pose.js (face-anchored, smoothed + lingered);
+ *   face: pose.frame.face ({x,y,w,h,score,kp}); hands: 0–2 palm centres.
+ */
+export function faceHandFeatures({ person = null, face = null, hands = [] } = {}) {
+  const f = {
+    headX: poseHeadX(person), headY: poseHeadY(person),
+    shoulderSpan: 0, shoulderRoll: 0, headPitch: 0,
+    wristSpread: 0, wristMidY: 0, confidence: 0,
+  };
+  if (face && face.w > 0) {
+    f.shoulderSpan = clamp1((face.w - 0.30) / 0.20);
+    const rEye = face.kp?.[0], lEye = face.kp?.[1], nose = face.kp?.[2], mouth = face.kp?.[3];
+    if (rEye && lEye) {
+      const dx = lEye[0] - rEye[0], dy = lEye[1] - rEye[1];
+      const d = Math.hypot(dx, dy);
+      if (d > 1e-3) f.shoulderRoll = clamp1(((rEye[1] - lEye[1]) / d) * 2);
+      if (nose && mouth) {
+        const eyeY = (rEye[1] + lEye[1]) / 2, span = mouth[1] - eyeY;
+        if (span > 1e-3) f.headPitch = clamp1(((nose[1] - eyeY) / span - 0.55) / 0.25);
+      }
+    }
+  }
+  const hs = (hands || []).filter(Boolean);
+  if (hs.length) {
+    let spread = 0;
+    if (hs.length >= 2) spread = Math.hypot(hs[1].x - hs[0].x, hs[1].y - hs[0].y);
+    else {
+      const cx = face ? face.x + face.w / 2 : (person?.head?.x ?? 0.5);
+      const cy = face ? face.y + face.h / 2 : (person?.head?.y ?? 0.5);
+      spread = 2 * Math.hypot(hs[0].x - cx, hs[0].y - cy);
+    }
+    f.wristSpread = clamp1((spread - 0.40) / 0.30);
+    let my = 0; for (const h of hs) my += h.y;
+    f.wristMidY = clamp1((my / hs.length - 0.55) * 2.5);
+  }
+  const headVis = person?.head?.visibility || 0;
+  f.confidence = Math.max(0.8 * headVis, hs.length ? 0.5 : 0);
+  return f;
+}
+
 /** Pack/unpack the feature vector as a fixed-order array for the wire. */
 export const FEATURE_ORDER = [
   'headX', 'headY', 'shoulderSpan', 'shoulderRoll',
@@ -132,6 +200,20 @@ export const SKELETON_BONES = [
   [1, 7], [2, 8],  // torso sides (shoulder→hip)
   [7, 8],          // hips
 ];
+/**
+ * Extra "reach" strands for a face + hands skeleton (head + palms, no
+ * shoulders): head → each present wrist, so a hand reads as connected to its
+ * person instead of a stray dot. Empty when shoulders exist (normal bones).
+ * @param {Array<{x:number,y:number}|null>} joints  unpackSkeleton output
+ * @returns {number[][]} index pairs into SKELETON_JOINTS
+ */
+export function reachBones(joints) {
+  if (!joints?.[0] || joints[1] || joints[2]) return [];
+  const out = [];
+  if (joints[5]) out.push([0, 5]);
+  if (joints[6]) out.push([0, 6]);
+  return out;
+}
 const SKEL_VIS = 0.30;
 const SKEL_EDGE = 0.03;   // tolerance past the frame edge before a joint is dropped
 function jointXY(j) {

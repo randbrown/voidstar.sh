@@ -97,7 +97,8 @@ are always on by design), an optional one-shot sample through superdough
 line; any other name must be registered first; unregistered names hint once and stay silent), and a `qualia:horns` window event (+ `qualia.horns.active()` / `.count()` for patterns).
 Off = the hand model is never fetched (and the hand worker is terminated). Worker-only by design:
 hands never run on the main thread, even when pose itself has fallen back there.
-Hands are **not** shipped to the entanglement mesh — performer-side only.
+The performer's own hands are **not** shipped to the entanglement mesh. (Audience phones run the
+same hand worker for their *face + hands* input — below — and ship only palm centres.)
 
 The horns toggle is not the model's only consumer: a quale that declares `wantsHands: true` (e.g.
 `null_portal`, which steers its pane corners with real fingertips) keeps the same `HandLandmarker`
@@ -134,7 +135,25 @@ correct (21% with the boost on) → new 60–67% (63% with boost on)**. Far perf
 hand the sensor didn't capture; that's a lighting problem (see the camera card's hardware exposure,
 or put a little light on the hands).
 
-### Participant (selfie) tuning
+### Participant inputs (phone picks one)
+
+A front-camera selfie at arm's length almost never shows a body, so the phone page offers three
+inputs (picker above the *tap to entangle* button, remembered per phone in
+`voidstar.entangle.cam`). **All three fill the same 8-float `pose` vector**, so the host, the
+`crowd.*` reduction and the qualia are unchanged; the host can't tell which input a phone uses.
+
+| Input | What runs on the phone | Feature mapping | Skeleton overlay |
+|---|---|---|---|
+| **face + hands** (default) | BlazeFace in the pose worker with the **body model disabled** (`pose.setBodyEnabled(false)` — the pose `.task` is never fetched) + the hand worker (whole-frame tracker; no body ⇒ no wrist crops). ~230 KB + hand model, a few ms + one hand pass per tick, vs `full` BlazePose's 40–140 ms. | `faceHandFeatures` in `pose-features.js`: head x/y from the face (as before); **wristSpread** = two hands' distance, or for one hand (the other holds the phone) twice its distance from the face; **wristMidY** = hand height → `crowd.rise`; face size → shoulderSpan, eye-line tilt → shoulderRoll, rough nod → headPitch. No hand ⇒ spread/rise stay 0 (neutral). Confidence = 0.8 × head visibility, floored at 0.5 while a hand is held. | head + palm centres; host and preview draw dashed **reach strands** head → palm (`reachBones`) and larger palm dots. The phone preview also shows faint finger dots (preview only). |
+| **tilt + shake** | No camera, no ML: `deviceorientation` + `devicemotion` (`entangle-motion.js`). iOS permission is requested inside the tap. Works in total darkness and on any phone. | gamma → headX (±40°), beta relative to the pose at start → headY (±35°), high-passed acceleration envelope → wristSpread (0..1) and −wristMidY (rise). Screen rotation is accounted for. | a single presence dot. Preview is a tilt puck (position = tilt, halo = shake). |
+| **full body** | The previous selfie-tuned pipeline below (BlazePose `full` + face anchor). For a phone propped up a few steps away. | `poseFeatures` | upper-body skeleton |
+
+Palms are smoothed on the phone (EMA 0.55, 450 ms linger) since pose.js smooths body joints only.
+Sides are assigned by image x (the front camera isn't mirrored, so the subject's left hand is on the
+image's right). The host now also counts **wristMidY** changes as motion, so a waved hand feeds
+`crowd.energy`. Pure math is covered by `scripts/check-qualia-entangle-inputs.mjs`.
+
+### Participant (selfie) tuning — *full body* input
 
 Audience phones are the opposite case from the performer's camera: front lens, held at arm's length
 (face fills the frame, hips never visible), usually in a dark room. BlazePose anchors its detector on
@@ -193,7 +212,8 @@ touch the render loop.
 | `entangle-protocol.js` | The wire contract (no DOM, no transport): topic constants `T`, `MODES`, room-id helpers, and the two ingress validators `clampToSpec` / `manifestParam`. **The single security gate.** |
 | `entangle.js` | `createEntangle({core, mesh, actions})` — headless host manager. Owns the peers Map, manifest, vote tally, phase quorum, and `reduceInto(out, dt)` (the only field write). Knows nothing about the DOM. |
 | `entangle-ui.js` | `initEntangleUI(...)` — self-mounting host UI: launcher, QR/moderation modal, crowd HUD, the full-screen skeleton overlay, and the hot-path glue `core.onTick(field => entangle.reduceInto(field.crowd, field.reactDt))`. |
-| `entangle-client.js` | `initEntangleClient(root)` — runs on the phone. Renders controls from the host manifest, runs local pose, ships throttled `pose`/`skeleton`/`param`/`vote`/`phase`. Loads none of the viz engine. |
+| `entangle-client.js` | `initEntangleClient(root)` — runs on the phone. Renders controls from the host manifest, runs the chosen input (face + hands / tilt + shake / full body), ships throttled `pose`/`skeleton`/`param`/`vote`/`phase`. Loads none of the viz engine. |
+| `entangle-motion.js` | The phone's *tilt + shake* input: sensor permission, listeners, and the pure `motionFeatures` mapping. |
 | `entangle-transport-cf.js` | The transport in use (see below). |
 | `qr.js` | Lazy `qrcode` CDN wrapper (theme-aware on-screen + dark-on-white for print), plus the artistic voidstar renderer (`renderArtisticQR` — portal-ring finders, star-dust modules, `void*` chip at ECL H). |
 | `qr-interject.js` | `initQRInterject(...)` — self-mounting corner QR card. Chron's `qr.every` marks fire it on a schedule (entangle join / site link, resolved at fire time); the chron card has a "show qr now" manual trigger. |
