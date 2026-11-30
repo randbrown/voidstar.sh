@@ -135,6 +135,19 @@ const STRIP_SCHEMA = [
     { id: 'b6400', label: '6.4k', min: -15, max: 15, step: 0.5, fmt: v => `${(+v).toFixed(1)}` },
     { id: 'level', label: 'lvl',  min: -15, max: 15, step: 0.5, fmt: v => `${(+v).toFixed(1)}` },
   ] },
+  // octave — polyphonic OC-5 Poly / POG-style octave (worklets/octave.js).
+  // Audio position: right after the geq, ahead of comp + drives, so the sub
+  // voice runs through the drives and amp like the dry note. On screen it
+  // leads the drive zone. Voice knobs at ~0.67 are unity; `range` is the
+  // highest note that still gets octaved (full = all notes).
+  { id: 'octave', name: 'octave', chip: 'oct', group: 'main', cluster: 'drive', toggle: true, params: [
+    { id: 'direct', label: 'dry',  min: 0, max: 1, step: 0.01 },
+    { id: 'sub1',   label: '−1',   min: 0, max: 1, step: 0.01 },
+    { id: 'sub2',   label: '−2',   min: 0, max: 1, step: 0.01 },
+    { id: 'up',     label: '+1',   min: 0, max: 1, step: 0.01 },
+    { id: 'range',  label: 'rng',  min: 0, max: 1, step: 0.01, fmt: v => (v >= 0.999 ? 'all' : `${Math.round(80 * Math.pow(30, v))}Hz`) },
+    { id: 'tone',   label: 'tone', min: 0, max: 1, step: 0.01, fmt: v => `${(250 * Math.pow(24, v) / 1000).toFixed(1)}k` },
+  ] },
   { id: 'comp',   name: 'comp',   group: 'util', toggle: true,  params: [{ id: 'threshold', label: 'thr', min: -60, max: 0, step: 1, fmt: v => `${v|0}dB` }, { id: 'ratio', label: 'rat', min: 1, max: 20, step: 0.5, fmt: v => `${(+v).toFixed(1)}:1` }, { id: 'attack', label: 'atk', min: 0, max: 0.1, step: 0.001, fmt: v => `${Math.round(v*1000)}ms` }, { id: 'release', label: 'rel', min: 0.01, max: 1, step: 0.01, fmt: v => `${Math.round(v*1000)}ms` }] },
   { id: 'earth',  name: 'earth',  group: 'main', cluster: 'drive', toggle: true, sub: ['earthGate'], params: [
     { id: 'drive', label: 'gain', min: 0, max: 1, step: 0.01 },
@@ -1788,7 +1801,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // its box and only run while it's engaged) — they don't earn top-level pills.
   const HEAD_TOGGLE_STAGES = {
     strip: ['earth', 'metal', 'amp', 'cab', 'delay', 'reverb'],
-    drive: ['earth', 'metal', 'boost'],
+    drive: ['octave', 'earth', 'metal', 'boost'],
     tone:  ['amp', 'eq', 'cab'],
     space: ['spring', 'delay', 'reverb'],
     util:  ['geq', 'comp', 'hpf', 'gate', 'peq'],
@@ -1963,6 +1976,12 @@ export function createLooper({ audio, syncStrudel } = {}) {
     const sr = looperAudio.getLatencyInfo?.()?.sampleRate || 48000;
     // Solo boost: a voice only costs latency while the solo switch is on, and
     // the switch itself costs whatever its enabled voices do.
+    // Octave: the dry path adds nothing — only the octave voices trail the
+    // note (the filter bank's rise time, measured by check-qualia-octave).
+    if (stage === 'octave') {
+      showRigToast('octave: dry adds no latency — the octave voice trails ~10 ms on low notes, ~2–5 ms in the mids');
+      return;
+    }
     if (stage === 'boost') {
       const voices = BOOST_VOICES.filter(v => model.strip[v]?.on);
       const ms = Math.round(voices.reduce((t, v) => t + stageLatencySeconds(v, sr), 0) * 1000);
@@ -3120,10 +3139,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
     { stage: 'delay',  param: 'mix',   label: 'delay'  },
     { stage: 'reverb', param: 'mix',   label: 'reverb' },
   ];
-  // Toggle-only pill columns, placed in chain order: solo·amp·cab between the
-  // drives and the time effects, comp·gate (the utility pair) after them.
+  // Toggle-only pill columns: oct·solo·amp·cab between the drives and the
+  // time effects, comp·gate (the utility pair) after them.
   const MINI_PILL_COLS = [
-    { after: 'metal',  stages: ['boost', 'amp', 'cab'] },
+    { after: 'metal',  stages: ['octave', 'boost', 'amp', 'cab'] },
     { after: 'reverb', stages: ['comp', 'gate'] },
   ];
   const miniKnobs = new Map();   // `${stage}:${param}` -> { knob, valEl, min, max, fmt }
@@ -3225,7 +3244,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'ctrl-btn rig-mini-pill';
         b.textContent = st?.chip || st?.name || id;   // boost reads as 'solo' on the board
-        b.title = `Enable / bypass ${id === 'gate' ? 'the strip noise gate' : id === 'comp' ? 'the compressor' : id === 'boost' ? 'the solo boost' : st?.name || id}`;
+        b.title = `Enable / bypass ${id === 'gate' ? 'the strip noise gate' : id === 'comp' ? 'the compressor' : id === 'boost' ? 'the solo boost' : id === 'octave' ? 'the octave pedal' : st?.name || id}`;
         b.addEventListener('click', () => stripToggle(id, !model.strip[id].on));
         miniPills.set(id, b);
         col.append(b);

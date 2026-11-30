@@ -33,6 +33,7 @@
 // reliably across browsers.
 import recorderWorkletUrl from './worklets/looper-recorder.js?url&no-inline';
 import neuralWorkletUrl from './worklets/neural-amp.js?url&no-inline';
+import octaveWorkletUrl from './worklets/octave.js?url&no-inline';
 import { createStretchNode } from './looper-stretch.js';
 import { createRigStrip } from './rig-strip.js';
 import { makeLimiter, makeRigLimiter, setLimiterEngaged, softLimiterReductionDb, RIG_LEVEL_MAX } from './limiter.js';
@@ -82,6 +83,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   let ctx = null;
   let workletReady = null;          // Promise<boolean> — memoised module load
   let neuralReady = null;           // Promise<boolean> — neural-amp worklet module
+  let octaveReady = null;           // Promise<boolean> — octave pedal worklet module
 
   // ── capture graph ──
   let stream = null;
@@ -249,7 +251,17 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
         neuralReady = Promise.resolve(false);
       }
     }
-    try { await neuralReady; } catch {}
+    // Octave pedal worklet — same deal: the strip passes dry if it's missing.
+    if (!octaveReady) {
+      if (ctx.audioWorklet && typeof ctx.audioWorklet.addModule === 'function') {
+        octaveReady = ctx.audioWorklet.addModule(octaveWorkletUrl)
+          .then(() => true)
+          .catch((err) => { console.warn('[qualia] octave worklet failed to load:', err); return false; });
+      } else {
+        octaveReady = Promise.resolve(false);
+      }
+    }
+    try { await Promise.all([neuralReady, octaveReady]); } catch {}
     return ctx;
   }
 

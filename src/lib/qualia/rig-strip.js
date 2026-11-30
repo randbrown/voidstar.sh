@@ -3,8 +3,8 @@
 // Tone's wrapped context can't host the recorder worklet, and these nodes don't
 // need it). Fixed-order series chain, laid out like a physical pedalboard:
 //
-//   in → GEQ(7-band) → comp → earth → earth gate → metal → metal gate
-//      → spring (conv., pre-amp) → amp → EQ(lo/mid/hi) → cab → HPF → gate
+//   in → GEQ(7-band) → octave → comp → earth → earth gate → metal → metal gate
+//      → solo boost → spring (conv., pre-amp) → amp → EQ(lo/mid/hi) → cab → HPF → gate
 //      → delay (p-pong) → reverb (conv.) → PEQ(8-band) → pan → out
 //
 // Two reverbs, two jobs. `spring` sits in FRONT of the amp, where a Twin's own
@@ -112,6 +112,13 @@ export function sanitizePeqBands(bands) {
 
 export const STRIP_DEFAULTS = {   // listed in chain order
   geq:    { on: false, b100: 0, b200: 0, b400: 0, b800: 0, b1600: 0, b3200: 0, b6400: 0, level: 0 },
+  // Polyphonic octave (worklets/octave.js, OC-5 Poly / POG-style filter
+  // bank): after the GEQ, before the comp + drives, so the sub voice goes
+  // through the drives and the amp like the dry note. Knobs 0…1: `direct` is
+  // the dry level, `sub1`/`sub2`/`up` the −1/−2/+1 octave voices (≈0.67 =
+  // unity), `range` the highest note that still gets octaved (80 Hz…2.4 kHz,
+  // 1 = everything), `tone` a low-pass on the sub voices (250 Hz…6 kHz).
+  octave: { on: false, direct: 1, sub1: 0.7, sub2: 0, up: 0, range: 1, tone: 0.5 },
   comp:   { on: false, threshold: -18, ratio: 3, attack: 0.003, release: 0.25 },
   earth:  { on: false, drive: 0.35, tone: 0.6, level: 1.0 },
   // Earth's own gate — low-gain JFET stage, so a low threshold and a slow
@@ -527,6 +534,20 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     return n;
   });
   const geqLevel = ctx.createGain();
+
+  // Octave pedal — one AudioWorkletNode carrying dry + octave voices (it mixes
+  // internally, and passes bit-exact when bypassed, so a toggle never rewires
+  // the graph). Same render quantum as the rest of the chain: the dry path adds
+  // no latency; only the octave voices trail, by the filter bank's rise time.
+  // If the worklet isn't available the GEQ feeds the comp fork directly.
+  let octave = null;
+  try {
+    octave = new AudioWorkletNode(ctx, 'octave', {
+      numberOfInputs: 1, numberOfOutputs: 1,
+      channelCountMode: 'explicit', channelCount: 1, outputChannelCount: [1],
+      processorOptions: { ...state.octave },   // live from the first quantum
+    });
+  } catch { octave = null; }
   const peqFilters = [];
   for (let i = 0; i < PEQ_BAND_COUNT; i++) {
     const n = ctx.createBiquadFilter();
@@ -622,9 +643,10 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   let geqTail = input;
   for (const n of geqFilters) { geqTail.connect(n); geqTail = n; }
   geqTail.connect(geqLevel);
-  // Comp fork: geqLevel → compIn → (comp | direct) → earthPre; routeComp()
-  // owns the fork.
-  geqLevel.connect(compIn);
+  // Octave: geqLevel → octave → compIn (or straight through without the worklet).
+  if (octave) { geqLevel.connect(octave); octave.connect(compIn); }
+  else geqLevel.connect(compIn);
+  // Comp fork: compIn → (comp | direct) → earthPre; routeComp() owns the fork.
   comp.connect(earthPre);
   // Earth stage: earthPre → shaper → tone LPF → earthPost
   earthPre.connect(earthShaper);
@@ -970,6 +992,16 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     eqMid.gain.value  = on ? clamp(state.eq.mid,  -15, 15) : 0;
     eqHigh.gain.value = on ? clamp(state.eq.high, -15, 15) : 0;
   }
+  // Octave: the worklet owns the gain ramps (one render quantum), so a stomp
+  // or a knob move never clicks; bypass is a bit-exact copy with no DSP.
+  function applyOctave() {
+    if (!octave) return;
+    const d = state.octave;
+    try {
+      octave.port.postMessage({ on: !!d.on, direct: d.direct, sub1: d.sub1, sub2: d.sub2,
+        up: d.up, range: d.range, tone: d.tone });
+    } catch {}
+  }
   function applyGeq() {
     const on = state.geq.on;
     const t = ctx.currentTime;
@@ -1144,9 +1176,9 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     panner.pan.setTargetAtTime(clamp(state.pan.pan, -1, 1), ctx.currentTime, 0.01);
   }
   // applyEarth/applyMetal each re-run their own pedal gate.
-  function applyAll() { applyGeq(); applyComp(); applyEarth(); applyMetal(); applyBoost(); applySpring(); applyAmp(); applyEq(); applyCab(); applyHpf(); applyGate(); applyDelay(); applyReverb(); applyPeq(); applyPan(); }
+  function applyAll() { applyGeq(); applyOctave(); applyComp(); applyEarth(); applyMetal(); applyBoost(); applySpring(); applyAmp(); applyEq(); applyCab(); applyHpf(); applyGate(); applyDelay(); applyReverb(); applyPeq(); applyPan(); }
 
-  const APPLY = { hpf: applyHpf, gate: applyGate, earth: applyEarth, metal: applyMetal,
+  const APPLY = { octave: applyOctave, hpf: applyHpf, gate: applyGate, earth: applyEarth, metal: applyMetal,
     earthGate: applyEarthGate, metalGate: applyMetalGate,
     boost: applyBoost, boostMid: applyBoostMid, boostBloom: applyBoostBloom, boostEp: applyBoostEp, boostSat: applyBoostSat,
     comp: applyComp, eq: applyEq, geq: applyGeq, peq: applyPeq, spring: applySpring, amp: applyAmp, cab: applyCab, delay: applyDelay, reverb: applyReverb, pan: applyPan };
@@ -1221,6 +1253,8 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     clearTimeout(springTimer); clearTimeout(springIdleTimer);
     try { neural?.port?.postMessage({ cmd: 'dispose' }); } catch {}
     try { neural?.disconnect(); } catch {}
+    try { octave?.port?.postMessage({ cmd: 'dispose' }); } catch {}
+    try { octave?.disconnect(); } catch {}
   }
 
   function getPeqAnalysers() { return { pre: peqPreTap, post: peqPostTap }; }

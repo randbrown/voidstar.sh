@@ -56,6 +56,8 @@ export const CTL_ACTIONS = new Set([
   'compToggle',
   // solo boost: the one-press macro + its individually-toggled voices
   'solo', 'boostMid', 'boostBloom', 'boostEp', 'boostSat',
+  // polyphonic octave pedal on/off
+  'octave',
   // freeze stack (Frippertronics)
   'freeze', 'freezePop', 'freezeRegrab', 'freezeClear',
   // looper transport. `recToggle` is the tether's single rec button (arm /
