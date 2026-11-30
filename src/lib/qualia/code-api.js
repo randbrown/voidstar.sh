@@ -615,6 +615,16 @@ export function installCodeApi(deps) {
         if (name === undefined) return [...AUDIO_PRESET_NAMES];
         return page.applyAudioPreset(name) ? name : null;
       },
+      /** Hard-kick gates — what fires blip/flip glitches and the cam walk's
+       *  re-aim: {floor, ratio, dominance, cooldown(ms)}. kick() reads;
+       *  kick({ratio: .8, cooldown: 4000}) merges; kick('default') resets.
+       *  Lower ratio = more kicks count; cooldown = min ms between fires. */
+      kick: (c) => {
+        if (c === 'default' || (c && typeof c === 'object')) page.patchHardKickConfig?.(c);
+        return { ...(page.getHardKickConfig?.() || {}) };
+      },
+      /** Hard kicks so far: {count, agoMs} — agoMs since the last one (null = none yet). */
+      kicks:    () => page.getHardKicks?.() ?? { count: 0, agoMs: null },
       levels:   () => ({ ...audio.getLevels() }),
       clipping: () => audio.isClipping(),
     },
