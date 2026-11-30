@@ -144,9 +144,25 @@ inputs (picker above the *tap to entangle* button, remembered per phone in
 
 | Input | What runs on the phone | Feature mapping | Skeleton overlay |
 |---|---|---|---|
-| **face + hands** (default) | BlazeFace in the pose worker with the **body model disabled** (`pose.setBodyEnabled(false)` — the pose `.task` is never fetched) + the hand worker (whole-frame tracker; no body ⇒ no wrist crops). ~230 KB + hand model, a few ms + one hand pass per tick, vs `full` BlazePose's 40–140 ms. | `faceHandFeatures` in `pose-features.js`: head x/y from the face (as before); **wristSpread** = two hands' distance, or for one hand (the other holds the phone) twice its distance from the face; **wristMidY** = hand height → `crowd.rise`; face size → shoulderSpan, eye-line tilt → shoulderRoll, rough nod → headPitch. No hand ⇒ spread/rise stay 0 (neutral). Confidence = 0.8 × head visibility, floored at 0.5 while a hand is held. | head + palm centres; host and preview draw dashed **reach strands** head → palm (`reachBones`) and larger palm dots. The phone preview also shows faint finger dots (preview only). |
-| **tilt + shake** | No camera, no ML: `deviceorientation` + `devicemotion` (`entangle-motion.js`). iOS permission is requested inside the tap. Works in total darkness and on any phone. | gamma → headX (±40°), beta relative to the pose at start → headY (±35°), high-passed acceleration envelope → wristSpread (0..1) and −wristMidY (rise). Screen rotation is accounted for. | a single presence dot. Preview is a tilt puck (position = tilt, halo = shake). |
+| **face + hands** (default) | BlazeFace in the pose worker with the **body model disabled** (`pose.setBodyEnabled(false)` — the pose `.task` is never fetched) + the hand worker (whole-frame tracker; no body ⇒ no wrist crops). ~230 KB + hand model, a few ms + one hand pass per tick, vs `full` BlazePose's 40–140 ms. | `faceHandFeatures` in `pose-features.js`: head x/y from the face (as before); **wristSpread** = two hands' distance, or for one hand (the other holds the phone) twice its distance from the face; **wristMidY** = hand height → `crowd.rise`; face size → shoulderSpan, eye-line tilt → shoulderRoll, rough nod → headPitch. No hand ⇒ spread/rise stay 0 (neutral). Confidence = 0.8 × head visibility, floored at 0.5 while a hand is held. | head ring + eyes/mouth, finger skeletons, dashed reach strands head → hand (see *Figures*). |
+| **tilt + shake** | No camera, no ML: `deviceorientation` + `devicemotion` (`entangle-motion.js`). iOS permission is requested inside the tap. Works in total darkness and on any phone. | gamma → headX (±40°), beta relative to the pose at start → headY (±35°), high-passed acceleration envelope → wristSpread (0..1) and −wristMidY (rise). Screen rotation is accounted for. | a balance beam tilting with the phone. Preview is a tilt puck (position = tilt, halo = shake). |
 | **full body** | The previous selfie-tuned pipeline below (BlazePose `full` + face anchor). For a phone propped up a few steps away. | `poseFeatures` | upper-body skeleton |
+
+**Phone-measured energy (9th float).** `crowd.energy` used to be estimated on the host from
+per-message deltas of head x/y and wrist spread, which for a face-only phone (the phone moves *with*
+the face) came out near zero, and most crowd-reactive qualia listen mainly to energy. Phones now
+append a 9th float: their own movement envelope (`createEnergyMeter` in `pose-features.js`: speed of
+head + palms + index tips for face + hands, head + wrists for full body, shake or fast tilting for
+tilt + shake; fast attack, ~0.5 s release). The host uses it when present and falls back to the old
+delta estimate for 8-float payloads. Each phone's energy also brightens its own figure on the crowd
+overlay, so the overlay reacts even on a quale that ignores `crowd.*`.
+
+**Figures** (`entangle-figure.js`, one renderer shared by the host overlay and the phone preview).
+The skeleton payload may extend past the 9 joints with 6 BlazeFace keypoints and 2×21 hand
+landmarks (114 numbers, ~700 bytes, same message rate). Face + hands phones draw as a **head ring
+with eyes and a mouth** that tilts with the head, plus **finger skeletons**, tied to the head by
+dashed reach strands; tilt + shake phones draw as a **balance beam** that tilts with the phone;
+full body is unchanged. Host ingress validates every point (`unpackFigure`).
 
 Palms are smoothed on the phone (EMA 0.55, 450 ms linger) since pose.js smooths body joints only.
 Sides are assigned by image x (the front camera isn't mirrored, so the subject's left hand is on the
@@ -213,6 +229,7 @@ touch the render loop.
 | `entangle.js` | `createEntangle({core, mesh, actions})` — headless host manager. Owns the peers Map, manifest, vote tally, phase quorum, and `reduceInto(out, dt)` (the only field write). Knows nothing about the DOM. |
 | `entangle-ui.js` | `initEntangleUI(...)` — self-mounting host UI: launcher, QR/moderation modal, crowd HUD, the full-screen skeleton overlay, and the hot-path glue `core.onTick(field => entangle.reduceInto(field.crowd, field.reactDt))`. |
 | `entangle-client.js` | `initEntangleClient(root)` — runs on the phone. Renders controls from the host manifest, runs the chosen input (face + hands / tilt + shake / full body), ships throttled `pose`/`skeleton`/`param`/`vote`/`phase`. Loads none of the viz engine. |
+| `entangle-figure.js` | The participant figure: extended skeleton wire format (face keypoints + finger landmarks), host-safe unpack, and the one `drawFigure` renderer used by host overlay + phone preview. |
 | `entangle-motion.js` | The phone's *tilt + shake* input: sensor permission, listeners, and the pure `motionFeatures` mapping. |
 | `entangle-transport-cf.js` | The transport in use (see below). |
 | `qr.js` | Lazy `qrcode` CDN wrapper (theme-aware on-screen + dark-on-white for print), plus the artistic voidstar renderer (`renderArtisticQR` — portal-ring finders, star-dust modules, `void*` chip at ECL H). |

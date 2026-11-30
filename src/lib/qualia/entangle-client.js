@@ -18,7 +18,8 @@
 // Nostr/WebRTC ./entangle-transport.js — same interface).
 import { createTransport } from './entangle-transport-cf.js';
 import { T, APP_ID, readRoomFromHash } from './entangle-protocol.js';
-import { poseFeatures, upperBodyConfidence, faceHandFeatures, palmCenter, packFeatures, packSkeleton, unpackSkeleton, orientSkeleton, orientMatrix, SKELETON_BONES, reachBones } from './pose-features.js';
+import { poseFeatures, upperBodyConfidence, faceHandFeatures, palmCenter, packFeatures, orientSkeleton, orientMatrix, createEnergyMeter } from './pose-features.js';
+import { packFigure, unpackFigure, drawFigure } from './entangle-figure.js';
 import { motionSupported, requestMotionPermission, createMotionInput, motionFeatures } from './entangle-motion.js';
 
 const POSE_INTERVAL_MS = 66;     // ~15Hz upstream
@@ -169,29 +170,30 @@ export async function initEntangleClient(root) {
   // smooth each side and linger briefly (a dropped detection mustn't snap a
   // hand off the big screen). Sides by image x: the front camera isn't
   // mirrored, so the subject's LEFT hand is on the image's right.
-  const handTrack = { t: -1, l: null, r: null, lAt: 0, rAt: 0, raw: [] };
+  const handTrack = { t: -1, l: null, r: null, lAt: 0, rAt: 0, lLms: null, rLms: null };
+  const emaPt = (prev, p) => prev ? { x: prev.x + (p.x - prev.x) * HAND_ALPHA, y: prev.y + (p.y - prev.y) * HAND_ALPHA } : { x: p.x, y: p.y };
+  const emaLms = (prev, lms) => lms.map((p, i) => emaPt(prev?.[i], p));
   function updateHands(face, now) {
     const fr = pose?.frame?.hands;
     if (fr && fr.t !== handTrack.t) {
       handTrack.t = fr.t;
-      handTrack.raw = fr.landmarks || [];
-      const palms = handTrack.raw.map(palmCenter).filter(Boolean).sort((a, b) => a.x - b.x);
+      const found = (fr.landmarks || []).map(lms => ({ lms, c: palmCenter(lms) })).filter(h => h.c).sort((a, b) => a.c.x - b.c.x);
       let L = null, R = null;
-      if (palms.length >= 2) { R = palms[0]; L = palms[palms.length - 1]; }
-      else if (palms.length === 1) {
+      if (found.length >= 2) { R = found[0]; L = found[found.length - 1]; }
+      else if (found.length === 1) {
         const cx = face ? face.x + face.w / 2 : 0.5;
-        if (palms[0].x >= cx) L = palms[0]; else R = palms[0];
+        if (found[0].c.x >= cx) L = found[0]; else R = found[0];
       }
-      const ema = (prev, p) => prev ? { x: prev.x + (p.x - prev.x) * HAND_ALPHA, y: prev.y + (p.y - prev.y) * HAND_ALPHA } : { ...p };
-      if (L) { handTrack.l = ema(handTrack.l, L); handTrack.lAt = now; }
-      if (R) { handTrack.r = ema(handTrack.r, R); handTrack.rAt = now; }
+      if (L) { handTrack.l = emaPt(handTrack.l, L.c); handTrack.lLms = emaLms(handTrack.lLms, L.lms); handTrack.lAt = now; }
+      if (R) { handTrack.r = emaPt(handTrack.r, R.c); handTrack.rLms = emaLms(handTrack.rLms, R.lms); handTrack.rAt = now; }
     }
-    if (handTrack.l && now - handTrack.lAt > HAND_LINGER_MS) handTrack.l = null;
-    if (handTrack.r && now - handTrack.rAt > HAND_LINGER_MS) { handTrack.r = null; }
-    if (!handTrack.l && !handTrack.r) handTrack.raw = [];
+    if (handTrack.l && now - handTrack.lAt > HAND_LINGER_MS) handTrack.l = handTrack.lLms = null;
+    if (handTrack.r && now - handTrack.rAt > HAND_LINGER_MS) handTrack.r = handTrack.rLms = null;
     return [handTrack.l, handTrack.r];
   }
-  function resetHands() { handTrack.t = -1; handTrack.l = handTrack.r = null; handTrack.raw = []; }
+  function resetHands() { handTrack.t = -1; handTrack.l = handTrack.r = handTrack.lLms = handTrack.rLms = null; energy.reset(); }
+  // Phone-side movement → the optional 9th pose float (crowd.energy).
+  const energy = createEnergyMeter();
 
   // Called straight from the tap: the motion permission prompt (iOS) must be
   // requested inside the gesture, before any await.
@@ -230,11 +232,20 @@ export async function initEntangleClient(root) {
       const now = performance.now();
       if (now - lastSent < POSE_INTERVAL_MS) return;
       lastSent = now;
+      // Energy: shaking, or whipping the tilt around.
+      const tiltE = energy.update(s.live ? [{ x: (f.headX + 1) / 2, y: (f.headY + 1) / 2 }] : [null], now);
+      f.energy = s.live ? Math.max(s.shake, tiltE) : 0;
       showTracking({ input: 'motion', live: s.live, shake: s.shake });
       try { transport.send(T.POSE, packFeatures(f)); } catch {}
-      // A presence dot on the big screen (motion has no body to draw).
+      // On the big screen: a balance beam (palm — head — palm) that tilts with
+      // the phone and glows with the shake.
       if (manifest.modes?.skeleton && s.live) {
-        const skel = packSkeleton({ head: { x: 0.5 + f.headX * 0.25, y: 0.5 + f.headY * 0.25, visibility: 1 } });
+        const a = f.headX * Math.PI / 4, dx = Math.cos(a) * 0.22, dy = Math.sin(a) * 0.22;
+        const cy = 0.5 + f.headY * 0.15;
+        const skel = packFigure({
+          head: { x: 0.5, y: cy, visibility: 1 },
+          wrists: { l: { x: 0.5 + dx, y: cy + dy, visibility: 1 }, r: { x: 0.5 - dx, y: cy - dy, visibility: 1 } },
+        });
         try { transport.send(T.SKELETON, skel); } catch {}
       }
     };
@@ -290,20 +301,20 @@ export async function initEntangleClient(root) {
           const face = p.frame.face || null;
           hands = updateHands(face, now);
           f = faceHandFeatures({ person, face, hands });
-          // Head + palms only — the host draws hands as reaching "strings".
+          // Head, face ring + finger skeletons (the stage draws the same figure).
           const anyone = person || hands[0] || hands[1];
-          raw = anyone ? packSkeleton({
+          raw = anyone ? packFigure({
             head: person?.head,
             wrists: { l: hands[0] && { ...hands[0], visibility: 1 }, r: hands[1] && { ...hands[1], visibility: 1 } },
-          }) : null;
+          }, { face, hands: [handTrack.lLms, handTrack.rLms] }) : null;
         } else {
-          raw = person ? packSkeleton(person) : null;
+          raw = person ? packFigure(person) : null;
           f = poseFeatures(person);
           // Selfies never show hips, so score the upper body; a face-only track
           // (body rejected by the anchor) still steers crowd x/y/sway/energy.
           f.confidence = person ? Math.max(upperBodyConfidence(person), 0.5 * (person.head?.visibility || 0)) : 0;
         }
-        drawCamera(raw, faceHands ? handTrack.raw : null);   // every frame → smooth preview
+        drawCamera(raw);                                     // every frame → smooth preview
         if (!slowChecked && !measuredAt && p.getInferMs() > 0) measuredAt = now;
         if (!slowChecked && measuredAt && now - measuredAt > SLOW_CHECK_MS) {
           slowChecked = true;
@@ -315,6 +326,12 @@ export async function initEntangleClient(root) {
         }
         if (now - lastSent < POSE_INTERVAL_MS) return;       // throttle the upstream
         lastSent = now;
+        // Energy from how fast the tracked points move (head, palms, index
+        // tips / body wrists) — the host uses it for crowd.energy.
+        const vis = (j) => (j && (j.visibility ?? 1) > 0.3 ? j : null);
+        f.energy = energy.update(faceHands
+          ? [vis(person?.head), hands[0], hands[1], handTrack.lLms?.[8] || null, handTrack.rLms?.[8] || null]
+          : [vis(person?.head), vis(person?.wrists?.l), vis(person?.wrists?.r)], now);
         showTracking({ input, person, conf: f.confidence, hands });
         try { transport.send(T.POSE, packFeatures(f)); } catch {}
         // Skeleton: ship already-oriented, but ONLY when the host has the
@@ -398,10 +415,7 @@ export async function initEntangleClient(root) {
   // camera is drawn via the orientation matrix (contain-fit, letterboxed); the
   // skeleton is mapped through the SAME matrix into the SAME fitted rect, so the
   // two always register — and both match the oriented data we ship.
-  // handLms: raw 21-point hands (face + hands input) drawn as faint finger
-  // dots so the participant can see their hand was found — preview only,
-  // never shipped (the wire carries just the palm centres).
-  function drawCamera(raw, handLms) {
+  function drawCamera(raw) {
     if (!camCanvas || !camCtx) return;
     const { W, H, ctx } = sizeCanvas();
     const vw = video?.videoWidth || 0, vh = video?.videoHeight || 0;
@@ -421,39 +435,11 @@ export async function initEntangleClient(root) {
     try { ctx.drawImage(video, 0, 0, vw, vh); } catch {}
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-    const P = (j) => j ? { x: rectX + (M.a * j.x + M.c * j.y + M.e) * rectW,
-                           y: rectY + (M.b * j.x + M.d * j.y + M.f) * rectH } : null;
-    const ref = Math.min(rectW, rectH);
-    const accent = cssVar('--cyan') || '#22d3ee';
-    const dot = (p, r) => { ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); };
-    if (handLms?.length) {
-      ctx.fillStyle = cssVar('--violet') || '#a78bfa';
-      ctx.globalAlpha = 0.7;
-      const hr = Math.max(1.2, ref * 0.006);
-      for (const hand of handLms) for (const lm of hand) dot(P(lm), hr);
-      ctx.globalAlpha = 1;
-    }
     if (!raw) return;
-    const joints = unpackSkeleton(raw);
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.strokeStyle = accent; ctx.fillStyle = accent;
-    ctx.shadowColor = accent; ctx.shadowBlur = Math.max(3, ref * 0.03);
-    ctx.lineWidth = Math.max(2, ref * 0.012);
-    const ln = (a, b) => { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); };
-    const head = P(joints[0]), shL = P(joints[1]), shR = P(joints[2]);
-    if (head && shL && shR) ln(head, { x: (shL.x + shR.x) / 2, y: (shL.y + shR.y) / 2 });
-    for (const [a, b] of SKELETON_BONES) { const pa = P(joints[a]), pb = P(joints[b]); if (pa && pb) ln(pa, pb); }
-    const reach = reachBones(joints);
-    if (reach.length) {
-      ctx.globalAlpha = 0.45; ctx.setLineDash([ref * 0.02, ref * 0.025]);
-      for (const [a, b] of reach) ln(P(joints[a]), P(joints[b]));
-      ctx.setLineDash([]); ctx.globalAlpha = 1;
-    }
-    const r = Math.max(1.5, ref * 0.011);
-    for (const j of joints) { const p = P(j); if (p) dot(p, r); }
-    if (head) dot(head, r * 2);
-    for (const [, b] of reach) dot(P(joints[b]), r * 1.8);   // palms read as hands
-    ctx.shadowBlur = 0;
+    const P = (j) => ({ x: rectX + (M.a * j.x + M.c * j.y + M.e) * rectW,
+                        y: rectY + (M.b * j.x + M.d * j.y + M.f) * rectH });
+    const accent = cssVar('--cyan') || '#22d3ee';
+    drawFigure(ctx, unpackFigure(raw), P, Math.min(rectW, rectH), { color: accent, energy: energy.value() });
   }
 
   // Motion input has no camera: the preview becomes a tilt puck (position =
