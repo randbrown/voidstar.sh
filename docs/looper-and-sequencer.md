@@ -88,6 +88,8 @@ grab waits for it (up to half a grid unit) instead of dropping back a whole unit
 previous phrase, then waits `PAD_SEC` more so a grab has the same post-roll headroom as a recorded
 take — without it a positive nudge couldn't slide a grab, so grabs sat early by the whole nudge.
 Synced with Strudel stopped, a grab is free-length at the panel cps, and the status says so.
+A grab from a stopped looper starts the whole looper (every track with a take, same boundary lock as
+▶), on every grab path: panel button, mini ⧉, hotkey `7`, MIDI, and the tether pad.
 
 **Grab length = audible blocks.** `retro cyc` (default 8) is a *block size*, not a fixed count:
 grab walks back from OUT one block at a time and keeps every consecutive block that has sound in

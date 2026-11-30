@@ -856,7 +856,16 @@ export function createLooper({ audio, syncStrudel } = {}) {
       model.armedTrackId = t.id;
       renderTracks();
     }
+    // Grabbing means "I want to hear this back": if the looper was stopped,
+    // start the whole looper, not just the new take. Sampled after the grab
+    // lands (it can wait for a downbeat) so a play/stop meanwhile wins.
+    const wasPlaying = looperAudio.anyPlaying();
     await commitTake(t, res, 'grabbed');
+    if (!wasPlaying) {
+      const others = model.tracks.filter(o => o !== t && o.buffer && !looperAudio.isVoicePlaying(o.id));
+      for (const o of others) await looperAudio.playVoice(o, { grid: o.grid, syncOn: syncOn(), cps: currentCps(), immediate: model.immediate });
+      if (others.length) { syncRenderers(); refreshTransport(); refreshLooperBtn(); setStatus(`grabbed · ${fmtLen(t.length)} cyc · looping`); }
+    }
   }
 
   // ── live lookback buffer ───────────────────────────────────────────────────
