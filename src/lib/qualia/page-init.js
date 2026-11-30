@@ -181,7 +181,8 @@ const BLIP_DURATION_MS = 280;
 //   - cooldown since last fire (turns it into "occasional flare", not a
 //     stutter on every sub-loaded beat)
 const HARD_KICK_PULSE_THRESH = 0.95;     // rising-edge pulse minimum
-const HARD_KICK_FLOOR        = 0.70;     // absolute bass minimum
+const HARD_KICK_FLOOR        = 0.60;     // absolute bass minimum (at the kick's peak)
+const HARD_KICK_WINDOW_MS    = 120;      // gates read the bass PEAK this long after the onset
 const HARD_KICK_RATIO        = 0.92;     // ≥ 92% of recent rolling peak
 const HARD_KICK_DOMINANCE    = 1.15;     // bass ≥ 1.15× max(mids, highs)
 const HARD_KICK_PEAK_HALF_S  = 6;        // rolling-peak half-life (seconds)
@@ -3706,7 +3707,7 @@ export function initQualiaPage() {
     if (!GLITCH_KEYS.includes(glitch)) return;
     // Re-asserting the current mode is a no-op — a Strudel lane re-sends its
     // value every event, and resetting here would knock down a blip/flip the
-    // last kick (or fireGlitch) just put up.
+    // last kick just put up.
     if (glitchModes[glitch] === mode) return;
     glitchModes[glitch] = mode;
     blipExpiresAt[glitch] = 0;
@@ -9347,7 +9348,6 @@ export function initQualiaPage() {
         return quantizeScene;
       },
       setGlitchMode,
-      fireGlitch,
       getGlitchModes: () => ({ ...glitchModes }),
       setBlackout,
       setZen,
@@ -9788,6 +9788,8 @@ export function initQualiaPage() {
   let prevAnyBeat      = 0;
   let lastHardKickAt   = 0;
   let lastBeatAt       = 0;
+  let kickPendingUntil = 0;   // onset window open (see HARD_KICK_WINDOW_MS)
+  let kickBass = 0, kickOther = 0;
   // onTick (full rAF rate): the hard-kick detector's per-frame EMA decay and
   // rising-edge detection are tuned to display cadence — gating them behind a
   // low viz fps cap would miss kicks and mis-calibrate the rolling peak.
@@ -9809,12 +9811,24 @@ export function initQualiaPage() {
     bassPeakEma = decay(bassPeakEma, field.reactDt, HARD_KICK_PEAK_HALF_S);
     const rising = beat > HARD_KICK_PULSE_THRESH && prevReactiveBeat <= HARD_KICK_PULSE_THRESH;
     prevReactiveBeat = beat;
-    if (rising) {
-      const cooledDown = (now - lastHardKickAt) >= HARD_KICK_COOLDOWN_MS;
-      const isLoud      = bass >= HARD_KICK_FLOOR;
-      const isPeakLevel = bass >= bassPeakEma * HARD_KICK_RATIO;
-      const isSubBass   = bass >= Math.max(mids, highs) * HARD_KICK_DOMINANCE;
-      if (bass > bassPeakEma) bassPeakEma = bass;
+    // The beat fires on the onset frame, but the bass band is smoothed (band
+    // EMA), so on that frame it's still climbing — a loud kick read there sat
+    // well under its real level and the floor almost never passed. So an onset
+    // opens a short window and the gates judge the kick by its PEAK bass
+    // (with mids/highs taken on that same frame).
+    if (rising && !kickPendingUntil) {
+      kickPendingUntil = now + HARD_KICK_WINDOW_MS;
+      kickBass = bass; kickOther = Math.max(mids, highs);
+    } else if (kickPendingUntil && bass > kickBass) {
+      kickBass = bass; kickOther = Math.max(mids, highs);
+    }
+    if (kickPendingUntil && now >= kickPendingUntil) {
+      kickPendingUntil = 0;
+      const cooledDown  = (now - lastHardKickAt) >= HARD_KICK_COOLDOWN_MS;
+      const isLoud      = kickBass >= HARD_KICK_FLOOR;
+      const isPeakLevel = kickBass >= bassPeakEma * HARD_KICK_RATIO;
+      const isSubBass   = kickBass >= kickOther * HARD_KICK_DOMINANCE;
+      if (kickBass > bassPeakEma) bassPeakEma = kickBass;
       if (cooledDown && isLoud && isPeakLevel && isSubBass) {
         lastHardKickAt = now;
       }
@@ -9852,19 +9866,6 @@ export function initQualiaPage() {
     overlay.setOption(winner, true);
     if (glitchModes[winner] === 'blip') blipExpiresAt[winner] = now + BLIP_DURATION_MS;
     else flipShowing = winner;
-  }
-  // Fire one blip/flip hit on a specific glitch NOW, as if a hard kick had
-  // landed on it — the code path (qualia.glitch / qglitch), where the pattern
-  // event IS the hit. Without it a blip/flip set from Strudel only arms the
-  // glitch for the hard-kick detector, which is gated hard and cools down
-  // for 10s, so a one-cycle `qglitch("voxel", "<off flip>")` step almost
-  // never lines up with a kick and looks like it did nothing. A flip toggles:
-  // a hit on the flip that's up drops it back to the default.
-  function fireGlitch(glitch) {
-    const mode = glitchModes[glitch];
-    if (mode !== 'blip' && mode !== 'flip') return;
-    if (mode === 'flip' && flipShowing === glitch && overlay.getOption(glitch)) dropFlip();
-    else raiseGlitch(glitch, performance.now());
   }
   // onTick (full rAF rate): consume hard-kicks and auto-clear blip windows
   // promptly regardless of the viz frame cap; overlay.setOption just flips a
