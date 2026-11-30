@@ -10,7 +10,7 @@
 // no markup changes; colors come from the existing voidstar CSS tokens.
 
 import { createEntangle } from './entangle.js';
-import { SKELETON_BONES, reachBones } from './pose-features.js';
+import { drawFigure, figureBounds } from './entangle-figure.js';
 import { readKnobs } from './theme.js';
 
 const STYLE_ID = 'entangle-style';
@@ -293,6 +293,7 @@ export function initEntangleUI({ core, mesh, actions = {} }) {
       let L = skelLayer.get(s.id);
       if (!L) { L = { alpha: 0, order: skelOrder++, hue: idHue(s.id), px: null }; skelLayer.set(s.id, L); }
       L.joints = s.joints;
+      L.fig = s;                                     // joints + face + hands + energy
       L.alpha += (1 - L.alpha) * 0.12;
     }
     for (const [id, L] of skelLayer) {
@@ -328,7 +329,7 @@ export function initEntangleUI({ core, mesh, actions = {} }) {
       for (let i = 0; i < n; i++) {
         const L = cells[i]; if (!L.joints) continue;
         const cx = (i % cols) * cw + cw / 2, cy = ((i / cols) | 0) * ch + ch / 2;
-        drawSkeletonAt(L.joints, cx, cy, cw * 0.84, ch * 0.84, L.hue, L.alpha, 0);
+        drawSkeletonAt(L.fig, cx, cy, cw * 0.84, ch * 0.84, L.hue, L.alpha, 0);
       }
       return;
     }
@@ -339,7 +340,7 @@ export function initEntangleUI({ core, mesh, actions = {} }) {
       for (let i = 0; i < n; i++) {
         const L = cells[i]; if (!L.joints) continue;
         const cx = mPx + slotW * (i + 0.5);
-        drawSkeletonAt(L.joints, cx, cy, Math.min(slotW * 0.9, th * 0.7), th, L.hue, L.alpha, 0);
+        drawSkeletonAt(L.fig, cx, cy, Math.min(slotW * 0.9, th * 0.7), th, L.hue, L.alpha, 0);
       }
       return;
     }
@@ -376,53 +377,36 @@ export function initEntangleUI({ core, mesh, actions = {} }) {
         drawX = L.px; drawY = L.py;
       }
       L.rot += L.vrot * dt;
-      drawSkeletonAt(L.joints, drawX * skelW, drawY * skelH, skelW, th, L.hue, L.alpha, L.rot);
+      drawSkeletonAt(L.fig, drawX * skelW, drawY * skelH, skelW, th, L.hue, L.alpha, L.rot);
     }
   }
 
   // Draw one body fit into a maxW×maxH box centred on (cx,cy), optionally spun.
   // Joints arrive already in the participant's chosen orientation, so there's
   // no host-side mirror here — we render exactly what the phone shipped.
-  function drawSkeletonAt(joints, cx, cy, maxW, maxH, hue, alpha, spin) {
-    let minX = 1, minY = 1, maxX = 0, maxY = 0, any = false;
-    for (const j of joints) { if (!j) continue; any = true; if (j.x < minX) minX = j.x; if (j.x > maxX) maxX = j.x; if (j.y < minY) minY = j.y; if (j.y > maxY) maxY = j.y; }
-    if (!any) return;
+  function drawSkeletonAt(fig, cx, cy, maxW, maxH, hue, alpha, spin) {
+    if (!fig) return;
+    const bb = figureBounds(fig);
+    if (!bb) return;
+    const { minX, minY, maxX, maxY } = bb;
     const bw = Math.max(1e-3, maxX - minX), bh = Math.max(1e-3, maxY - minY);
     const s = Math.min(maxW / bw, maxH / bh);
     const drawW = bw * s, drawH = bh * s;
-    const P = (j) => j ? { x: ((j.x - minX) / bw - 0.5) * drawW, y: ((j.y - minY) / bh - 0.5) * drawH } : null;
+    const P = (j) => ({ x: ((j.x - minX) / bw - 0.5) * drawW, y: ((j.y - minY) / bh - 0.5) * drawH });
 
     sctx.save();
     sctx.translate(cx, cy);
     if (spin) sctx.rotate(spin);
-    const col = `hsla(${hue},85%,66%,${alpha})`;
-    sctx.lineCap = 'round'; sctx.lineJoin = 'round';
-    sctx.strokeStyle = col; sctx.fillStyle = col;
-    sctx.shadowColor = `hsla(${hue},90%,60%,${alpha})`;
-    sctx.shadowBlur = Math.max(4, drawH * 0.05);
-    sctx.lineWidth = Math.max(2, drawH * 0.03);
-
-    const head = P(joints[0]), shL = P(joints[1]), shR = P(joints[2]);
-    if (head && shL && shR) line(head, { x: (shL.x + shR.x) / 2, y: (shL.y + shR.y) / 2 });
-    for (const [a, b] of SKELETON_BONES) { const pa = P(joints[a]), pb = P(joints[b]); if (pa && pb) line(pa, pb); }
-    // Face + hands phones ship head + palms only: dashed "reach" strands tie
-    // each hand to its head, and the palms draw larger so they read as hands.
-    const reach = reachBones(joints);
-    if (reach.length) {
-      sctx.save();
-      sctx.globalAlpha = 0.5; sctx.setLineDash([drawH * 0.04, drawH * 0.05]);
-      for (const [a, b] of reach) line(P(joints[a]), P(joints[b]));
-      sctx.restore();
-    }
-
-    const r = Math.max(1.5, drawH * 0.02);
-    for (const j of joints) { const p = P(j); if (p) dot(p, r); }
-    if (head) dot(head, r * 2.4);
-    for (const [, b] of reach) dot(P(joints[b]), r * 1.8);
+    // Each phone's own movement brightens its figure, so the overlay itself
+    // reacts — even on a quale that ignores crowd.*.
+    const e = fig.energy || 0;
+    drawFigure(sctx, fig, P, drawH * 2.5, {
+      color: `hsla(${hue},85%,${66 + 14 * e}%,${alpha})`,
+      glow: `hsla(${hue},90%,60%,${alpha})`,
+      energy: e,
+    });
     sctx.restore();
   }
-  function line(a, b) { sctx.beginPath(); sctx.moveTo(a.x, a.y); sctx.lineTo(b.x, b.y); sctx.stroke(); }
-  function dot(p, r) { sctx.beginPath(); sctx.arc(p.x, p.y, r, 0, Math.PI * 2); sctx.fill(); }
 
   requestAnimationFrame(drawSkeletons);
 

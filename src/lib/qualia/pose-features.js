@@ -177,11 +177,54 @@ export const FEATURE_ORDER = [
   'headX', 'headY', 'shoulderSpan', 'shoulderRoll',
   'headPitch', 'wristSpread', 'wristMidY', 'confidence',
 ];
-export function packFeatures(f) { return FEATURE_ORDER.map(k => +(f[k] || 0).toFixed(3)); }
+// Optional 9th float: the phone's own energy estimate (0..1, speed of the
+// tracked points / shake), so a face + hands or tilt phone can drive
+// crowd.energy with its real movement instead of the host guessing from
+// per-message deltas. Absent → unpackFeatures gives energy:null and the host
+// falls back to the delta estimate (older phones keep working).
+export function packFeatures(f) {
+  const out = FEATURE_ORDER.map(k => +(f[k] || 0).toFixed(3));
+  if (typeof f.energy === 'number' && Number.isFinite(f.energy)) out.push(+Math.max(0, Math.min(1, f.energy)).toFixed(3));
+  return out;
+}
 export function unpackFeatures(arr) {
   const o = {};
-  for (let i = 0; i < FEATURE_ORDER.length; i++) o[FEATURE_ORDER[i]] = arr?.[i] ?? 0;
+  for (let i = 0; i < FEATURE_ORDER.length; i++) {
+    const v = arr?.[i];
+    o[FEATURE_ORDER[i]] = typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  }
+  const e = arr?.[FEATURE_ORDER.length];
+  o.energy = typeof e === 'number' && Number.isFinite(e) ? Math.max(0, Math.min(1, e)) : null;
   return o;
+}
+
+/**
+ * Phone-side energy: how fast the tracked points move. Feed it the same slots
+ * every call ({x,y} or null — head, palms, wrists…); it returns a 0..1
+ * envelope (fast attack, slower release) in normalized-frame units/s.
+ * @param {{fullSpeed?:number, deadzone?:number, releaseTau?:number}} [o]
+ */
+export function createEnergyMeter({ fullSpeed = 1.2, deadzone = 0.08, releaseTau = 0.5 } = {}) {
+  let prev = null, prevT = 0, env = 0;
+  return {
+    update(pts, now) {
+      const dt = prevT ? (now - prevT) / 1000 : 0;
+      let speed = 0;
+      if (prev && dt > 0.001 && dt < 0.5) {
+        for (let i = 0; i < pts.length; i++) {
+          const a = prev[i], b = pts[i];
+          if (a && b) speed += Math.hypot(b.x - a.x, b.y - a.y) / dt;
+        }
+      }
+      prev = pts.map(p => (p ? { x: p.x, y: p.y } : null)); prevT = now;
+      const target = Math.max(0, Math.min(1, (speed - deadzone) / fullSpeed));
+      if (target > env) env += (target - env) * 0.6;
+      else env *= Math.exp(-(dt > 0 ? dt : 0) / releaseTau);
+      return env;
+    },
+    value: () => env,
+    reset() { prev = null; prevT = 0; env = 0; },
+  };
 }
 
 // ── Skeleton (overlay-only) ──────────────────────────────────────────────────

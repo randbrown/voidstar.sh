@@ -8,6 +8,8 @@
 
 import { faceHandFeatures, palmCenter, reachBones, packFeatures, packSkeleton, unpackSkeleton, FEATURE_ORDER } from '../src/lib/qualia/pose-features.js';
 import { motionFeatures } from '../src/lib/qualia/entangle-motion.js';
+import { createEnergyMeter, unpackFeatures, orientSkeleton } from '../src/lib/qualia/pose-features.js';
+import { packFigure, unpackFigure, figureBounds } from '../src/lib/qualia/entangle-figure.js';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -88,6 +90,42 @@ section('tilt + shake');
   check('shake → spread + rise', shook.wristSpread === 1 && shook.wristMidY === -1);
   const dead = motionFeatures({ tiltX: 30, tiltY: 0, shake: 1, live: false });
   check('no sensor events → all zero', FEATURE_ORDER.every(k => dead[k] === 0));
+}
+
+section('energy (9th float)');
+{
+  const legacy = unpackFeatures([0, 0, 0, 0, 0, 0, 0, 0.5]);
+  check('8-float payload → energy null (host falls back)', legacy.energy === null);
+  const withE = unpackFeatures(packFeatures({ headX: 0.2, confidence: 0.8, energy: 0.7 }));
+  check('energy round-trips', near(withE.energy, 0.7) && withE.length === undefined);
+  check('hostile energy clamped', unpackFeatures([0, 0, 0, 0, 0, 0, 0, 0, 99]).energy === 1);
+  check('hostile NaN dropped', unpackFeatures([NaN, 0, 0, 0, 0, 0, 0, 0, 'x']).headX === 0);
+  const m = createEnergyMeter();
+  let t = 0, e = 0;
+  for (let i = 0; i < 20; i++) { t += 66; e = m.update([{ x: 0.5, y: 0.5 }, { x: 0.3, y: 0.5 }], t); }
+  check('still points → ~0 energy', e < 0.01, String(e));
+  for (let i = 0; i < 10; i++) { t += 66; e = m.update([{ x: 0.5, y: 0.5 }, { x: 0.3 + (i % 2) * 0.15, y: 0.5 }], t); }
+  check('a waving hand → high energy', e > 0.7, String(e));
+  for (let i = 0; i < 30; i++) { t += 66; e = m.update([{ x: 0.5, y: 0.5 }, { x: 0.3, y: 0.5 }], t); }
+  check('energy releases when still', e < 0.1, String(e));
+}
+
+section('figure (face ring + finger skeletons)');
+{
+  const handL = Array.from({ length: 21 }, (_, i) => ({ x: 0.7 + i * 0.005, y: 0.6 - i * 0.01 }));
+  const arr = packFigure({ head: { x: 0.5, y: 0.45, visibility: 0.9 }, wrists: { l: { x: 0.72, y: 0.55, visibility: 1 } } },
+    { face: face(), hands: [handL, null] });
+  check('packed length 114', arr.length === 114, String(arr.length));
+  const fig = unpackFigure(arr);
+  check('face keypoints survive', fig.face && fig.face.length === 6 && near(fig.face[2].x, 0.5));
+  check('left hand survives, right absent', fig.hands[0]?.length === 21 && fig.hands[1] === null);
+  const bb = figureBounds(fig);
+  check('bounds cover the head ring', bb.minY < 0.30 && bb.maxX >= 0.8);
+  const plain = unpackFigure(packFigure({ head: { x: 0.5, y: 0.4, visibility: 1 } }));
+  check('plain skeleton still valid', plain.joints[0] && plain.face === null);
+  check('hostile short/garbage array tolerated', unpackFigure(['a', {}, 5]).face === null);
+  const o = unpackFigure(orientSkeleton(arr, { flipH: true }));
+  check('orientation mirrors the extension too', near(o.face[2].x, 0.5) && near(o.hands[0][0].x, 0.3));
 }
 
 console.log(failed ? `\n${failed} FAILED` : '\nall ok');

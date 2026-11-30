@@ -21,7 +21,8 @@
 // back in.)
 import { createTransport } from './entangle-transport-cf.js';
 import { T, MODES, APP_ID, resolveRoomId, buildJoinUrl, clampToSpec, manifestParam, getPinnedRoom, pinRoom, unpinRoom, readRoomFromQuery, makeRoomId, normalizeRoomSlug, getOrCreateHostKey } from './entangle-protocol.js';
-import { unpackFeatures, unpackSkeleton } from './pose-features.js';
+import { unpackFeatures } from './pose-features.js';
+import { unpackFigure } from './entangle-figure.js';
 
 const STALE_MS    = 9000;   // prune a peer we haven't heard from in this long
 const SKEL_STALE_MS = 1200; // drop a peer's overlay skeleton if its feed pauses
@@ -180,7 +181,7 @@ export function createEntangle({ core, mesh, actions = {} }) {
     if (!modes.skeleton) return;            // overlay off → ignore (shouldn't arrive)
     const p = touch(peerId);
     if (!p || !Array.isArray(arr)) return;
-    p.skel = unpackSkeleton(arr);
+    p.skel = unpackFigure(arr);
     p.skelAt = performance.now();
   }
 
@@ -268,7 +269,10 @@ export function createEntangle({ core, mesh, actions = {} }) {
       sx += f.headX; sy += f.headY;
       sSpread += f.wristSpread;
       sRise += Math.max(0, -f.wristMidY);            // hands above center → up
-      sEnergy += p.motion;
+      // Phones that measure their own movement (face + hands, tilt) send it;
+      // older payloads fall back to the per-message delta estimate.
+      p.energy = f.energy != null ? f.energy : Math.min(1, p.motion * ENERGY_SCALE);
+      sEnergy += p.energy;
       sConf += f.confidence;
     }
 
@@ -277,7 +281,7 @@ export function createEntangle({ core, mesh, actions = {} }) {
       out.y = sy / n;
       out.spread = sSpread / n;
       out.rise = Math.min(1, sRise / n);
-      out.energy = Math.min(1, (sEnergy / n) * ENERGY_SCALE);
+      out.energy = Math.min(1, sEnergy / n);
       out.confidence = sConf / n;
       out.count = Math.min(1, n / COUNT_FULL);
     } else {
@@ -307,7 +311,7 @@ export function createEntangle({ core, mesh, actions = {} }) {
     const out = [];
     for (const p of peers.values()) {
       if (!p.skel || now - p.skelAt > SKEL_STALE_MS) continue;
-      out.push({ id: p.id, joints: p.skel });
+      out.push({ id: p.id, joints: p.skel.joints, face: p.skel.face, hands: p.skel.hands, energy: p.energy || 0 });
     }
     return out;
   }
