@@ -326,6 +326,8 @@ export function initQualiaPage() {
   // getStageRect() can read them without a temporal-dead-zone error; restored
   // from settings further down.
   const SPLIT_MODES = ['off', 'vertical', 'vertical-swap', 'horizontal', 'horizontal-swap'];
+  const SPLIT_ALIAS_IN  = { right: 'vertical', left: 'vertical-swap', below: 'horizontal', above: 'horizontal-swap', false: 'off', 0: 'off' };
+  const SPLIT_ALIAS_OUT = { vertical: 'right', 'vertical-swap': 'left', horizontal: 'below', 'horizontal-swap': 'above' };
   const SPLIT_MIN = 0.18, SPLIT_MAX = 0.82;
   const isVerticalSplit   = (m) => m === 'vertical'   || m === 'vertical-swap';
   const isHorizontalSplit = (m) => m === 'horizontal' || m === 'horizontal-swap';
@@ -1525,6 +1527,7 @@ export function initQualiaPage() {
       poseSmoothingValue = parseFloat(smoothInput.value);
       pose.setSmoothing(poseSmoothingValue);
       if (smoothVal) smoothVal.textContent = `${Math.round(poseSmoothingValue * 100)}%`;
+      echo.log(`qualia.pose.smoothing(${fmtVal(poseSmoothingValue)})`);
       settings.save();
     });
   }
@@ -1554,6 +1557,7 @@ export function initQualiaPage() {
     input.addEventListener('input', async () => {
       const v = parseFloat(input.value);
       val.textContent = v.toFixed(2);
+      echo.log(`qualia.pose.thresholds({ ${key}: ${fmtVal(v)} })`, `pose.thresholds:${key}`);
       await pose.setThresholds({ [key]: v });
       settings.save();
     });
@@ -1575,6 +1579,7 @@ export function initQualiaPage() {
       const v = parseInt(input.value, 10);
       val.textContent = `${v}ms`;
       pose.setLingerMs(v);
+      echo.log(`qualia.pose.linger(${v})`);
       settings.save();
     });
   }
@@ -1596,6 +1601,7 @@ export function initQualiaPage() {
     poseScaleInput.addEventListener('input', () => {
       pose.setScale(parseFloat(poseScaleInput.value));
       if (poseScaleVal) poseScaleVal.textContent = `${pose.getScale().toFixed(2)}×`;
+      echo.log(`qualia.pose.scale(${fmtVal(pose.getScale())})`);
       settings.save();
     });
   }
@@ -1614,6 +1620,7 @@ export function initQualiaPage() {
     input.addEventListener('input', () => {
       pose.setDetectFps(parseInt(input.value, 10));
       val.textContent = `${pose.getDetectFps()}fps`;
+      echo.log(`qualia.pose.fps(${pose.getDetectFps()})`);
       settings.save();
     });
   }
@@ -1649,6 +1656,12 @@ export function initQualiaPage() {
     paint('pose-smooth', poseSmoothingValue, `${Math.round(poseSmoothingValue * 100)}%`);
     paint('pose-linger', pose.getLingerMs(), `${pose.getLingerMs()}ms`);
     paint('pose-fps',    pose.getDetectFps(), `${pose.getDetectFps()}fps`);
+    const th = pose.getThresholds();
+    paint('pose-detect',   th.detect,   (+th.detect).toFixed(2));
+    paint('pose-presence', th.presence, (+th.presence).toFixed(2));
+    paint('pose-track',    th.track,    (+th.track).toFixed(2));
+    const pm = document.getElementById('pose-max');
+    if (pm) pm.value = String(pose.getNumPoses());
     paintLowLight();
   }
 
@@ -2303,6 +2316,8 @@ export function initQualiaPage() {
     kind: 'videoinput',
     getCurrentId: () => null,
     onChoose: async (id) => {
+      const label = camSelect?.selectedOptions?.[0]?.textContent || '';
+      echo.log(`qualia.cam.device(${fmtVal(label || id)})`);
       pose.stopCamera();
       const chosen = await pose.startCamera({ deviceId: id, video: videoEl });
       activateCameraTransform(chosen);
@@ -2353,6 +2368,7 @@ export function initQualiaPage() {
     const v = parseFloat(camZoomInput.value);
     lastZoomValue = v;
     if (camZoomVal) camZoomVal.textContent = `${v.toFixed(1)}×`;
+    echo.log(`qualia.cam.zoom(${fmtVal(v)})`);
     await pose.setZoom(v);
     settings.save();
   });
@@ -2374,6 +2390,7 @@ export function initQualiaPage() {
   }
   camLLInput?.addEventListener('input', () => {
     pose.setLowLight({ amount: parseFloat(camLLInput.value) });
+    echo.log(`qualia.pose.lowLight({ amount: ${fmtVal(pose.getLowLight().amount)} })`, 'pose.lowLight:amount');
     paintLowLight();
     settings.save();
   });
@@ -2456,7 +2473,10 @@ export function initQualiaPage() {
           sel.appendChild(opt);
         }
         sel.value = cap.value;
-        sel.addEventListener('change', () => { applyCamHw(name, sel.value); });
+        sel.addEventListener('change', () => {
+          echo.log(`qualia.cam.adjust({ ${name}: ${fmtVal(sel.value)} })`, `cam.adjust:${name}`);
+          applyCamHw(name, sel.value);
+        });
         row.appendChild(sel);
       } else if (cap.toggle) {
         const btn = document.createElement('button');
@@ -2468,6 +2488,7 @@ export function initQualiaPage() {
         paintBtn(!!cap.value);
         btn.addEventListener('click', async () => {
           const on = !btn.classList.contains('active');
+          echo.log(`qualia.cam.adjust({ ${name}: ${on} })`, `cam.adjust:${name}`);
           if (await applyCamHw(name, on)) paintBtn(on);
         });
         row.appendChild(btn);
@@ -2490,6 +2511,7 @@ export function initQualiaPage() {
         input.addEventListener('input', () => {
           const v = parseFloat(input.value);
           val.textContent = camHwValText(name, v);
+          echo.log(`qualia.cam.adjust({ ${name}: ${fmtVal(v)} })`, `cam.adjust:${name}`);
           applyCamHw(name, v);
         });
         row.appendChild(input);
@@ -2569,6 +2591,7 @@ export function initQualiaPage() {
   // picks whichever lens matches the requested side.
   async function flipCameraFacing() {
     if (poseSelect.value !== 'camera') return;
+    echo.log('qualia.cam.flip()');
     try {
       const id = await pose.flipFacing();
       if (id) storeDeviceId('cam', id);
@@ -2602,6 +2625,7 @@ export function initQualiaPage() {
   // pose-max + cam-select remain gated on camera state.
   poseSelect.addEventListener('change', async () => {
     const v = poseSelect.value;
+    echo.log(`qualia.cam.source('${v}')`);
     if (v === 'off') {
       pose.stopCamera();
       videoEl.classList.remove('visible');
@@ -2674,8 +2698,95 @@ export function initQualiaPage() {
     }
     settings.save();
   }
-  btnCamera.addEventListener('click', () => setCamSize(camSizeIdx + 1));
+  btnCamera.addEventListener('click', () => {
+    setCamSize(camSizeIdx + 1);
+    echo.log(`qualia.cam.size('${CAM_SIZES[camSizeIdx]}')`);
+  });
   setCamSize(camSizeIdx);
+
+  // ── Code-API camera helpers (qualia.cam.list/device/next/size/show) ───────
+  // Preview size by name. 'hidden' only fades the <video> (opacity 0) — the
+  // track keeps running, so pose detection and the camera quale carry on.
+  // show(false)/show(true) remember the last visible size to come back to.
+  let lastVisibleCamSizeIdx = CAM_SIZES[camSizeIdx] === 'hidden' ? 0 : camSizeIdx;
+  function getCamSizeName() { return CAM_SIZES[camSizeIdx]; }
+  function setCamSizeByName(v) {
+    const idx = typeof v === 'number' ? v : CAM_SIZES.indexOf(String(v).toLowerCase());
+    if (idx < 0 || !Number.isFinite(idx)) {
+      console.warn(`[qualia] cam.size: expected ${CAM_SIZES.join(' | ')}, got "${v}"`);
+      return;
+    }
+    const cur = CAM_SIZES[camSizeIdx];
+    if (cur !== 'hidden') lastVisibleCamSizeIdx = camSizeIdx;
+    setCamSize(idx | 0);
+  }
+  function setCamShown(on) {
+    const hidden = CAM_SIZES[camSizeIdx] === 'hidden';
+    if (on && hidden) setCamSize(lastVisibleCamSizeIdx);
+    else if (!on && !hidden) setCamSizeByName('hidden');
+  }
+
+  async function listCams() {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const activeId = pose.getActiveDeviceId?.() || null;
+    return all.filter(d => d.kind === 'videoinput').map((d, i) => ({
+      index: i,
+      id: d.deviceId,
+      label: d.label || `Camera ${i + 1}`,
+      active: !!activeId && d.deviceId === activeId,
+    }));
+  }
+  // Selections are serialized — a patterned cam.device("<0 1>") lane can fire
+  // again before the previous getUserMedia settles, and two overlapping opens
+  // fight over the track.
+  let camSwitchChain = Promise.resolve();
+  function selectCam(ref) {
+    const run = async () => {
+      const cams = await listCams();
+      if (!cams.length) { console.warn('[qualia] cam.device: no cameras found'); return null; }
+      let target = null;
+      const n = typeof ref === 'number' ? ref
+              : (typeof ref === 'string' && /^-?\d+$/.test(ref.trim())) ? +ref : null;
+      if (n !== null) {
+        target = cams[((n % cams.length) + cams.length) % cams.length];
+      } else {
+        const s = String(ref ?? '');
+        const lower = s.toLowerCase();
+        target = cams.find(c => c.id === s)
+              || cams.find(c => c.label.toLowerCase() === lower)
+              || cams.find(c => c.label.toLowerCase().includes(lower));
+      }
+      if (!target) { console.warn(`[qualia] cam.device: no camera matches "${ref}"`); return null; }
+      if (poseSelect.value === 'off') {
+        // Camera is off: remember the choice and open it via the normal
+        // pose-source path (which reads the stored id).
+        storeDeviceId('cam', target.id);
+        poseSelect.value = 'camera';
+        poseSelect.dispatchEvent(new Event('change'));
+        return { index: target.index, id: target.id, label: target.label };
+      }
+      if (target.active) return { index: target.index, id: target.id, label: target.label };
+      pose.stopCamera();
+      const chosen = await pose.startCamera({ deviceId: target.id, video: videoEl });
+      activateCameraTransform(chosen);
+      if (chosen) storeDeviceId('cam', chosen);
+      camPicker.populate(chosen);
+      restoreCamAdjust();
+      setTimeout(refreshCameraCard, 1200);
+      const c = (await listCams()).find(x => x.id === chosen) || target;
+      return { index: c.index, id: c.id, label: c.label };
+    };
+    const p = camSwitchChain.then(run, run);
+    camSwitchChain = p.catch((err) => console.warn('[qualia] camera switch failed:', err));
+    return p;
+  }
+  async function stepCam(dir = 1) {
+    const cams = await listCams();
+    if (!cams.length) return null;
+    const cur = cams.findIndex(c => c.active);
+    const from = cur < 0 ? (dir > 0 ? -1 : 0) : cur;
+    return selectCam(from + (dir < 0 ? -1 : 1));
+  }
 
   // ── Split-screen (camera ⟂ visualizer) ────────────────────────────────────
   // A dedicated control, separate from the floating cam-size cycle: split is a
@@ -2756,7 +2867,18 @@ export function initQualiaPage() {
   btnCamSplit?.addEventListener('click', () => {
     const i = SPLIT_MODES.indexOf(splitMode);
     setSplitMode(SPLIT_MODES[(i + 1) % SPLIT_MODES.length]);
+    echo.log(`qualia.cam.split('${SPLIT_ALIAS_OUT[splitMode] || splitMode}')`);
   });
+  // cam.split names: the button's own words (right/left/below/above) plus
+  // the internal mode ids.
+  function setSplitByName(v) {
+    const m = SPLIT_ALIAS_IN[String(v).toLowerCase()] ?? String(v).toLowerCase();
+    if (!SPLIT_MODES.includes(m)) {
+      console.warn(`[qualia] cam.split: expected off | right | left | below | above, got "${v}"`);
+      return;
+    }
+    setSplitMode(m);
+  }
 
   // Splitter drag — free-drag with snap-assist near 1/3, 1/2, 2/3, clamped so
   // neither panel collapses. Ratio updates the CSS var live; the fx re-size is
@@ -2835,6 +2957,7 @@ export function initQualiaPage() {
   syncSplitCameraBox();
   btnCamRotate.addEventListener('click', () => {
     const r = cycleRotation();
+    echo.log(`qualia.cam.rotate(${r})`);
     btnCamRotate.textContent = `rot ${r}°`;
     btnCamRotate.classList.toggle('active', r !== 0);
     syncSplitCameraBox();
@@ -2842,9 +2965,24 @@ export function initQualiaPage() {
   });
   btnCamMirror.addEventListener('click', () => {
     const m = toggleMirror();
+    echo.log(`qualia.cam.mirror(${m})`);
     btnCamMirror.classList.toggle('active', m);
     settings.save();
   });
+  // Code-API rotate/mirror: same engine call, plus the button paint + save the
+  // buttons do, so the chrome reflects what code set.
+  function setCamRotationUI(deg) {
+    setRotation(deg);
+    btnCamRotate.textContent = `rot ${getRotation()}°`;
+    btnCamRotate.classList.toggle('active', getRotation() !== 0);
+    syncSplitCameraBox();
+    settings.save();
+  }
+  function setCamMirrorUI(on) {
+    setMirror(!!on);
+    btnCamMirror.classList.toggle('active', getMirror());
+    settings.save();
+  }
 
   // ── Video-preview touch gestures ─────────────────────────────────────────
   // The preview rectangle is a busy little control surface. To keep the
@@ -3406,6 +3544,7 @@ export function initQualiaPage() {
   posesSelect.value = String(pose.getNumPoses());
   posesSelect.addEventListener('change', async () => {
     const n = parseInt(posesSelect.value, 10);
+    echo.log(`qualia.pose.poses(${n})`);
     await pose.setNumPoses(n);
     settings.save();
   });
@@ -9284,6 +9423,32 @@ export function initQualiaPage() {
         poseSelect.dispatchEvent(new Event('change'));
       },
       getPoseSource: () => poseSelect?.value ?? 'off',
+      listCams,
+      selectCam,
+      stepCam,
+      getActiveCam: () => {
+        const id = pose.getActiveDeviceId?.() || null;
+        return id ? { id, label: pose.getActiveLabel?.() || '' } : null;
+      },
+      getCamSize: getCamSizeName,
+      setCamSize: setCamSizeByName,
+      setCamShown,
+      getCamSplit: () => SPLIT_ALIAS_OUT[splitMode] || splitMode,
+      setCamSplit: setSplitByName,
+      setCamRotation: setCamRotationUI,
+      setCamMirror: setCamMirrorUI,
+      setPoseThresholds: async (t) => {
+        await pose.setThresholds(t);
+        syncPoseTuningUI();
+        settings.save();
+      },
+      setPoseLinger: (ms) => { pose.setLingerMs(ms); syncPoseTuningUI(); settings.save(); },
+      setPoseFps: (f) => { pose.setDetectFps(f); syncPoseTuningUI(); settings.save(); },
+      setNumPoses: async (n) => {
+        await pose.setNumPoses(n);
+        if (posesSelect) posesSelect.value = String(pose.getNumPoses());
+        settings.save();
+      },
       captureQualem,
       applyQualem,
       refreshQualemList: () => renderQualemList(),

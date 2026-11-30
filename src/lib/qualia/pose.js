@@ -1122,6 +1122,10 @@ export function createPose() {
     stopCamera,
     flipFacing,
     getFacingMode: () => facingMode,
+    /** deviceId of the open camera track (null when the camera is off). */
+    getActiveDeviceId: () => activeDeviceId,
+    /** Label of the open camera track ('' when off / unlabeled). */
+    getActiveLabel: () => activeTrack?.label || '',
     getZoomCaps,
     setZoom,
     getCamCaps,

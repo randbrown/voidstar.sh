@@ -505,6 +505,19 @@ qualia.cam.source("camera")        // webcam feed on ("off" stops it)
 qualia.cam.rotate(90); qualia.cam.mirror(true); qualia.cam.flip()
                                    // rotate/mirror persist PER CAMERA (deviceId) —
                                    // switching cameras restores each one's own
+await qualia.cam.list()            // [{index, id, label, active}] video inputs
+qualia.cam.device()                // {id, label} of the open camera (null when off)
+qualia.cam.device(1)               // switch by index (wraps, -1 = last), deviceId,
+qualia.cam.device('logitech')      // or label (exact, then substring); opens the
+                                   // camera if it's off. Async → {index, id, label}
+qualia.cam.next(); qualia.cam.prev()
+                                   // cycle through the video inputs
+qualia.cam.show(false)             // hide the PREVIEW only — the camera keeps
+                                   // running, so pose + camera quale carry on;
+                                   // show(true) restores the last visible size
+qualia.cam.size('full')            // preview size: small | large | full | hidden
+qualia.cam.split('right')          // camera beside the visualizer: off | right |
+                                   // left | below | above
 qualia.cam.zoom(2)                 // hardware zoom where supported
 qualia.cam.caps()                  // hardware controls the track reports (exposure,
                                    // shutter, iso, torch, …) — null when none
@@ -714,6 +727,9 @@ toggles, `mixer.*`) all still exist unchanged.
   toggle) prints each UI action's `qualia.*` equivalent in a console strip at
   the bottom of the stage — move a slider and read off its param id, switch a
   quale and see `qualia.quale('no_mans_land_2')`. Click a line to copy it.
+  Every camera and pose control echoes too: camera on/off, camera picker,
+  size / rotate / mirror / split / flip, zoom, low light, hardware rows, and
+  each pose-card slider (`qualia.pose.thresholds({ detect: 0.3 })`, …).
 - **hover ids**: every param label and fx-dropdown option shows its
   programmatic id (and the call that drives it) in its hover tooltip;
   `qualia.quales()`, `qualia.params()`, `qualia.preset()` and
