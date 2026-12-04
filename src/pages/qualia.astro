@@ -2839,6 +2839,33 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     body.clear-glass #vocoder-status, body.clear-glass #deck-status {
       display: none !important;
     }
+    /* Ghost recedes — a ghosted panel's header controls (buttons, sliders,
+       chips) sit at 40% so the strip reads as ambient over the visuals, and
+       come back to full the moment you reach for the strip itself: hover or
+       keyboard (focus-visible) focus on the header, or a tap (touch keeps
+       :hover on what was tapped). Plain :focus-within would pin it lit, since
+       clicking ◌ leaves focus on the button. Keyed to the HEADER, not the panel: while live coding the pointer
+       and focus live in the editor, so a panel-wide wake would never fade. The
+       panel BODY (code, faders, pads) is left at full strength — that's what
+       you perform with. The error chip never dims: a failed eval must shout. */
+    :is(#strudel-panel, #looper-panel, #deck-panel, #sequencer-panel,
+        #vocoder-panel, #mixer-panel).ghost
+      :is(#strudel-header, #looper-header, #deck-header, #sequencer-header,
+          #vocoder-header, #mixer-header) > :not(.sp-err),
+    body.clear-glass
+      :is(#strudel-header, #looper-header, #deck-header, #sequencer-header,
+          #vocoder-header, #mixer-header) > :not(.sp-err) {
+      opacity: 0.4;
+      transition: opacity 0.25s ease;
+    }
+    :is(#strudel-panel, #looper-panel, #deck-panel, #sequencer-panel,
+        #vocoder-panel, #mixer-panel):is(.ghost, body.clear-glass *)
+      :is(#strudel-header, #looper-header, #deck-header, #sequencer-header,
+          #vocoder-header, #mixer-header):is(:hover, :has(:focus-visible)) > :not(.sp-err) {
+      opacity: 1;
+      transition-duration: 0.1s;
+    }
+
     /* Global clear-glass also strips the heavier per-panel chrome the strudel
        and rig ◌ hide, so the global toggle looks as lean as a per-panel ghost. */
     body.clear-glass #strudel-tabs { display: none; }
