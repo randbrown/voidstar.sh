@@ -11,6 +11,7 @@
 
 import { emptyPoseFrame } from './field.js';
 import { loadVision } from './vision-loader.js';
+import { getMirror, getRotation } from './video.js';
 
 // Model versions pinned ('1', not 'latest') so an upstream reissue can't
 // change pose behavior between soundcheck and the set. Mirrors pose-worker.js
@@ -102,6 +103,16 @@ export function createPose() {
   // the screen, >1 always pushes it out, and a half-cropped body (hips estimated
   // below the bottom edge) can't drag the head off the top.
   let poseScale = 1;
+  // Position shift applied AFTER the scale, in SCREEN terms: x>0 moves the
+  // drawn figure right, y>0 moves it UP, both as a fraction of the frame
+  // (0.25 = a quarter of the screen). Landmarks are camera-frame coords and
+  // the preview's mirror/rotation is applied at draw time (video.js
+  // lmToCanvas), so the screen shift is converted to a landmark-space shift
+  // on every rebuild — toggling mirror never reverses "left". Lets the
+  // performer park their skeleton off-centre (e.g. beside a projected
+  // visual) without moving the camera.
+  let poseOffsetX = 0;
+  let poseOffsetY = 0;
   // Model quality — baked into the landmarker at create time, like numPoses.
   let modelQuality = 'lite';
   // false = face-only: the worker skips the pose model entirely and the face
@@ -479,16 +490,35 @@ export function createPose() {
   // rebuildPeople runs on every detection, so the copies are written into
   // persistent objects rather than reallocating 33 landmarks per person.
   const scaledBuf = [];
+  // Screen-space offset → landmark-space offset (undo lmToCanvas's mirror,
+  // then its rotation). Rotation ignores aspect — exact for 0/180, close
+  // enough at 90/270 for a placement nudge. Published on the frame so RAW
+  // hands consumers can apply the same shift (see field.js).
+  function landmarkOffset() {
+    let dx = poseOffsetX, dy = -poseOffsetY;      // screen y is down
+    if (getMirror()) dx = -dx;
+    let ox = dx, oy = dy;
+    switch (getRotation()) {
+      case  90: ox =  dy; oy = -dx; break;
+      case 180: ox = -dx; oy = -dy; break;
+      case 270: ox = -dy; oy =  dx; break;
+    }
+    frame.poseOffsetX = ox;
+    frame.poseOffsetY = oy;
+  }
   function scaleLandmarks(list) {
-    if (poseScale === 1) return list;
+    if (poseOffsetX !== 0 || poseOffsetY !== 0) landmarkOffset();
+    else frame.poseOffsetX = frame.poseOffsetY = 0;
+    const ox = frame.poseOffsetX, oy = frame.poseOffsetY;
+    if (poseScale === 1 && ox === 0 && oy === 0) return list;
     for (let p = 0; p < list.length; p++) {
       const src = list[p];
       const dst = scaledBuf[p] || (scaledBuf[p] = []);
       for (let i = 0; i < src.length; i++) {
         const s = src[i];
         const d = dst[i] || (dst[i] = { x: 0, y: 0, z: 0, visibility: 0 });
-        d.x = 0.5 + (s.x - 0.5) * poseScale;
-        d.y = 0.5 + (s.y - 0.5) * poseScale;
+        d.x = 0.5 + (s.x - 0.5) * poseScale + ox;
+        d.y = 0.5 + (s.y - 0.5) * poseScale + oy;
         d.z = s.z * poseScale;          // z is hip-relative depth — no anchor, just scale
         d.visibility = s.visibility;
       }
@@ -1120,6 +1150,15 @@ export function createPose() {
     // body landmarks — see the fingers overlay + null_portal.
     frame.poseScale = poseScale;
   }
+  /** Screen-space position shift of the skeleton (after scale): x>0 right,
+   *  y>0 up, as a fraction of the frame. 0 = centred. Clamped to ±1 (wider
+   *  than the panel sliders) so code/patterns can sweep fully off-screen. */
+  function clampOffset(v) {
+    const n = Number(v);
+    return Math.max(-1, Math.min(1, Number.isFinite(n) ? n : 0));
+  }
+  function setOffsetX(v) { poseOffsetX = clampOffset(v); }
+  function setOffsetY(v) { poseOffsetY = clampOffset(v); }
   /** Cap the inference rate. fps in [1..60]. Lower = less CPU/GPU duty (and a
    *  deliberate slow-tracking aesthetic). Floor is 1fps; at very low rates a
    *  pose can vanish between detections if lingerMs is shorter than the gap. */
@@ -1151,6 +1190,8 @@ export function createPose() {
     setSmoothing,
     setLingerMs,
     setScale,
+    setOffsetX,
+    setOffsetY,
     setDetectFps,
     setLowLight,
     setInputPad,
@@ -1169,6 +1210,8 @@ export function createPose() {
     getSmoothing:  () => smoothing,
     getLingerMs:   () => lingerMs,
     getScale:      () => poseScale,
+    getOffsetX:    () => poseOffsetX,
+    getOffsetY:    () => poseOffsetY,
     getDetectFps,
     getLowLight,
     getLowLightGain,

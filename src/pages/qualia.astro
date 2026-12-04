@@ -3801,6 +3801,14 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
         <label>scale<span class="qp-val">1.00×</span></label>
         <input type="range" min="0.25" max="3" step="0.05" value="1">
       </div>
+      <div class="qp-row" data-qp="pose-offset-x" title="Shift the tracked skeleton left / right across the screen (after scale) — park yourself beside a visual instead of dead centre. Follows the screen, so mirroring the preview never flips it. Double-click to re-centre.">
+        <label>shift ↔<span class="qp-val">0%</span></label>
+        <input type="range" min="-0.5" max="0.5" step="0.01" value="0">
+      </div>
+      <div class="qp-row" data-qp="pose-offset-y" title="Shift the tracked skeleton up / down the screen (after scale). Positive = up. Double-click to re-centre.">
+        <label>shift ↕<span class="qp-val">0%</span></label>
+        <input type="range" min="-0.5" max="0.5" step="0.01" value="0">
+      </div>
       <div class="qp-row" data-qp="pose-model" title="Landmarker model. lite = fastest; full is noticeably more robust on dark / low-contrast stages (~2-3× inference cost, still off the main thread); heavy is the most accurate and much slower — pair it with a lower rate.">
         <label>model</label>
         <select class="qp-select" id="pose-model-select">

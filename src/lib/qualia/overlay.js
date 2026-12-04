@@ -641,6 +641,7 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
       // the frame centre. Apply the same transform so fingers stay welded to
       // the wrists when the pose-scale slider is off 1.
       const ps = field.pose.poseScale || 1;
+      const pox = field.pose.poseOffsetX || 0, poy = field.pose.poseOffsetY || 0;
       let firstSlot = -1;
       for (let i = 0; i < hands.landmarks.length && i < 2; i++) {
         const lm = hands.landmarks[i];
@@ -657,8 +658,8 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
         const seed = now - s.lastSeen > 800;
         const k = seed ? 1 : 1 - Math.exp(-rdt * 12);
         for (let j = 0; j < 21; j++) {
-          s.x[j] += (0.5 + (lm[j].x - 0.5) * ps - s.x[j]) * k;
-          s.y[j] += (0.5 + (lm[j].y - 0.5) * ps - s.y[j]) * k;
+          s.x[j] += (0.5 + (lm[j].x - 0.5) * ps + pox - s.x[j]) * k;
+          s.y[j] += (0.5 + (lm[j].y - 0.5) * ps + poy - s.y[j]) * k;
         }
         s.lastSeen = now;
       }

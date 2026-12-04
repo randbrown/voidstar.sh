@@ -534,6 +534,8 @@ qualia.pose.poses(2)               // tracked people 1..6
 qualia.pose.thresholds({ detect: 0.1 })
 qualia.pose.linger(1200)           // ms a vanished pose lingers
 qualia.pose.scale(0.7)             // skeleton size about the screen centre (1 = raw)
+qualia.pose.offsetX(-0.25)         // shift the skeleton left a quarter screen (>0 = right)
+qualia.pose.offsetY(0.1)           // shift it up (>0 = up); 0 = centred, clamped ±1
 qualia.pose.fps(15)                // inference throttle
 qualia.pose.model('full')          // 'lite' fast · 'full' low-light robust · 'heavy' slow
 qualia.pose.lowLight({ auto: true })

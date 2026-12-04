@@ -43,6 +43,15 @@ compound the factor every tick. Since it lands before `shapePerson`, everything 
 consistent pose: fx, the `raw` array the overlays draw, the `pose.*` modulation channels, and the
 skeleton shipped to the audience mesh.
 
+**Pose position (pose card → *shift ↔* / *shift ↕*, `qualia.pose.offsetX()` / `offsetY()`).** A
+translation applied right after the scale, in the same `scaleLandmarks` pass — for parking the
+skeleton off-centre (beside a projected visual, say) without moving the camera. The values are in
+**screen** terms (fraction of the frame; x>0 = right, y>0 = up) and are converted to a landmark-space
+shift on every rebuild by undoing `lmToCanvas`'s mirror + rotation, so toggling the mirror never
+reverses "left". The converted shift is published as `frame.poseOffsetX/Y` alongside `poseScale` so
+RAW-hands consumers (fingers overlay, null_portal) stay welded to the wrists. Persisted with settings
+and saved in qualems (missing → 0); pose reset re-centres it.
+
 **Low light (dark stages).** Four layers, cheapest first — all live in the pose/camera cards and
 `qualia.pose.*` / `qualia.cam.*`:
 
