@@ -1029,7 +1029,11 @@ export function initQualiaPage() {
   // recorder BEFORE playback — capturing the track from its very first sample.
   fpPlay?.addEventListener('click', () => { void onFilePlayClicked(); });
   fpStop?.addEventListener('click', () => filePlayer.stop());
-  fpLoop?.addEventListener('click', () => { filePlayer.setLoop(!filePlayer.getLoop()); settings.save(); });
+  fpLoop?.addEventListener('click', () => {
+    filePlayer.setLoop(!filePlayer.getLoop());
+    settings.save();
+    echo.log(`qualia.player.loop(${filePlayer.getLoop()})`);
+  });
   fpMute?.addEventListener('click', () => { filePlayer.setMuted(!filePlayer.getMuted()); settings.save(); });
 
   // ── App audio capture ──────────────────────────────────────────────────────
@@ -1224,14 +1228,25 @@ export function initQualiaPage() {
   });
   prClear?.addEventListener('click', () => filePlayer.clearRegion());
   if (prSpeed) {
-    prSpeed.addEventListener('input', () => filePlayer.setRate(parseFloat(prSpeed.value)));
+    prSpeed.addEventListener('input', () => {
+      filePlayer.setRate(parseFloat(prSpeed.value));
+      echo.log(`qualia.player.speed(${fmtVal(filePlayer.getRate())})`, 'player.speed');
+    });
     prSpeed.addEventListener('dblclick', () => filePlayer.setRate(1));
   }
-  for (const b of prChips) b.addEventListener('click', () => filePlayer.setRate(parseFloat(b.dataset.rate)));
-  prLock?.addEventListener('click', () => { filePlayer.setPitchLock(!filePlayer.getPitchLock()); settings.save(); });
-  prTrDown?.addEventListener('click', () => filePlayer.setTranspose(filePlayer.getTranspose() - 1));
-  prTrUp?.addEventListener('click', () => filePlayer.setTranspose(filePlayer.getTranspose() + 1));
-  prTrZero?.addEventListener('click', () => filePlayer.setTranspose(0));
+  for (const b of prChips) b.addEventListener('click', () => {
+    filePlayer.setRate(parseFloat(b.dataset.rate));
+    echo.log(`qualia.player.speed(${fmtVal(filePlayer.getRate())})`, 'player.speed');
+  });
+  prLock?.addEventListener('click', () => {
+    filePlayer.setPitchLock(!filePlayer.getPitchLock());
+    settings.save();
+    echo.log(`qualia.player.pitchLock(${filePlayer.getPitchLock()})`);
+  });
+  const echoTranspose = () => echo.log(`qualia.player.transpose(${filePlayer.getTranspose()})`, 'player.transpose');
+  prTrDown?.addEventListener('click', () => { filePlayer.setTranspose(filePlayer.getTranspose() - 1); echoTranspose(); });
+  prTrUp?.addEventListener('click', () => { filePlayer.setTranspose(filePlayer.getTranspose() + 1); echoTranspose(); });
+  prTrZero?.addEventListener('click', () => { filePlayer.setTranspose(0); echoTranspose(); });
   prTrainer?.addEventListener('click', () => {
     const on = !filePlayer.getTrainer().on;
     // Turning it on also turns loop on — the trainer counts loop passes.
@@ -1498,6 +1513,7 @@ export function initQualiaPage() {
       fpLevelVal.textContent = `${Math.round(v * 100)}%`;
       filePlayer.setLevel(v);
       settings.save();
+      echo.log(`qualia.player.level(${fmtVal(v)})`, 'player.level');
     };
     fpLevel.addEventListener('input', () => applyDeckLevel(parseFloat(fpLevel.value)));
     // Double-click to reset to unity (100%) — same convention as the rig sliders.
@@ -3637,6 +3653,7 @@ export function initQualiaPage() {
       overlay.setCrawlerConfig({ [key]: v });
       val.textContent = fmt(v);
       settings.save();
+      echoCfg('qualia.crawler', key, v);
     });
   }
   function wireCrawlerSelect(selId, key, parse = (v) => v) {
@@ -3649,6 +3666,7 @@ export function initQualiaPage() {
       overlay.setCrawlerConfig({ [key]: parse(sel.value) });
       paint();   // snap back if the overlay rejected it
       settings.save();
+      echoCfg('qualia.crawler', key, overlay.getCrawlerConfig()[key]);
     });
   }
   function wireCrawlerToggle(id, key) {
@@ -3665,6 +3683,7 @@ export function initQualiaPage() {
       overlay.setCrawlerConfig({ [key]: overlay.getCrawlerConfig()[key] !== true });
       paint();
       settings.save();
+      echoCfg('qualia.crawler', key, overlay.getCrawlerConfig()[key]);
     });
   }
   wireCrawlerSelect('crawler-follow',  'follow');
@@ -3703,6 +3722,7 @@ export function initQualiaPage() {
       overlay.setSparkStyle(sparkStyleSel.value);
       sparkStyleSel.value = overlay.getSparkStyle();   // snap back if rejected
       settings.save();
+      echo.log(`qualia.sparkStyle(${fmtVal(overlay.getSparkStyle())})`);
     });
   }
 
@@ -3803,6 +3823,7 @@ export function initQualiaPage() {
       overlay.setMoshConfig({ [key]: v });
       val.textContent = fmt(v);
       settings.save();
+      echoCfg('qualia.mosh', key, v);
     });
   }
   wireMoshSlider('mosh-intensity', 'intensity');
@@ -3833,6 +3854,7 @@ export function initQualiaPage() {
       overlay.setEdgeConfig({ [key]: v });
       val.textContent = fmt(v);
       settings.save();
+      echoCfg('qualia.edge', key, v);
     });
   }
   wireEdgeSlider('edge-intensity', 'intensity');
@@ -3863,6 +3885,7 @@ export function initQualiaPage() {
       overlay.setAsciiConfig({ [key]: parseFloat(input.value) });
       paint();
       settings.save();
+      echoCfg('qualia.ascii', key, overlay.getAsciiConfig()[key]);
     });
   }
   wireAsciiSlider('ascii-vivid', 'vivid');
@@ -3906,6 +3929,7 @@ export function initQualiaPage() {
       overlay.setStitchConfig({ [key]: v });
       val.textContent = fmt(v);
       settings.save();
+      echoCfg('qualia.stitch', key, v);
     });
   }
   wireStitchSlider('stitch-cell',     'cellSize', (v) => `${Math.round(v)}px`);
@@ -3922,6 +3946,7 @@ export function initQualiaPage() {
       overlay.setStitchConfig({ palette: next });
       stitchPaletteBtn.textContent = next;
       settings.save();
+      echoCfg('qualia.stitch', 'palette', next);
     });
   }
   const stitchWordsInput = document.getElementById('stitch-words');
@@ -3930,6 +3955,7 @@ export function initQualiaPage() {
     stitchWordsInput.addEventListener('input', () => {
       overlay.setStitchConfig({ words: stitchWordsInput.value });
       settings.save();
+      echoCfg('qualia.stitch', 'words', stitchWordsInput.value);
     });
   }
   if (stitchCard && typeof stored.stitchCollapsed === 'boolean') {
@@ -3956,6 +3982,7 @@ export function initQualiaPage() {
       overlay.setVoxelConfig({ [key]: v });
       val.textContent = fmt(v);
       settings.save();
+      echoCfg('qualia.voxel', key, v);
     });
   }
   wireVoxelSlider('voxel-cell',   'cellSize', (v) => `${Math.round(v)}px`);
@@ -4030,6 +4057,7 @@ export function initQualiaPage() {
       camWalk.setConfig({ [key]: v });
       val.textContent = fmt(v);
       settings.save();
+      echoCfg('qualia.cam.walkConfig', key, v);
     });
   }
   wireWalkSlider('walk-drift',   'drift');
@@ -4055,6 +4083,7 @@ export function initQualiaPage() {
       camWalk.setConfig({ [key]: camWalk.getConfig()[key] === false });
       paint();
       settings.save();
+      echoCfg('qualia.cam.walkConfig', key, camWalk.getConfig()[key] !== false);
     });
   }
   wireWalkScope('walk-scope-hydra', 'hydra');
@@ -4096,7 +4125,10 @@ export function initQualiaPage() {
     syncLogoCard();
     settings.save();
   }
-  btnLogo?.addEventListener('click', () => setLogoOn(!logoOn));
+  btnLogo?.addEventListener('click', () => {
+    setLogoOn(!logoOn);
+    echo.log(`qualia.logo(${logoOn})`);
+  });
   refreshLogoBtn();
   syncLogoCard();
 
@@ -4237,7 +4269,11 @@ export function initQualiaPage() {
     refreshHornsBtn();
     settings.save();
   }
-  btnHorns?.addEventListener('click', () => setHornsOn(!hornsOn));
+  btnHorns?.addEventListener('click', () => {
+    setHornsOn(!hornsOn);
+    // api-echo (training mode): the 🤘 toggle teaches its code call too.
+    echo.log(`qualia.horns.enabled(${hornsOn})`);
+  });
   refreshHandsEnabled(); // hornsOn restored from settings above
   refreshHornsBtn();
 
@@ -4258,6 +4294,7 @@ export function initQualiaPage() {
       logoMark.setConfig({ [key]: v });
       val.textContent = fmt(v);
       settings.save();
+      echoCfg('qualia.logoConfig', key, v);
     });
   }
   function wireLogoSelect(selId, key) {
@@ -4269,6 +4306,7 @@ export function initQualiaPage() {
     sel.addEventListener('change', () => {
       logoMark.setConfig({ [key]: sel.value });
       settings.save();
+      echoCfg('qualia.logoConfig', key, logoMark.getConfig()[key]);
     });
   }
   function wireLogoToggle(id, key) {
@@ -4285,6 +4323,7 @@ export function initQualiaPage() {
       logoMark.setConfig({ [key]: logoMark.getConfig()[key] !== true });
       paint();
       settings.save();
+      echoCfg('qualia.logoConfig', key, logoMark.getConfig()[key] === true);
     });
   }
   wireLogoSelect('logo-position', 'position');
@@ -4315,6 +4354,7 @@ export function initQualiaPage() {
         logoMark.setConfig({ walk: logoMark.getConfig().walk === false });
         paint();
         settings.save();
+        echoCfg('qualia.logoConfig', 'walk', logoMark.getConfig().walk !== false);
       });
     }
   }
@@ -4334,6 +4374,7 @@ export function initQualiaPage() {
         syncLogoSuppression();
         paint();
         settings.save();
+        echoCfg('qualia.logoConfig', 'hideOnLogoQuale', logoMark.getConfig().hideOnLogoQuale !== false);
       });
     }
   }
@@ -4347,6 +4388,7 @@ export function initQualiaPage() {
       input.addEventListener('input', () => {
         logoMark.setConfig({ caption: input.value });
         settings.save();
+        echoCfg('qualia.logoConfig', 'caption', input.value);
       });
     }
   }
@@ -4371,6 +4413,7 @@ export function initQualiaPage() {
         logoMark.setConfig({ image: urlInput.value.trim() });
         logoCardSyncFns.forEach(fn => fn());
         settings.save();
+        echoCfg('qualia.logoConfig', 'image', urlInput.value.trim());
       });
     }
     const fileBtn = document.getElementById('logo-image-upload');
@@ -4621,7 +4664,11 @@ export function initQualiaPage() {
   function refreshFullscreenBtn() {
     btnFullscreen.classList.toggle('active', isFullscreen());
   }
-  btnFullscreen.addEventListener('click', () => setFullscreen(!isFullscreen()));
+  btnFullscreen.addEventListener('click', () => {
+    const next = !isFullscreen();
+    setFullscreen(next);
+    echo.log(`qualia.fullscreen(${next})`);
+  });
   document.addEventListener('fullscreenchange', refreshFullscreenBtn);
   document.addEventListener('webkitfullscreenchange', refreshFullscreenBtn);
 
@@ -6513,7 +6560,9 @@ export function initQualiaPage() {
   }
   const togglePhaseAuto = () => setPhasePeriod(autoPhaseSeconds > 0 ? 0 : autoPhasePeriodSec);
 
-  btnPhase.addEventListener('click', togglePhaseAuto);
+  const echoAutoPhase = () => echo.log(
+    `qualia.autoPhase(${autoPhaseSeconds > 0 ? autoPhaseSeconds : false}, ${fmtVal(autoPhaseStyle)})`, 'autoPhase');
+  btnPhase.addEventListener('click', () => { togglePhaseAuto(); echoAutoPhase(); });
   const phaseSecsSelect = document.getElementById('phase-secs');
   if (phaseSecsSelect) {
     phaseSecsSelect.value = String(autoPhasePeriodSec);
@@ -6522,13 +6571,14 @@ export function initQualiaPage() {
       if (!PHASE_PERIODS.includes(sec) || sec <= 0) return;
       autoPhasePeriodSec = sec;
       // Live-adjust a running timer; while off, just remember the intent.
-      if (autoPhaseSeconds > 0) setPhasePeriod(sec); else settings.save();
+      if (autoPhaseSeconds > 0) { setPhasePeriod(sec); echoAutoPhase(); } else settings.save();
     });
   }
   phaseStyleSelect.addEventListener('change', () => {
     autoPhaseStyle = phaseStyleSelect.value;
     autoPhaseStepCount = 0;   // explicit style change starts the new style fresh
     settings.save();
+    echoAutoPhase();
   });
 
   // — Auto-cycle (cross-fx) —
@@ -6609,11 +6659,15 @@ export function initQualiaPage() {
       try { apply(); } catch (e) { console.error('[qualia] quantized scene change failed:', e); }
     }, Math.max(0, secs * 1000 - 20));
   }
+  function echoTransition() {
+    echo.log(`qualia.transition(${fmtVal(transitionStyle)}, ${transitionMs})`, 'transition');
+  }
   if (transStyleSelect) {
     transStyleSelect.value = transitionStyle;
     transStyleSelect.addEventListener('change', () => {
       transitionStyle = TRANSITION_STYLES.includes(transStyleSelect.value) ? transStyleSelect.value : 'dissolve';
       settings.save();
+      echoTransition();
     });
   }
   if (transMsSelect) {
@@ -6622,6 +6676,7 @@ export function initQualiaPage() {
       const v = parseInt(transMsSelect.value, 10);
       transitionMs = TRANSITION_MS_OPTS.includes(v) ? v : 600;
       settings.save();
+      echoTransition();
     });
   }
   const transQuantSelect = document.getElementById('transition-quant');
@@ -6630,6 +6685,7 @@ export function initQualiaPage() {
     transQuantSelect.addEventListener('change', () => {
       quantizeScene = transQuantSelect.value === 'cycle' ? 'cycle' : 'off';
       settings.save();
+      echo.log(`qualia.quantize(${fmtVal(quantizeScene)})`);
     });
   }
   let autoCycleStartMs = 0;
@@ -6751,7 +6807,9 @@ export function initQualiaPage() {
   }
   const toggleCycleAuto = () => setCyclePeriod(autoCycleSeconds > 0 ? 0 : autoCyclePeriodSec);
 
-  btnCycle.addEventListener('click', toggleCycleAuto);
+  const echoAutoCycle = () => echo.log(
+    `qualia.autoCycle(${autoCycleSeconds > 0 ? autoCycleSeconds : false}, ${fmtVal(autoCycleStyle)})`, 'autoCycle');
+  btnCycle.addEventListener('click', () => { toggleCycleAuto(); echoAutoCycle(); });
   const cycleSecsSelect = document.getElementById('cycle-secs');
   if (cycleSecsSelect) {
     cycleSecsSelect.value = String(autoCyclePeriodSec);
@@ -6760,13 +6818,14 @@ export function initQualiaPage() {
       if (!CYCLE_PERIODS.includes(sec) || sec <= 0) return;
       autoCyclePeriodSec = sec;
       // Live-adjust a running timer; while off, just remember the intent.
-      if (autoCycleSeconds > 0) setCyclePeriod(sec); else settings.save();
+      if (autoCycleSeconds > 0) { setCyclePeriod(sec); echoAutoCycle(); } else settings.save();
     });
   }
   cycleStyleSelect.addEventListener('change', () => {
     autoCycleStyle = AUTO_CYCLE_STYLES.includes(cycleStyleSelect.value) ? cycleStyleSelect.value : 'sequential';
     refreshCycleBtn();
     settings.save();
+    echoAutoCycle();
   });
   if (cycleSetSelect) {
     cycleSetSelect.value = String(autoCycleSetMin);
@@ -7304,6 +7363,13 @@ export function initQualiaPage() {
   // setParam never fires. Default off — toggled by the diag card row or
   // qualia.echo(true).
   const echo = createEcho();
+  // Config-object controls (card sliders/selects/toggles) echo as a one-key
+  // patch — `qualia.mosh({ smear: 0.4 })` — keyed per field so a drag
+  // rewrites one line instead of scrolling the strip. A function
+  // declaration, so card wiring above this point can call it at click time.
+  function echoCfg(call, key, v) {
+    echo.log(`${call}({ ${key}: ${fmtVal(v)} })`, `${call}:${key}`);
+  }
   core.onUserParam((id, value) =>
     echo.log(`qualia.set('${id}', ${fmtVal(value)})`, `set:${id}`));
   const btnApiEcho = document.getElementById('btn-api-echo');

@@ -737,6 +737,12 @@ toggles, `mixer.*`) all still exist unchanged.
   Every camera and pose control echoes too: camera on/off, camera picker,
   size / rotate / mirror / split / flip, zoom, low light, hardware rows, and
   each pose-card slider (`qualia.pose.thresholds({ detect: 0.3 })`, …).
+  So do the horns 🤘 toggle (`qualia.horns.enabled(true)`), the logo button
+  and logo card (`qualia.logo`, `qualia.logoConfig({ … })`), fullscreen,
+  spark shape, the walk / crawler / mosh / edge / ascii / stitch / voxel card
+  controls (one-key config patches like `qualia.mosh({ smear: 0.4 })`),
+  auto-phase / auto-cycle / transition / quantize pickers, and the deck's
+  loop / speed / pitch-lock / transpose / level.
 - **hover ids**: every param label and fx-dropdown option shows its
   programmatic id (and the call that drives it) in its hover tooltip;
   `qualia.quales()`, `qualia.params()`, `qualia.preset()` and
