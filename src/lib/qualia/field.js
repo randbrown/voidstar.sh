@@ -41,12 +41,13 @@ export function emptyPoseFrame() {
   // (horns 🤘) is on, the active quale declares `wantsHands`, or the
   // fingers overlay is on. Hands are RAW camera-frame coords — unlike
   // people[] they skip the pose-scale transform, so consumers registering
-  // hands against the body must apply `poseScale` themselves
-  // (0.5 + (v - 0.5) * poseScale, matching pose.js scaleLandmarks).
+  // hands against the body must apply `poseScale` + the offset themselves
+  // (0.5 + (v - 0.5) * poseScale + poseOffsetX/Y, matching pose.js
+  // scaleLandmarks; the offsets are already in landmark space).
   // face: largest BlazeFace detection ({x,y,w,h,score,kp}) or null — only
   // populated while the face anchor is armed (entangle phones; pose.js
   // setFaceAnchor). Raw camera-frame coords, like hands.
-  return { people: [], timestamp: 0, hands: null, face: null, poseScale: 1 };
+  return { people: [], timestamp: 0, hands: null, face: null, poseScale: 1, poseOffsetX: 0, poseOffsetY: 0 };
 }
 
 // Aggregated audience input (Entanglement). The host reduces every connected

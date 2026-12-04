@@ -529,6 +529,10 @@ export function installCodeApi(deps) {
       linger:     gs(() => pose.getLingerMs(),   (ms) => page.setPoseLinger(+ms)),
       /** Skeleton size about the screen centre — 1 = raw landmarks. */
       scale:      gs(() => pose.getScale(),      (v) => page.setPoseScale(+v)),
+      /** Skeleton position shift (after scale), as a fraction of the screen:
+       *  offsetX >0 = right, offsetY >0 = up. 0 = centred; clamped ±1. */
+      offsetX:    gs(() => pose.getOffsetX(),    (v) => page.setPoseOffset?.('x', +v)),
+      offsetY:    gs(() => pose.getOffsetY(),    (v) => page.setPoseOffset?.('y', +v)),
       fps:        gs(() => pose.getDetectFps(),  (v) => page.setPoseFps(+v)),
       /** Landmarker model: 'lite' (fast) | 'full' (low-light robust) |
        *  'heavy' (accurate, slow). Rebuilds the landmarker on change. */

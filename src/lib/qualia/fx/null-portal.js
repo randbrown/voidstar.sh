@@ -817,33 +817,36 @@ export default {
         const wr = person && person.wrists && person.wrists.r;
         // Hands are RAW camera coords while people[] (the fallback tier and
         // the wrist matcher below) are pose-scaled about the frame centre —
-        // apply the same transform so both tiers land in one space.
+        // apply the same transform (scale, then position offset) so both
+        // tiers land in one space.
         const ps = pose.poseScale || 1;
-        const sc = (v) => 0.5 + (v - 0.5) * ps;
+        const pox = pose.poseOffsetX || 0, poy = pose.poseOffsetY || 0;
+        const scx = (v) => 0.5 + (v - 0.5) * ps + pox;
+        const scy = (v) => 0.5 + (v - 0.5) * ps + poy;
         for (let i = 0; i < hands.landmarks.length && i < 2; i++) {
           const lm = hands.landmarks[i];
           if (!lm || lm.length < 21) continue;
-          const wx = sc(lm[HAND_WRIST].x), wy = sc(lm[HAND_WRIST].y);
+          const wx = scx(lm[HAND_WRIST].x), wy = scy(lm[HAND_WRIST].y);
           let isLeft;
           if (wl && wr && (wl.visibility ?? 0) > 0.2 && (wr.visibility ?? 0) > 0.2) {
             const dl = (wx - wl.x) ** 2 + (wy - wl.y) ** 2;
             const dr = (wx - wr.x) ** 2 + (wy - wr.y) ** 2;
             isLeft = dl <= dr;
           } else {
-            isLeft = wx >= 0.5;   // camera-frame is mirrored on screen
+            isLeft = wx >= 0.5 + pox;   // camera-frame is mirrored on screen
           }
           if (isLeft) {
             gotL = true; handsL = true; lmL = lm;
-            liX = sc(lm[HAND_INDEX_TIP].x); liY = sc(lm[HAND_INDEX_TIP].y);
-            ltX = sc(lm[HAND_THUMB_TIP].x); ltY = sc(lm[HAND_THUMB_TIP].y);
-            libX = sc(lm[HAND_INDEX_MCP].x); libY = sc(lm[HAND_INDEX_MCP].y);
-            ltbX = sc(lm[HAND_THUMB_MCP].x); ltbY = sc(lm[HAND_THUMB_MCP].y);
+            liX = scx(lm[HAND_INDEX_TIP].x); liY = scy(lm[HAND_INDEX_TIP].y);
+            ltX = scx(lm[HAND_THUMB_TIP].x); ltY = scy(lm[HAND_THUMB_TIP].y);
+            libX = scx(lm[HAND_INDEX_MCP].x); libY = scy(lm[HAND_INDEX_MCP].y);
+            ltbX = scx(lm[HAND_THUMB_MCP].x); ltbY = scy(lm[HAND_THUMB_MCP].y);
           } else {
             gotR = true; handsR = true; lmR = lm;
-            riX = sc(lm[HAND_INDEX_TIP].x); riY = sc(lm[HAND_INDEX_TIP].y);
-            rtX = sc(lm[HAND_THUMB_TIP].x); rtY = sc(lm[HAND_THUMB_TIP].y);
-            ribX = sc(lm[HAND_INDEX_MCP].x); ribY = sc(lm[HAND_INDEX_MCP].y);
-            rtbX = sc(lm[HAND_THUMB_MCP].x); rtbY = sc(lm[HAND_THUMB_MCP].y);
+            riX = scx(lm[HAND_INDEX_TIP].x); riY = scy(lm[HAND_INDEX_TIP].y);
+            rtX = scx(lm[HAND_THUMB_TIP].x); rtY = scy(lm[HAND_THUMB_TIP].y);
+            ribX = scx(lm[HAND_INDEX_MCP].x); ribY = scy(lm[HAND_INDEX_MCP].y);
+            rtbX = scx(lm[HAND_THUMB_MCP].x); rtbY = scy(lm[HAND_THUMB_MCP].y);
           }
         }
       }

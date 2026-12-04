@@ -623,6 +623,8 @@ export function initQualiaPage() {
     poseThresh:     pose.getThresholds(),
     poseLingerMs:   pose.getLingerMs(),
     poseScale:      pose.getScale(),
+    poseOffsetX:    pose.getOffsetX(),
+    poseOffsetY:    pose.getOffsetY(),
     poseFps:        pose.getDetectFps(),
     poseModel:      pose.getModelQuality(),
     lowLight:       pose.getLowLight(),
@@ -1639,6 +1641,38 @@ export function initQualiaPage() {
       pose.setScale(parseFloat(poseScaleInput.value));
       if (poseScaleVal) poseScaleVal.textContent = `${pose.getScale().toFixed(2)}×`;
       echo.log(`qualia.pose.scale(${fmtVal(pose.getScale())})`);
+      settings.save();
+    });
+  }
+
+  // ── Pose position — shift the tracked skeleton across / up the screen
+  // (applied after scale, in screen terms so mirror never flips "left").
+  // Parks the figure off-centre — say, beside a projected visual — without
+  // moving the camera. Double-click resets to 0 (markup `value="0"`).
+  const poseOffsetRows = [
+    { axis: 'x', row: document.querySelector('[data-qp="pose-offset-x"]'),
+      get: () => pose.getOffsetX(), set: (v) => pose.setOffsetX(v), fn: 'offsetX' },
+    { axis: 'y', row: document.querySelector('[data-qp="pose-offset-y"]'),
+      get: () => pose.getOffsetY(), set: (v) => pose.setOffsetY(v), fn: 'offsetY' },
+  ].map((r) => ({ ...r,
+    input: r.row?.querySelector('input[type=range]') || null,
+    val:   r.row?.querySelector('.qp-val') || null }));
+  const fmtOffset = (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
+  function paintPoseOffset() {
+    for (const r of poseOffsetRows) {
+      if (r.input) r.input.value = String(r.get());
+      if (r.val) r.val.textContent = fmtOffset(r.get());
+    }
+  }
+  if (typeof stored.poseOffsetX === 'number') pose.setOffsetX(stored.poseOffsetX);
+  if (typeof stored.poseOffsetY === 'number') pose.setOffsetY(stored.poseOffsetY);
+  paintPoseOffset();
+  for (const r of poseOffsetRows) {
+    if (!r.input) continue;
+    r.input.addEventListener('input', () => {
+      r.set(parseFloat(r.input.value));
+      if (r.val) r.val.textContent = fmtOffset(r.get());
+      echo.log(`qualia.pose.${r.fn}(${fmtVal(r.get())})`);
       settings.save();
     });
   }
@@ -8087,6 +8121,8 @@ export function initQualiaPage() {
         thresholds: pose.getThresholds(),
         lingerMs:   pose.getLingerMs(),
         scale:      pose.getScale(),
+        offsetX:    pose.getOffsetX(),
+        offsetY:    pose.getOffsetY(),
         numPoses:   pose.getNumPoses(),
       },
       overlay: {
@@ -8239,6 +8275,10 @@ export function initQualiaPage() {
       // whatever the last scene happened to leave behind.
       pose.setScale(typeof q.pose.scale === 'number' ? q.pose.scale : 1);
       paintPoseScale();
+      // Same rule for the position offset: missing → centred.
+      pose.setOffsetX(typeof q.pose.offsetX === 'number' ? q.pose.offsetX : 0);
+      pose.setOffsetY(typeof q.pose.offsetY === 'number' ? q.pose.offsetY : 0);
+      paintPoseOffset();
       if (typeof q.pose.numPoses === 'number') {
         try { await pose.setNumPoses(q.pose.numPoses); } catch {}
         if (posesSelect) posesSelect.value = String(q.pose.numPoses);
@@ -9495,6 +9535,11 @@ export function initQualiaPage() {
       setPoseScale: (v) => {
         pose.setScale(v);
         paintPoseScale();
+        settings.save();
+      },
+      setPoseOffset: (axis, v) => {
+        if (axis === 'y') pose.setOffsetY(v); else pose.setOffsetX(v);
+        paintPoseOffset();
         settings.save();
       },
       setPoseModel: async (q) => {
