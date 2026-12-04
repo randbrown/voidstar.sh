@@ -1442,6 +1442,30 @@ body::before {
     inset 0 0 9px rgba(255, 244, 210, 0.35),
     0 0 8px var(--pink-glow) !important;
 }
+
+/* Panel ghost toggles (◌) — a quiet "on" on glass / phosphor / amber.
+   These three themes light .active buttons up hard (a full jewel pane on
+   glass, a solid inverted block on the CRTs). That's right for transport and
+   mode toggles, but a ghosted panel has stripped its chrome down to almost
+   nothing, so the lit ◌ became the loudest thing on screen — worst on the
+   strudel panel, where it sits alone in an otherwise empty header strip.
+   Here "on" reads as a lit outline instead: clear fill, accent glyph, a full-
+   strength border (vs the dim resting one) and the faintest inner tint. */
+:is([data-theme="glass"], [data-theme="phosphor"], [data-theme="amber"])
+  :is(#btn-strudel-ghost, #btn-rig-ghost, #btn-deck-ghost,
+      #btn-sequencer-ghost, #btn-vocoder-ghost, #btn-mixer-ghost).active {
+  background: color-mix(in srgb, var(--accent) 10%, transparent) !important;
+  color: var(--accent) !important;
+  border-color: color-mix(in srgb, var(--accent) 85%, transparent) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  font-weight: inherit;
+}
+:is([data-theme="glass"], [data-theme="phosphor"], [data-theme="amber"])
+  :is(#btn-strudel-ghost, #btn-rig-ghost, #btn-deck-ghost,
+      #btn-sequencer-ghost, #btn-vocoder-ghost, #btn-mixer-ghost).active:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+}
 [data-theme="glass"] .qp-card,
 [data-theme="glass"] #topbar,
 [data-theme="glass"] #audio-panel,
