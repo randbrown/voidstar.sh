@@ -13,13 +13,16 @@
 //           arm ⏺ write to also quantize the hit into the pattern grid),
 //           undo/redo/clear over the pattern edits
 //   QUALE — visual navigation: quale/phase steps, auto-cycle/phase/walk
-//           toggles, the set clock (τ + reset), camera, blackout
+//           toggles, camera, blackout
+// The set clock (τ running time + a hold-to-restart chip) sits in a strip
+// under the status row, above the tabs, so it's on screen whatever tab is open.
 //
 // Everything is best-effort: a dropped leader or rejected token must never
 // hard-crash the page.
 
 import { createTransport } from './entangle-transport-cf.js';
 import { SYNC_APP_ID, ST, readControlFromHash } from './sync-protocol.js';
+import { redshiftColor } from './chron.js';
 
 const SLIDER_DEBOUNCE_MS = 40;
 // Press-and-hold duration for the deliberate-confirmation chips (slider ↺
@@ -223,6 +226,7 @@ export async function initTetherClient(root) {
     if (!s || typeof s !== 'object') return;
     const voicesChanged = JSON.stringify(s.voices || []) !== JSON.stringify(state.voices || []);
     state = { ...state, ...s };
+    if (typeof s.tau === 'number') syncTau(s.tau);
     if (voicesChanged) renderBody();     // pad grid shape changed → rebuild
     else reflect();                       // just repaint lit states / readouts
   });
@@ -254,6 +258,63 @@ export async function initTetherClient(root) {
       reflect();
     }
   };
+
+  // ── Set clock strip (always visible) ─────────────────────────────────────
+  // The rig's τ is a wall-clock stopwatch (chron.js — it keeps counting
+  // through pause), so between the 1 Hz snapshots the phone just runs it
+  // forward locally from the last report and ticks every second on its own.
+  // Each snapshot re-anchors, so drift can't build up; a rig-side reset (or a
+  // recording start with recReset on) snaps it back on the next snapshot.
+  const clockEl = root.querySelector('[data-clock]');
+  const clockVal = root.querySelector('[data-clock-val]');
+  const clockHorizon = root.querySelector('[data-clock-horizon]');
+  const clockRestart = root.querySelector('[data-clock-restart]');
+  let tauAnchorSec = null;      // τ at the last re-anchor
+  let tauAnchorMs = 0;          // performance.now() at that moment
+  function syncTau(sec) { tauAnchorSec = Math.max(0, sec); tauAnchorMs = performance.now(); paintClock(); }
+  const fmtClock = (sec) => {
+    const t = Math.max(0, Math.floor(sec));
+    const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60;
+    const mm = String(m).padStart(2, '0'), ss = String(s).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  };
+  function paintClock() {
+    if (!clockVal) return;
+    const live = tauAnchorSec != null;
+    const sec = live ? tauAnchorSec + (performance.now() - tauAnchorMs) / 1000 : 0;
+    const txt = live ? fmtClock(sec) : '--:--';
+    if (clockVal.textContent !== txt) clockVal.textContent = txt;
+    const hz = state.horizonMin > 0 ? state.horizonMin : 0;
+    if (clockHorizon) clockHorizon.textContent = hz ? `/ ${hz}m` : '';
+    // Same redshift tint the rig's τ HUD uses as the set nears its horizon.
+    if (clockEl) {
+      clockEl.style.setProperty('--clock-tint', live && hz ? redshiftColor(sec / 60 / hz) : '');
+      clockEl.classList.toggle('stale', !live);
+    }
+  }
+  setInterval(paintClock, 250);
+  paintClock();
+  // Restart = press-and-hold (same ~0.4 s fill-sweep as the slider ↺ chips):
+  // zeroing the set clock mid-show from a pocket graze would be worse than
+  // the extra beat it takes on purpose.
+  if (clockRestart) {
+    let t = null;
+    const cancel = () => { clearTimeout(t); t = null; clockRestart.classList.remove('holding'); };
+    clockRestart.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (!padsLive) return;
+      try { clockRestart.setPointerCapture(e.pointerId); } catch {}
+      clockRestart.classList.add('holding');
+      t = setTimeout(() => {
+        cancel();
+        act('chronReset');
+        syncTau(0);       // optimistic — the host's cstate echo confirms
+        buzz(20);
+      }, HOLD_RESET_MS);
+    });
+    clockRestart.addEventListener('pointerup', cancel);
+    clockRestart.addEventListener('pointercancel', cancel);
+  }
 
   // ── UI ────────────────────────────────────────────────────────────────────
   let tab = 'rig';
@@ -547,12 +608,6 @@ export async function initTetherClient(root) {
         el('div', 'sp-note sp-deck-note', ''),
       );
     } else if (tab === 'quale') {
-      // τ — the set clock. Snapshot-fed (1 Hz), close enough for pacing a set.
-      const tauRow = el('div', 'sp-cps');
-      tauRow.append(el('span', 'sp-cps-label', 'set clock'), el('b', 'sp-tau', '—'));
-      const tauReset = padBtn('↺ reset τ', 'chronReset', { cls: 'warn', sub: 'restart set clock' });
-      tauReset.addEventListener('click', () => { state.tau = 0; reflect(); });
-
       bodyEl.append(
         el('h3', 'sp-h', 'now showing'),
         el('div', 'sp-quale-name', state.quale || '—'),
@@ -567,9 +622,6 @@ export async function initTetherClient(root) {
           padBtn('cycle', 'cycleAuto', { lit: 'cycleAuto', flip: 'autoCycleOn', sub: 'auto quale' }),
           padBtn('phase', 'phaseAuto', { lit: 'phaseAuto', flip: 'autoPhaseOn', sub: 'auto phase' }),
           padBtn('walk', 'walk', { lit: 'walk', flip: 'walkOn', sub: 'cam drift' })),
-        el('h3', 'sp-h', 'set clock'),
-        tauRow,
-        grid(1, tauReset),
         el('h3', 'sp-h', 'stage'),
         grid(3,
           padBtn('cam ▶', 'camNext', { sub: 'next device' }),
@@ -666,17 +718,6 @@ export async function initTetherClient(root) {
         : state.deckRecArmed
           ? '⏺ armed — ▶ play captures a screen take the length of the track'
           : 'arm ⏺ rec, then ▶ play, to record a take the length of the track';
-    }
-    const tauEl = bodyEl.querySelector('.sp-tau');
-    if (tauEl) {
-      const s = state.tau;
-      const fmt = (sec) => {
-        const m = Math.floor(sec / 60);
-        return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`
-          : m > 0 ? `${m}m` : `${Math.floor(sec)}s`;
-      };
-      tauEl.textContent = (s == null) ? 'τ —'
-        : `τ ${fmt(s)}${state.horizonMin > 0 ? ` / ${state.horizonMin}m` : ''}`;
     }
     const cpsVal = bodyEl.querySelector('.sp-cps-val');
     if (cpsVal && state.cps) cpsVal.textContent = (+state.cps).toFixed(2);
