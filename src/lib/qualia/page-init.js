@@ -9520,8 +9520,11 @@ export function initQualiaPage() {
   window.addEventListener('keydown', (e) => {
     // Ctrl/Cmd/Alt combos belong to the browser/OS — never let a bare-key hotkey
     // fire on paste, zoom, reload, etc. (Shift IS a hotkey modifier: ⇧V prev fx,
-    // ⇧I prev phase, ⇧R record — so it must pass through.)
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // ⇧I prev phase, ⇧R record — so it must pass through.) The one exception is
+    // ctrl/⌘+Z, which undoes a looper 🗑 clear / delete track — and only when
+    // there's one to undo and nothing text-editable has focus (checked below).
+    const undoCombo = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z';
+    if ((e.ctrlKey || e.metaKey || e.altKey) && !undoCombo) return;
 
     // Code-editor panels own every keystroke while focused — they're text editors,
     // so a hotkey must never steal a character mid-livecode.
@@ -9541,6 +9544,11 @@ export function initQualiaPage() {
       ae.tagName === 'SELECT' ||
       (ae.tagName === 'INPUT' && !NON_TEXT_INPUT_TYPES.has(ae.type))
     )) return;
+
+    if (undoCombo) {
+      if (looper.canUndoClear?.()) { looper.undoClear(); e.preventDefault(); }
+      return;
+    }
 
     // Knob nudges first, by physical key — robust to layout/NumLock/IME. The
     // e.key cases below stay as a fallback for pads that send only a character

@@ -474,6 +474,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   const elGain      = document.getElementById('looper-gain');
   const btnSync     = document.getElementById('btn-looper-sync');
   const btnDelete   = document.getElementById('btn-looper-delete');
+  const btnUndo     = document.getElementById('btn-looper-undo');
   const btnClose    = document.getElementById('btn-looper-close');
 
   const wasOpenLastSession = lsGet(PANEL_OPEN_KEY, '0') === '1';
@@ -595,6 +596,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     }
     return model.cps;
   }
+  const UNDO_HINT = '↶ or ctrl+z to undo';
   function setStatus(t) {
     if (status) status.textContent = t;
     // The status line lives in the loop subhead — invisible in mini mode or
@@ -668,6 +670,9 @@ export function createLooper({ audio, syncStrudel } = {}) {
     // If the user already recorded during the (brief) async load, don't clobber
     // — unless we're explicitly reloading after a bundle import.
     if (!force && model.tracks.some(t => t.buffer)) return;
+    // A bundle import replaces the set wholesale; an old undo slot would mix
+    // the previous set's takes back into it.
+    if (force) _undo = null;
     const restored = [];
     let maxOrder = -1;
     for (const r of recs) {
@@ -1009,7 +1014,46 @@ export function createLooper({ audio, syncStrudel } = {}) {
     const i = FIT_MODES.indexOf(t.fitMode || 'once');
     setTrackFitMode(id, FIT_MODES[(i + 1) % FIT_MODES.length]);
   }
+  // ── undo for 🗑 clear / delete track ─────────────────────────────────────
+  // One slot: the takes the last clear or delete threw away. The track objects
+  // (buffer + settings) stay alive here, so undo just puts them back and
+  // re-persists them — the IndexedDB copy was already wiped. Held until the
+  // next clear/delete replaces it or a bundle import reloads the store.
+  let _undo = null;                 // { tracks: Track[], label } | null
+  function stashUndo(tracks, label) {
+    const keep = tracks.filter(t => t && t.buffer);
+    if (!keep.length) return false;   // deleting an empty lane keeps the old slot
+    _undo = { tracks: keep, label };
+    return true;
+  }
+  function canUndoClear() { return !!_undo; }
+  function undoClear() {
+    if (!_undo || recording) return false;
+    const { tracks, label } = _undo;
+    _undo = null;
+    const ids = new Set(model.tracks.map(t => t.id));
+    const back = tracks.filter(t => !ids.has(t.id));
+    // Drop the empty placeholder lanes clear/delete left behind (keep the armed
+    // one only if nothing else would be armed), then slot the takes back in
+    // their original order.
+    const live = model.tracks.filter(t => t.buffer);
+    const blanks = model.tracks.filter(t => !t.buffer);
+    model.tracks = [...live, ...back].sort((a, b) => a.order - b.order);
+    if (blanks.length) model.tracks.push(blanks[blanks.length - 1]);
+    for (const t of back) if (t.order >= _orderSeq) _orderSeq = t.order + 1;
+    if (!getTrack(model.armedTrackId)) model.armedTrackId = model.tracks[model.tracks.length - 1].id;
+    for (const t of back) persistSoon(t.id);
+    renderTracks();
+    refreshTransport();
+    refreshLooperBtn();
+    // Rejoin a running transport at the next boundary, like a fresh take would.
+    if (looperAudio.anyPlaying()) for (const t of back) void playVoice(t);
+    setStatus(`${label} undone · ${back.length} loop${back.length === 1 ? '' : 's'} back`);
+    return true;
+  }
+
   function deleteTrack(id) {
+    const hadUndo = stashUndo([getTrack(id)], 'delete');
     looperAudio.removeTrack(id);
     renderers.get(id)?.dispose();
     renderers.delete(id);
@@ -1025,9 +1069,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
     renderTracks();
     refreshTransport();
     refreshLooperBtn();
-    setStatus('deleted');
+    setStatus(hadUndo ? `deleted · ${UNDO_HINT}` : 'deleted');
   }
   function clearAll() {
+    const hadUndo = stashUndo(model.tracks, 'clear');
     looperAudio.removeAll();
     for (const r of renderers.values()) r.dispose();
     renderers.clear();
@@ -1038,7 +1083,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     renderTracks();
     refreshTransport();
     refreshLooperBtn();
-    setStatus('cleared');
+    setStatus(hadUndo ? `cleared · ${UNDO_HINT}` : 'cleared');
   }
   function addTrack() {
     const t = makeTrack();
@@ -4895,6 +4940,11 @@ export function createLooper({ audio, syncStrudel } = {}) {
     if (btnPlay) { btnPlay.classList.toggle('playing', playing); btnPlay.disabled = !any || recording; }
     if (btnStop) btnStop.disabled = !playing;
     if (btnDelete) btnDelete.disabled = !any || recording || arming;
+    if (btnUndo) {
+      btnUndo.style.display = _undo ? '' : 'none';
+      btnUndo.disabled = recording;
+      if (_undo) btnUndo.title = `Undo ${_undo.label} — bring back ${_undo.tracks.length} loop${_undo.tracks.length === 1 ? '' : 's'} (ctrl+z)`;
+    }
     if (btnRetro) btnRetro.disabled = recording || arming || !(looperAudio.isRetroCapable() && looperAudio.isCapturing());
     refreshLoopHeadToggles();
     refreshSyncBtnVisibility();
@@ -5198,6 +5248,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   if (btnMute)   btnMute.addEventListener('click', () => { setMuted(!_muted); });
   if (btnSync)   btnSync.addEventListener('click', () => { realign(); });
   if (btnDelete) btnDelete.addEventListener('click', () => { clearAll(); });
+  if (btnUndo)   btnUndo.addEventListener('click', () => { undoClear(); });
   if (elGain) {
     elGain.value = String(model.master);
     elGain.addEventListener('input', () => setMaster(elGain.value));
@@ -5327,6 +5378,8 @@ export function createLooper({ audio, syncStrudel } = {}) {
     // Wipe every recorded take (same code path as the 🗑 button). The qualem
     // "new" reset calls this so a clean slate really is one.
     clearLoops: clearAll,
+    // Bring back what the last clear / delete track removed (↶ / ctrl+z).
+    undoClear, canUndoClear,
     perFrame,
     getConfig, setConfig,
     collectAssets, installAssets,

@@ -24,6 +24,13 @@ is reused, so record never strands an empty lane. The `rec → new` checkbox in 
 (persisted at `voidstar.qualia.looper.recordNewTrack`, default on; also part of the qualem config)
 turns this off for the old replace-the-armed-take behavior.
 
+**Undo clear / delete.** 🗑 (clear all) and *delete track* wipe the IndexedDB copy too, so the
+looper keeps the takes from the **last** clear or delete in memory: a `↶` button appears beside 🗑
+and **ctrl/⌘+Z** (ignored while a text field or code editor has focus) puts them back in their
+original order, re-persists them, and rejoins a running transport. One slot only, in memory only
+(lost on reload); deleting an empty lane doesn't touch it, and a bundle import drops it.
+`looper.undoClear()` / `canUndoClear()` expose it.
+
 **Free-run record arming** — two ways to decide the IN point when you can't also be at the
 keyboard for it (one hand on the computer, both on the steel). Chips live in the loop subhead
 (`dly` · `♪` · `trns`) so they stay put with the tracks folded away, persist under
