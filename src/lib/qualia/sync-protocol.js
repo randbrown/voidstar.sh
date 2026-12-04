@@ -54,8 +54,7 @@ export const CTL_ACTIONS = new Set([
   // rig drives + strip toggles
   'tuner', 'earth', 'metal', 'springToggle', 'delayToggle', 'reverbToggle',
   'compToggle',
-  // solo boost: the one-press macro + its individually-toggled voices, then
-  // the standalone saturate pedal (independent of solo)
+  // solo (lift + delay macro) + the four independent boost pedals
   'solo', 'boostMid', 'boostBloom', 'boostEp', 'boostSat',
   // polyphonic octave pedal on/off
   'octave',
