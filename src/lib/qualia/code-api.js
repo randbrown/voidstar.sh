@@ -697,8 +697,8 @@ export function installCodeApi(deps) {
       /** Toggle a pedalboard stage: earth/metal/comp/spring/delay/reverb/eq/geq/peq/
        *  cab/amp/hpf, or a noise gate — gate (strip-wide), earthGate/metalGate
        *  (per-pedal; each only runs while its drive is engaged). `boost` is the
-       *  solo switch; boostMid/boostBloom/boostEp/boostSat pick its voices
-       *  (each only sounds while boost is on). `octave` is the polyphonic
+       *  solo switch (output lift + delay nudge); boostMid/boostBloom/boostEp/
+       *  boostSat are the four boost pedals, each independent of solo. `octave` is the polyphonic
        *  octave pedal (params direct/sub1/sub2/up/range/tone, 0–1). */
       toggle: (stage) => safe(() => looper.toggleStripStage(stage)),
       /** Set one stage param, e.g. param('delay','mix',0.4). */

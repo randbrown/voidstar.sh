@@ -433,13 +433,12 @@ export async function initTetherClient(root) {
           padBtn('earth', 'earth', { sub: 'drive', lit: 'earth', flip: 'earthOn' }),
           padBtn('metal', 'metal', { sub: 'zone', lit: 'metal', flip: 'metalOn' }),
           padBtn('tuner', 'tuner', { sub: 'toggle', lit: 'tuner', flip: 'tunerOn' })),
-        // Solo boost — one big stateful pad (the macro: boost voices + output
-        // lift + a delay nudge), then the four voices it stacks, each its own
-        // on/off. Voices light from their own toggle; they only SOUND while
-        // solo is lit, so the pads dim to "armed" while it's off.
-        el('h3', 'sp-h', 'solo boost'),
+        // Solo + boosts — one big stateful solo pad (output lift + a delay
+        // nudge), then the four boost pedals, each its own on/off and
+        // independent of solo, so any combination works.
+        el('h3', 'sp-h', 'solo & boosts'),
         grid(1,
-          padBtn('★ solo', 'solo', { cls: 'solo', sub: 'boost + lift + delay', lit: 'solo', flip: 'soloOn' })),
+          padBtn('★ solo', 'solo', { cls: 'solo', sub: 'lift + delay', lit: 'solo', flip: 'soloOn' })),
         grid(4,
           padBtn('mid', 'boostMid', { sub: 'ts push', lit: 'boostMid', flip: 'boostMidOn' }),
           padBtn('bloom', 'boostBloom', { sub: 'body', lit: 'boostBloom', flip: 'boostBloomOn' }),
@@ -669,8 +668,6 @@ export async function initTetherClient(root) {
         : kind === 'deckMuted'   ? state.deckMuted
         : false;
       b.classList.toggle('lit', !!on);
-      // A boost voice that's enabled but waiting on solo: "armed", not lit.
-      b.classList.toggle('armed', !!on && kind.startsWith('boost') && !state.soloOn);
       // Pads with a sub-label keep it — only the main/sub spans change.
       const main = b.querySelector('.sp-pad-main');
       const sub  = b.querySelector('.sp-pad-sub');

@@ -130,15 +130,17 @@ export const STRIP_DEFAULTS = {   // listed in chain order
   // so the noise floor is far higher: a higher threshold and a fast release,
   // which is also what the genre wants (tight, chugging cutoff).
   metalGate: { on: false, thresh: 0.28, release: 0.18 },
-  // Solo boost — a pre-amp boost block after the drives (and their gates),
-  // before the spring + amp, so it hits the NAM capture harder and the amp's
-  // own breakup does the work. `boost.on` is the SOLO switch (one key / pad):
-  // it arms the block's voices, lifts the strip output by `lift` dB and adds
-  // `delay` to the delay mix (an effective offset — the delay's own `mix` is
-  // never rewritten, so a solo can't leak into saved tones). The four voices
-  // below are sub-stages, each individually enabled, stacked in chain order
-  // mid → bloom → ep → sat; a voice only runs while its own toggle AND the
-  // solo switch are on. EP is on by default so the first press does something.
+  // Boost pedals — four pre-amp boosts after the drives (and their gates),
+  // before the spring + amp, so they hit the NAM capture harder and the amp's
+  // own breakup does the work. Each is its OWN pedal (own toggle, runs
+  // whenever it's on), stacked in chain order mid → bloom → ep → sat, so any
+  // combination works with or without solo. (The `boost` prefix on their ids
+  // is historical — they used to be solo voices — and kept so saved state,
+  // MIDI and the tether map unchanged.)
+  // `boost.on` is the SOLO switch (one key / pad): it lifts the strip output
+  // by `lift` dB and adds `delay` to the delay mix (an effective offset — the
+  // delay's own `mix` is never rewritten, so a solo can't leak into saved
+  // tones). It no longer engages any boost pedal.
   boost:      { on: false, lift: 1.5, delay: 0.1 },
   // Tube Screamer-style mid push: a 720 Hz-high-passed clipped leg summed with
   // the clean signal (the TS808 topology), then a tone low-pass.
@@ -148,7 +150,7 @@ export const STRIP_DEFAULTS = {   // listed in chain order
   boostBloom: { on: false, gain: 0.4, body: 0.4 },
   // EP Booster-style JFET clean boost: 0…+20 dB with bass / bright shelves (the
   // real pedal's internal switches as knobs), clean until pushed hard.
-  boostEp:    { on: true,  gain: 0.4, bass: 0.3, bright: 0.3 },
+  boostEp:    { on: false, gain: 0.4, bass: 0.3, bright: 0.3 },
   // Reaper-style soft-knee saturation (the classic (1+k)x/(1+k|x|) shaper),
   // with a parallel blend and an output level.
   boostSat:   { on: false, amount: 0.4, mix: 1, level: 0.5 },
@@ -217,7 +219,7 @@ export function stageLatencySeconds(stage, sampleRate = 48000) {
     case 'earth': return OS4X_LATENCY_FRAMES / sampleRate;        // 1 shaper
     case 'metal': return (2 * OS4X_LATENCY_FRAMES) / sampleRate;  // 2 cascaded shapers
     case 'comp':  return COMP_LOOKAHEAD_SEC;
-    // Solo boost voices: one 2x-oversampled shaper each (only while live).
+    // Boost pedals: one 2x-oversampled shaper each (only while on).
     case 'boostMid': case 'boostBloom': case 'boostEp': case 'boostSat':
       return OS2X_LATENCY_FRAMES / sampleRate;
     default:      return 0;
@@ -861,12 +863,12 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     mHigh.gain.value = clamp(d.high, -15, 15);
     metalPost.gain.value = level * METAL_OUT_TRIM;   // makeup, calibrated to ~unity at noon
   }
-  // Solo boost. A voice is live only while its own toggle AND the solo switch
-  // (boost.on) are on. Gains glide (~10 ms) so a solo stomp doesn't click; the
+  // Boost pedals. Each is live whenever its own toggle is on (independent of
+  // the solo switch). Gains glide (~10 ms) so a stomp doesn't click; the
   // curve + oversample swap happen at the same instant as on the drives.
   const BOOST_TC = 0.01;
   const glide = (param, v) => param.setTargetAtTime(v, ctx.currentTime, BOOST_TC);
-  const voiceLive = (id) => !!(state.boost.on && state[id].on);
+  const voiceLive = (id) => !!state[id].on;
   const dbToGain = (db) => Math.pow(10, db / 20);
   function applyBoostMid() {
     const d = state.boostMid, live = voiceLive('boostMid'), H = BOOST_HEADROOM;
@@ -939,9 +941,9 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     glide(satDry.gain, H * (1 - mix));
     glide(satPost.gain, clamp(d.level, 0, 1) * 2);
   }
-  // The solo switch: arms the voices, lifts the strip output, nudges delay.
+  // The solo switch: lifts the strip output and nudges delay (the boost
+  // pedals are independent of it).
   function applyBoost() {
-    applyBoostMid(); applyBoostBloom(); applyBoostEp(); applyBoostSat();
     glide(output.gain, state.boost.on ? dbToGain(clamp(state.boost.lift, 0, 6)) : 1);
     applyDelay();
   }
@@ -1176,7 +1178,7 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     panner.pan.setTargetAtTime(clamp(state.pan.pan, -1, 1), ctx.currentTime, 0.01);
   }
   // applyEarth/applyMetal each re-run their own pedal gate.
-  function applyAll() { applyGeq(); applyOctave(); applyComp(); applyEarth(); applyMetal(); applyBoost(); applySpring(); applyAmp(); applyEq(); applyCab(); applyHpf(); applyGate(); applyDelay(); applyReverb(); applyPeq(); applyPan(); }
+  function applyAll() { applyGeq(); applyOctave(); applyComp(); applyEarth(); applyMetal(); applyBoost(); applyBoostMid(); applyBoostBloom(); applyBoostEp(); applyBoostSat(); applySpring(); applyAmp(); applyEq(); applyCab(); applyHpf(); applyGate(); applyDelay(); applyReverb(); applyPeq(); applyPan(); }
 
   const APPLY = { octave: applyOctave, hpf: applyHpf, gate: applyGate, earth: applyEarth, metal: applyMetal,
     earthGate: applyEarthGate, metalGate: applyMetalGate,
@@ -1221,7 +1223,7 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     if (state.metal.on) s += stageLatencySeconds('metal', sr);
     if (state.comp.on)  s += stageLatencySeconds('comp', sr);
     for (const v of ['boostMid', 'boostBloom', 'boostEp', 'boostSat']) {
-      if (state.boost.on && state[v].on) s += stageLatencySeconds(v, sr);
+      if (state[v].on) s += stageLatencySeconds(v, sr);
     }
     return s;
   }

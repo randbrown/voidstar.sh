@@ -150,7 +150,7 @@ still delays the signal by its ~6 ms lookahead, and this is the live monitoring 
 
 ```
 in → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth gate → Metal(drive) → metal gate
-   → solo boost(mid → bloom → ep → sat) → spring(IR, pre-amp) → neural amp → EQ(lo/mid/hi) → cab(IR) → HPF → gate
+   → boosts(mid → bloom → ep → sat) → spring(IR, pre-amp) → neural amp → EQ(lo/mid/hi) → cab(IR) → HPF → gate
    → ping-pong delay → reverb → PEQ(8-band parametric) → pan → output
 ```
 
@@ -185,15 +185,18 @@ in → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth 
   ≈6 % with all three voices (node). `scripts/check-qualia-octave.mjs` (in `npm run check`)
   drives the real worklet: bit-exact bypass, per-voice level/purity sweeps 80 Hz–1 kHz,
   onset level, a transposed four-note chord, range, lag, NaN recovery, CPU.
-- **Solo boost** — a pre-amp boost block after the drives, so it pushes the **NAM capture**
-  harder and the solo voice is the amp's own breakup (a boost after the amp would only be
-  louder, which the rig fader already does). `boost.on` is the **solo switch** (`` ` `` key,
-  MIDI note 80, the tether's ★ solo pad): it arms the voices, lifts the strip output by
-  `lift` dB (0–6, default 1.5) and adds `delay` (0–0.5, default 0.1) to the delay mix as an
-  effective offset in `applyDelay` — the delay's own `mix` is never rewritten, so a solo
-  can't leak into saved tones. Four **voices**, sub-stages each with its own toggle, stack in
-  series and only sound while solo is on (EP is on by default so the first press does
-  something):
+- **Boosts + solo** — four pre-amp boost pedals after the drives, so they push the **NAM
+  capture** harder and the boosted voice is the amp's own breakup (a boost after the amp would
+  only be louder, which the rig fader already does). Each is its **own pedal** — own stage box
+  and chip in the drive zone, own tether pad, all off by default — stacked in series in the
+  order below, and **independent of solo**, so any combination works. The ids keep a `boost`
+  prefix from when they were solo voices, so saved state, MIDI and the tether map unchanged.
+  On first load after the split, a saved strip config keeps only the voices that were
+  actually sounding (enabled *and* solo on), so nothing comes back louder.
+  `boost.on` is the **solo switch** (`` ` `` key, MIDI note 80, the tether's ★ solo pad): it
+  lifts the strip output by `lift` dB (0–6, default 1.5) and adds `delay` (0–0.5, default
+  0.1) to the delay mix as an effective offset in `applyDelay` — the delay's own `mix` is
+  never rewritten, so a solo can't leak into saved tones. It engages no boost pedal.
   - **`boostMid`** — Tube Screamer-style mid push: the TS808 topology, clean leg + a
     first-order 720 Hz high-passed leg into a symmetric diode clip, summed, then a tone LPF.
     The high-pass is an `IIRFilterNode` because a 2nd-order biquad's ~180° phase below the
@@ -205,17 +208,18 @@ in → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth 
   - **`boostEp`** — EP Booster-style JFET clean boost: 0–+20 dB with bass (120 Hz) and
     bright (3 kHz) shelves standing in for the real pedal's internal switches, through a
     high-headroom asymmetric knee that only rounds off well past full scale.
-  - **`boostSat`** — Reaper-style soft-knee saturation, the classic `(1+k)x/(1+k|x|)`
-    shaper (normalised to unity slope, with partial makeup), plus a parallel mix and level.
+  - **`boostSat`** (saturate) — Reaper-style soft-knee saturation, the classic
+    `(1+k)x/(1+k|x|)` shaper (normalised to unity slope, with partial makeup), plus a parallel
+    mix and level.
 
   WaveShaper input clamps to ±1, so the boost shapers run in a **scaled domain** (curve
   spans ±4 of real signal: pre ÷4, `f(4x)/4`, post ×4) — a +20 dB clean boost stays clean
   instead of hard-clipping at 0 dBFS. Each shaper is `oversample:'2x'` **only while its voice
-  is live** (~2 ms each, counted in `getLatencySeconds`). The parallel voices (mid's clean
+  is on** (~2 ms each, counted in `getLatencySeconds`). The parallel voices (mid's clean
   leg, sat's dry leg) run their clean side through a **linear** shaper at the same
   oversampling, so both legs carry the same resampler delay and sum in phase in every
   browser (unmatched, the 2x delay comb-filtered a 220 Hz note by ~6 dB). Gains glide
-  (10 ms), so a solo stomp doesn't click. Measured at −12 dBFS, 220 Hz (offline render):
+  (10 ms), so a stomp doesn't click. Measured at −12 dBFS, 220 Hz (offline render):
   EP noon-ish (0.4) +7.8 dB / 1.6 % THD, full +17 dB / 11 %; Bloom 0.4 +8 dB / 6 %;
   Mid drive 0.4 ≈ unity at 220 Hz but +4.7 dB at 1 kHz (the mid hump); Sat 0.4 +1.5 dB /
   4.5 %. The rig master limiter catches the extra level.

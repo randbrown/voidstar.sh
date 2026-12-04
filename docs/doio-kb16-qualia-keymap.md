@@ -163,7 +163,7 @@ banks are keystroke-only for now.
 | 67 | grab (retro-loop) | 75 | phase next |
 | 76 | pause (brake all audio) | 78 | reverb on/off |
 | 77 | delay on/off | 79 | blackout (screen off) |
-| 80 | solo boost on/off | | |
+| 80 | solo (lift + delay) on/off | | |
 | 81 | octave pedal on/off | | |
 
 Notes 80–81 sit past the 16-key grid: map a spare key or knob-push to them if you want
