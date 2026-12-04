@@ -118,7 +118,8 @@ import '../../styles/themes.css';
        ⏻ chip stays the only live target. (tether-client.js also gates the
        send helpers, so this is defense in depth, not the only lock.) */
     #tether-root.deactivated [data-body],
-    #tether-root.deactivated [data-tabs] {
+    #tether-root.deactivated [data-tabs],
+    #tether-root.deactivated .sp-clock-restart {
       opacity: .35; pointer-events: none; filter: saturate(.35); }
 
     /* ── Bottom tab bar — big thumb targets, neon active state ── */
@@ -229,10 +230,36 @@ import '../../styles/themes.css';
     .sp-install:active { transform: scale(.94); }
     @media (display-mode: fullscreen), (display-mode: standalone) { .sp-install { display: none !important; } }
 
+    /* ── Set clock strip — the running time, always on screen above the tabs.
+       Big tabular numerals so it reads at arm's length; the redshift tint
+       (--clock-tint, set by tether-client.js) walks blue → amber → red as the
+       set nears its horizon, same as the rig's τ HUD. Restart is a hold
+       (fill sweep), never a tap. */
+    .sp-clock { display: flex; align-items: center; gap: .6rem; margin: 0 0 .4rem;
+      padding: .35rem .4rem .35rem .95rem; border-radius: .9rem;
+      /* sticky: it pins to the top edge as the pads scroll under it */
+      position: sticky; top: max(.4rem, env(safe-area-inset-top)); z-index: 9;
+      background: color-mix(in srgb, var(--void) 88%, transparent); backdrop-filter: blur(12px); border: 1px solid color-mix(in srgb, var(--cyan) 30%, var(--border)); }
+    .sp-clock-label { font-size: 1.2rem; font-weight: 600; color: var(--muted); }
+    .sp-clock-val { font-size: 1.9rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums;
+      color: var(--clock-tint, var(--cyan));
+      text-shadow: 0 0 14px color-mix(in srgb, var(--clock-tint, var(--cyan)) 50%, transparent); }
+    .sp-clock.stale .sp-clock-val { color: var(--muted); text-shadow: none; }
+    .sp-clock-hz { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .sp-clock-restart { margin-left: auto; flex: none; height: 2.8rem; padding: 0 .95rem;
+      border-radius: 999px; font: inherit; font-size: .82rem; font-weight: 650; letter-spacing: .04em;
+      cursor: pointer; color: var(--amber, #fbbf24); background: rgba(18,15,36,.85);
+      border: 1px solid color-mix(in srgb, var(--amber, #fbbf24) 60%, transparent);
+      white-space: nowrap; touch-action: none; }
+    .sp-clock-restart.holding { animation: sp-hold-fill .4s linear forwards; }
+    /* Browser-tab mode keeps the fixed ⛶ chip in the top-right corner; leave
+       room for it so the pinned strip never slides under it. The installed
+       app has no ⛶, so the strip runs full width there. */
+    .sp-clock { margin-right: 3.3rem; }
+    @media (display-mode: fullscreen), (display-mode: standalone) { .sp-clock { margin-right: 0; } }
+
     .sp-cps { display: flex; justify-content: space-between; align-items: baseline; font-size: .95rem; }
-    /* .sp-tau (the τ set-clock readout) shares the big-numeral look but keeps
-       its own hook — reflect() must never mistake it for the cps readout. */
-    .sp-cps-val, .sp-tau { color: var(--cyan); font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums;
+    .sp-cps-val { color: var(--cyan); font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums;
       text-shadow: 0 0 14px color-mix(in srgb, var(--cyan) 50%, transparent); }
 
     .sp-write { width: 100%; margin-bottom: .6rem; min-height: 3.6rem; border-style: dashed; }
@@ -290,6 +317,12 @@ import '../../styles/themes.css';
       <button data-hold class="sp-hold" title="tap to deactivate the pad">⏻ live</button>
     </div>
     <div class="sp-holdnote" data-holdnote hidden>pad deactivated — taps are ignored; hold ⏻ to re-arm</div>
+    <div class="sp-clock stale" data-clock>
+      <span class="sp-clock-label">τ</span>
+      <b class="sp-clock-val" data-clock-val>--:--</b>
+      <span class="sp-clock-hz" data-clock-horizon></span>
+      <button class="sp-clock-restart" data-clock-restart title="hold to restart the set clock">↺ restart</button>
+    </div>
     <div data-body></div>
     <nav data-tabs aria-label="controller tabs"></nav>
     <footer>voidstar.sh — control rides the relay, no audio leaves the rig</footer>

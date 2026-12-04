@@ -109,7 +109,15 @@ voice; arm *write* to also quantize the hit into the pattern at the nearest cell
 `sequencer.tapUndo`/`tapRedo`/`clearPattern` — history entries are stamped with the
 pattern id, so loading another pattern retires them safely, and a clear is itself one
 undoable entry), **quale** (quale/phase steps, **auto toggles** — auto-cycle, auto-phase,
-cam walk — the **set clock** τ readout + reset, camera, pause, blackout).
+cam walk — camera, pause, blackout).
+
+**Set clock strip.** Above the tabs, under the status row, the **τ running time**
+is always on screen (mm:ss, h:mm:ss past an hour, with `/ Nm` when a horizon is set
+and the same redshift tint as the rig's τ HUD). The rig's τ is wall-clock and keeps
+counting through pause, so the phone runs it forward locally between the 1 Hz
+snapshots and re-anchors on each one. **↺ restart** is a ~0.4 s press-and-hold (the
+slider-chip fill sweep), never a tap, and sends `chronReset`; it goes inert with the
+rest of the pad under the ⏻ hold.
 
 Feedback: the leader broadcasts a 1 Hz `cstate` snapshot (transport lit-states —
 including the rig signal ▶/■ — the record-arm state — `recArming` + `recArm {delaySec, countIn, transient, free}` — freeze
