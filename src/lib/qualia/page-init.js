@@ -9240,8 +9240,9 @@ export function initQualiaPage() {
     earth:        () => looper.toggleStripStage?.('earth'),
     metal:        () => looper.toggleStripStage?.('metal'),
     // Solo boost — `solo` is the one-press macro (the boost stage's own toggle:
-    // arms its voices, lifts the rig + nudges delay); the four voice toggles
-    // pick which boosts stack while it's on (tether rig tab).
+    // arms its voices, lifts the rig + nudges delay); the three voice toggles
+    // pick which boosts stack while it's on (tether rig tab). boostSat is the
+    // standalone saturate pedal — it runs on its own, with or without solo.
     solo:         () => looper.toggleStripStage?.('boost'),
     // Polyphonic octave pedal on/off (front of the chain, ahead of the drives).
     octave:       () => looper.toggleStripStage?.('octave'),

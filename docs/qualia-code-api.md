@@ -630,7 +630,9 @@ qualia.rig.stopAll()               // the header ■ — whole-rig stop: signal 
                                    // running take)
 qualia.rig.toggle("delay")         // flip a pedalboard stage
 qualia.rig.toggle("boost")         // the solo switch; voices: boostMid ·
-                                   // boostBloom · boostEp · boostSat
+                                   // boostBloom · boostEp
+qualia.rig.toggle("boostSat")      // saturate — its own pedal, with or
+                                   // without solo
 qualia.rig.toggle("octave")        // polyphonic octave; knobs direct · sub1 ·
 qualia.rig.param("octave", "sub2", .5)  // sub2 · up · range · tone (0–1)
 qualia.rig.param("reverb", "mix", .5)

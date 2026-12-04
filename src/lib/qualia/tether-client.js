@@ -366,24 +366,25 @@ export async function initTetherClient(root) {
         grid(1,
           padBtn('⧉ grab', 'grab', { sub: 'retro-loop the last cycles' })),
         el('h3', 'sp-h', 'drives & strip'),
-        // Chain order: the octave sits ahead of the drives.
-        grid(4,
+        // Chain order: the octave sits ahead of the drives. Saturate is its
+        // own pedal (it doesn't wait on solo), so it rides with the drives.
+        grid(5,
           padBtn('octave', 'octave', { sub: 'poly −1', lit: 'octave', flip: 'octaveOn' }),
           padBtn('earth', 'earth', { sub: 'drive', lit: 'earth', flip: 'earthOn' }),
           padBtn('metal', 'metal', { sub: 'zone', lit: 'metal', flip: 'metalOn' }),
+          padBtn('sat', 'boostSat', { sub: 'saturate', lit: 'boostSat', flip: 'boostSatOn' }),
           padBtn('tuner', 'tuner', { sub: 'toggle', lit: 'tuner', flip: 'tunerOn' })),
         // Solo boost — one big stateful pad (the macro: boost voices + output
-        // lift + a delay nudge), then the four voices it stacks, each its own
+        // lift + a delay nudge), then the three voices it stacks, each its own
         // on/off. Voices light from their own toggle; they only SOUND while
         // solo is lit, so the pads dim to "armed" while it's off.
         el('h3', 'sp-h', 'solo boost'),
         grid(1,
           padBtn('★ solo', 'solo', { cls: 'solo', sub: 'boost + lift + delay', lit: 'solo', flip: 'soloOn' })),
-        grid(4,
+        grid(3,
           padBtn('mid', 'boostMid', { sub: 'ts push', lit: 'boostMid', flip: 'boostMidOn' }),
           padBtn('bloom', 'boostBloom', { sub: 'body', lit: 'boostBloom', flip: 'boostBloomOn' }),
-          padBtn('ep', 'boostEp', { sub: 'clean', lit: 'boostEp', flip: 'boostEpOn' }),
-          padBtn('sat', 'boostSat', { sub: 'saturate', lit: 'boostSat', flip: 'boostSatOn' })),
+          padBtn('ep', 'boostEp', { sub: 'clean', lit: 'boostEp', flip: 'boostEpOn' })),
         // Space row in signal order — spring (pre-amp tank) → delay → reverb,
         // with comp riding along at the end.
         grid(4,
@@ -618,7 +619,7 @@ export async function initTetherClient(root) {
         : false;
       b.classList.toggle('lit', !!on);
       // A boost voice that's enabled but waiting on solo: "armed", not lit.
-      b.classList.toggle('armed', !!on && kind.startsWith('boost') && !state.soloOn);
+      b.classList.toggle('armed', !!on && kind.startsWith('boost') && kind !== 'boostSat' && !state.soloOn);
       // Pads with a sub-label keep it — only the main/sub spans change.
       const main = b.querySelector('.sp-pad-main');
       const sub  = b.querySelector('.sp-pad-sub');

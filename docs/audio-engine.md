@@ -150,7 +150,7 @@ still delays the signal by its ~6 ms lookahead, and this is the live monitoring 
 
 ```
 in → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth gate → Metal(drive) → metal gate
-   → solo boost(mid → bloom → ep → sat) → spring(IR, pre-amp) → neural amp → EQ(lo/mid/hi) → cab(IR) → HPF → gate
+   → solo boost(mid → bloom → ep) → saturate → spring(IR, pre-amp) → neural amp → EQ(lo/mid/hi) → cab(IR) → HPF → gate
    → ping-pong delay → reverb → PEQ(8-band parametric) → pan → output
 ```
 
@@ -191,9 +191,9 @@ in → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth 
   MIDI note 80, the tether's ★ solo pad): it arms the voices, lifts the strip output by
   `lift` dB (0–6, default 1.5) and adds `delay` (0–0.5, default 0.1) to the delay mix as an
   effective offset in `applyDelay` — the delay's own `mix` is never rewritten, so a solo
-  can't leak into saved tones. Four **voices**, sub-stages each with its own toggle, stack in
+  can't leak into saved tones. Three **voices**, sub-stages each with its own toggle, stack in
   series and only sound while solo is on (EP is on by default so the first press does
-  something):
+  something). Saturate follows them in the chain but is its own pedal (below):
   - **`boostMid`** — Tube Screamer-style mid push: the TS808 topology, clean leg + a
     first-order 720 Hz high-passed leg into a symmetric diode clip, summed, then a tone LPF.
     The high-pass is an `IIRFilterNode` because a 2nd-order biquad's ~180° phase below the
@@ -205,13 +205,19 @@ in → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth 
   - **`boostEp`** — EP Booster-style JFET clean boost: 0–+20 dB with bass (120 Hz) and
     bright (3 kHz) shelves standing in for the real pedal's internal switches, through a
     high-headroom asymmetric knee that only rounds off well past full scale.
-  - **`boostSat`** — Reaper-style soft-knee saturation, the classic `(1+k)x/(1+k|x|)`
-    shaper (normalised to unity slope, with partial makeup), plus a parallel mix and level.
+  - **`boostSat`** (saturate) — Reaper-style soft-knee saturation, the classic
+    `(1+k)x/(1+k|x|)` shaper (normalised to unity slope, with partial makeup), plus a parallel
+    mix and level. **Not a solo voice:** it's a standalone pedal in the drive zone (and its own
+    tether pad) that runs whenever its toggle is on, so solo and saturate combine in any way —
+    either alone, both, or neither. The id keeps its `boost` prefix so saved tones, MIDI and the
+    tether map unchanged; a saved tone that had sat enabled as a solo voice now saturates
+    without solo too.
 
   WaveShaper input clamps to ±1, so the boost shapers run in a **scaled domain** (curve
   spans ±4 of real signal: pre ÷4, `f(4x)/4`, post ×4) — a +20 dB clean boost stays clean
   instead of hard-clipping at 0 dBFS. Each shaper is `oversample:'2x'` **only while its voice
-  is live** (~2 ms each, counted in `getLatencySeconds`). The parallel voices (mid's clean
+  is live** (~2 ms each, counted in `getLatencySeconds`; sat whenever it's on, the others only
+  under solo). The parallel voices (mid's clean
   leg, sat's dry leg) run their clean side through a **linear** shaper at the same
   oversampling, so both legs carry the same resampler delay and sum in phase in every
   browser (unmatched, the 2x delay comb-filtered a 220 Hz note by ~6 dB). Gains glide

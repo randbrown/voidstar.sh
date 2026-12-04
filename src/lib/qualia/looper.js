@@ -107,8 +107,9 @@ const AMPTONE_KEY    = `${NS}.ampTones`;    // per-amp remembered tone slice: { 
 // The tone cluster — the stages a "tone" couples (see the tone layer below).
 const TONE_STAGES    = ['amp', 'eq', 'cab'];
 const INPUT_DEFAULT  = 0.7;
-// The solo boost's voices (sub-stages of `boost`, in chain order).
-const BOOST_VOICES   = ['boostMid', 'boostBloom', 'boostEp', 'boostSat'];                // double-click-reset target for the input fader
+// The solo boost's voices (sub-stages of `boost`, in chain order). Saturate
+// (boostSat) is its own pedal, not a voice — it doesn't follow the solo switch.
+const BOOST_VOICES   = ['boostMid', 'boostBloom', 'boostEp'];                // double-click-reset target for the input fader
 
 // Channel strip UI schema — stages + params, listed in audio-chain order (the
 // audio side lives in rig-strip.js; STRIP_DEFAULTS supplies initial values).
@@ -178,11 +179,11 @@ const STRIP_SCHEMA = [
   // boost — the SOLO switch: a pre-amp boost block after the drives (it hits
   // the amp capture harder, so the solo voice is the amp's own breakup). Its
   // toggle arms the voices, lifts the strip output by `lift` dB and adds
-  // `delay` to the delay mix while on. The four voices are sub-stages, each
+  // `delay` to the delay mix while on. The three voices are sub-stages, each
   // with its own toggle — stack any of them; a voice only sounds while the
   // solo switch is on too. Chain order mid → bloom → ep → sat (rig-strip.js).
   { id: 'boost',  name: 'boost', chip: 'solo', group: 'main', cluster: 'drive', toggle: true,
-    sub: ['boostMid', 'boostBloom', 'boostEp', 'boostSat'], params: [
+    sub: ['boostMid', 'boostBloom', 'boostEp'], params: [
     { id: 'lift',  label: 'lift', min: 0, max: 6, step: 0.5, fmt: v => `+${(+v).toFixed(1)}dB` },
     { id: 'delay', label: 'dly+', min: 0, max: 0.5, step: 0.01 },
   ] },
@@ -200,7 +201,10 @@ const STRIP_SCHEMA = [
     { id: 'bass',   label: 'bass', min: 0, max: 1, step: 0.01 },
     { id: 'bright', label: 'brt',  min: 0, max: 1, step: 0.01 },
   ] },
-  { id: 'boostSat', name: 'saturate', chip: 'sat', group: 'sub', parent: 'boost', toggle: true, params: [
+  // saturate — right after the solo boost in the chain, but its own pedal: it
+  // runs whenever it's on, so solo and sat combine in any way (id kept from
+  // when it was a solo voice, so saved tones / MIDI / tether still map).
+  { id: 'boostSat', name: 'saturate', chip: 'sat', group: 'main', cluster: 'drive', toggle: true, params: [
     { id: 'amount', label: 'amt', min: 0, max: 1, step: 0.01 },
     { id: 'mix',    label: 'mix', min: 0, max: 1, step: 0.01 },
     { id: 'level',  label: 'lvl', min: 0, max: 1, step: 0.01 },
@@ -1810,7 +1814,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // its box and only run while it's engaged) — they don't earn top-level pills.
   const HEAD_TOGGLE_STAGES = {
     strip: ['earth', 'metal', 'amp', 'cab', 'delay', 'reverb'],
-    drive: ['octave', 'earth', 'metal', 'boost'],
+    drive: ['octave', 'earth', 'metal', 'boost', 'boostSat'],
     tone:  ['amp', 'eq', 'cab'],
     space: ['spring', 'delay', 'reverb'],
     util:  ['geq', 'comp', 'hpf', 'gate', 'peq'],
@@ -1960,7 +1964,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     boostMid:   '2× oversampled clip, while solo is on',
     boostBloom: '2× oversampled clip, while solo is on',
     boostEp:    '2× oversampled clip, while solo is on',
-    boostSat:   '2× oversampled clip, while solo is on',
+    boostSat:   '2× oversampled soft clip',
   };
   let _latToastEl = null, _latToastTimer = null;
   const _latDefaultTitle = latencyEl ? latencyEl.title : null;
@@ -2002,7 +2006,8 @@ export function createLooper({ audio, syncStrudel } = {}) {
     if (!reason) return;
     const ms = Math.round(stageLatencySeconds(stage, sr) * 1000);
     if (!ms) return;
-    showRigToast(`${stage} adds ~${ms} ms latency (${reason}) — bypassing removes it`);
+    const label = stage === 'boostSat' ? 'saturate' : stage;
+    showRigToast(`${label} adds ~${ms} ms latency (${reason}) — bypassing removes it`);
   }
   function updateLatencyReadout() {
     if (!latencyEl) return;
