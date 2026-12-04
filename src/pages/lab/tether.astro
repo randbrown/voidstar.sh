@@ -26,7 +26,9 @@ import '../../styles/themes.css';
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:ital,wght@0,300;0,400;0,500;1,300&display=swap" />
-  <!-- Tether installs as its OWN standalone app (fullscreen display) — the
+  <!-- Tether installs as its OWN standalone app (display: standalone, NOT
+       fullscreen: the phone's status bar stays up so the performer keeps the
+       time + battery in view; nobody else sees this screen) — the
        qualia PWA's scope is /qualia, so this page can never open inside it;
        "Add to Home screen" here gives it its own icon + chromeless window.
        The room + control token are persisted on first QR scan, so the
@@ -278,8 +280,8 @@ import '../../styles/themes.css';
       box-shadow: 0 0 26px color-mix(in srgb, var(--cyan) 70%, transparent); }
     .sp-drum.muted { opacity: .35; }
 
-    /* Fullscreen toggle — browser-tab mode only; the installed app IS
-       fullscreen, so hide it there. */
+    /* Fullscreen toggle — browser-tab mode only; the installed app already
+       has no browser chrome (and keeps the status bar on purpose), so hide it there. */
     .sp-fs { position: fixed; top: calc(.55rem + env(safe-area-inset-top)); right: .7rem;
       z-index: 11; width: 2.9rem; height: 2.9rem; border-radius: 50%;
       font: inherit; font-size: 1.15rem; cursor: pointer; color: var(--cyan);
