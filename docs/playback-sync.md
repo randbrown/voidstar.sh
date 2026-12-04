@@ -140,7 +140,9 @@ launch always starts live. The page also holds a **screen wake lock**
 mid-set while it's the active remote.
 
 **Install it.** Tether is its own PWA (`public/manifest-tether.webmanifest`, `display:
-fullscreen`, cyan ⌁ icon) — scan the QR once, then "Add to Home screen"; in Chrome an
+standalone`, cyan ⌁ icon — standalone rather than fullscreen on purpose, so the phone's
+status bar stays visible and the performer keeps the time and battery in view; only
+the performer sees this screen) — scan the QR once, then "Add to Home screen"; in Chrome an
 **⤓ install app** chip appears top-left (from `beforeinstallprompt`) for a one-tap
 install, and the tether shell is in the service worker's precache so an installed
 launch survives flaky venue wifi. The room +

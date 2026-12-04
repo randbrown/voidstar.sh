@@ -5,7 +5,7 @@
   "id": "/lab/tether",
   "start_url": "/lab/tether",
   "scope": "/lab/tether",
-  "display": "fullscreen",
+  "display": "standalone",
   "orientation": "portrait",
   "background_color": "#05050d",
   "theme_color": "#05050d",
