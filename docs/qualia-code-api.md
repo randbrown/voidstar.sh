@@ -313,7 +313,8 @@ s("loop_a").slice(8, "0 3 2 5 4 1 6 7").loopAt(4)          // the same take as a
 
 Two **inline widgets** (the same kind as `_scope` — they sit under their line;
 size them with `viz()`). Strudel's own `_scope` can't see the rig, which runs
-in its own audio context.
+in its own audio context. For the stage-sized scope behind the code, see
+`rigscope()` below.
 
 | Widget | Shows |
 |---|---|
@@ -340,6 +341,47 @@ panel's own lanes and scopes, which stay true-scale.
 false` (true scale, no auto-zoom), `smear` (0–0.98 fading trail), `align:
 false` (don't lock to a zero crossing). The trace turns pink on clipping. Widgets idle when scrolled out of view or when the panel is
 hidden, and are disposed when their line leaves the code.
+
+**Colours follow the theme.** With no `color`, everything here wears the
+active theme's tokens (`rig-colors.js`), read live — switching themes
+recolours running widgets, no re-evaluate needed:
+
+| | token |
+|---|---|
+| rig **out** scope, even take lanes | `--accent` |
+| rig **in** scope, odd take lanes | `--cyan` |
+| **loops** scope | `--amber` |
+| clipping trace, loop playhead | `--pink` |
+
+The rig panel's own scopes and lanes use the same mapping, so the panel and
+the code read as one instrument. Recording (record head, count-in number)
+stays red on every theme. `color` overrides it per widget — on `._wave()` too:
+`track('a', 4)._wave(viz({ color: palette.green }))`.
+
+**`rigscope()` — the rig across the stage.** The background counterpart of
+`._rigscope()`, the way Strudel's `.scope()` is to `._scope()`: the trace is
+drawn full-width behind the code, over the visuals.
+
+```js
+rigscope()                                        // its own line: rig output, lower half of the stage
+rigscope({ source: 'in', pos: .25, scale: .15 })  // a second one: the raw input, up top
+s("bd*4").rigscope({ smear: .8, thickness: 5 })   // or chained, like .scope()
+```
+
+| option | |
+|---|---|
+| `pos` | the trace's centre line: 0 = top of the window, 1 = bottom (default `.75`, as `.scope()`) |
+| `scale` | how far it reaches above and below `pos`, as a fraction of the window height (default `.25`; 0.02–0.5) |
+| `source`, `color`, `thickness` (default 3), `smear`, `align`, `auto` | as `._rigscope()` |
+
+It is a declaration, like `track()`: the strips on stage are the ones the last
+successful evaluate called for (up to 8), a failed evaluate changes nothing,
+and — like `.scope()` — they clear when Strudel stops. It needs no pattern to
+hang on (as a bare call it returns `aether`), and it adds nothing to the
+sound. Each strip is its own canvas layered right above Strudel's draw canvas
+rather than painted into it (`.scope()` and `.pianoroll()` each wipe that
+whole canvas every frame), so it coexists with them and with any quale or
+Hydra sketch; the crawler grips its trace the way it grips Strudel's.
 
 ### Microtonal tuning helpers — 31-TET and beyond
 

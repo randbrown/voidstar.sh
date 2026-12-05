@@ -33,6 +33,7 @@ import { loadTones, getToneById, getToneByName, addTone, updateTone, removeTone,
 import { createLooperRenderer } from './looper-render.js';
 import { nextLoopBoundary } from './looper-lock.js';
 import { traceWave, idleTrace } from './scope-draw.js';
+import { rigColors } from './rig-colors.js';
 import * as loopStore from './looper-store.js';
 import { wirePicker, getStoredDeviceId } from './devices.js';
 import { savePanelPos, restorePanelPos, attachPanelResize, onPanelReset, clearPanelInlineGeometry } from './panel-pos.js';
@@ -2025,8 +2026,9 @@ export function createLooper({ audio, syncStrudel } = {}) {
     if (!cv || !g) return;
     const W = cv.width, H = cv.height, mid = H / 2;
     g.clearRect(0, 0, W, H);
+    const C = rigColors();
     g.lineWidth = 1;
-    g.strokeStyle = 'rgba(255,255,255,0.06)';
+    g.strokeStyle = C.axis;
     g.beginPath(); g.moveTo(0, mid); g.lineTo(W, mid); g.stroke();
 
     // The rig's own capture analyser (pre-fader) — shows the raw rig input
@@ -2040,7 +2042,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       const peak = traceWave(g, scopeBuf, n, W, mid, model.scopeGain || 1);
       const clip = peak > 0.985;
       g.lineWidth = Math.max(1, Math.round(window.devicePixelRatio || 1));
-      g.strokeStyle = clip ? 'rgba(244,114,182,0.95)' : 'rgba(34,211,238,0.9)';
+      g.strokeStyle = clip ? C.clip : C.in;
       g.stroke();
       if (scopeStatN++ % 6 === 0) setSignalStatus(peak, clip);
     } else {
@@ -2049,16 +2051,17 @@ export function createLooper({ audio, syncStrudel } = {}) {
     }
   }
   // Output scope — the full rig output (channel strip signal + loop bus, post
-  // master level/mute): what's going to the speakers. Distinct violet trace so
-  // it reads apart from the cyan input above it; pink on clip. The input scope
+  // master level/mute): what's going to the speakers. The theme's accent, so
+  // it reads apart from the input above it (the cyan token); pink on clip. The input scope
   // owns the dB readout, so this one is trace-only.
   function drawScopeOut() {
     const cv = scopeOutCanvas, g = scopeOut2d;
     if (!cv || !g) return;
     const W = cv.width, H = cv.height, mid = H / 2;
     g.clearRect(0, 0, W, H);
+    const C = rigColors();
     g.lineWidth = 1;
-    g.strokeStyle = 'rgba(255,255,255,0.06)';
+    g.strokeStyle = C.axis;
     g.beginPath(); g.moveTo(0, mid); g.lineTo(W, mid); g.stroke();
 
     const an = looperAudio.getOutputAnalyser?.();
@@ -2068,7 +2071,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       an.getByteTimeDomainData(scopeOutBuf);
       const peak = traceWave(g, scopeOutBuf, n, W, mid, model.scopeGain || 1);
       g.lineWidth = Math.max(1, Math.round(window.devicePixelRatio || 1));
-      g.strokeStyle = peak > 0.985 ? 'rgba(244,114,182,0.95)' : 'rgba(167,139,250,0.92)';
+      g.strokeStyle = peak > 0.985 ? C.clip : C.out;
       g.stroke();
     } else {
       idleTrace(g, W, mid);

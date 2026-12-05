@@ -4,9 +4,10 @@
 
 import {
   unpattern, normalizeDecl, mergeDecl, planActions, stateLabel, countInNumber, risingCrossing,
-  soundName, tapeOffset, followPeak, scopeZoom,
+  soundName, tapeOffset, followPeak, scopeZoom, scopeBand,
 } from '../src/lib/qualia/looper-strudel.js';
 import { normalizeZoom } from '../src/lib/qualia/looper-render.js';
+import { buildRigColors, rigColors, FALLBACK_RIG_COLORS } from '../src/lib/qualia/rig-colors.js';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -150,6 +151,19 @@ check('scope: one quiet frame barely moves it', followPeak(0.6, 0.05, 0.016) > 0
 check('scope: no time passed → holds', followPeak(0.4, 0.1, 0) === 0.4);
 check('scope: zoom fills the strip for a quiet signal', near(scopeZoom(0.05), 20) && scopeZoom(1) === 1);
 check('scope: capped at 40× for silence', scopeZoom(0) === 40 && scopeZoom(1e-6) === 40);
+
+section('rigscope() band (pos / scale, as Strudel\'s .scope())');
+check('defaults: centre .75, reach .25 → the lower half', eq(scopeBand(), { pos: 0.75, scale: 0.25, top: 0.5, height: 0.5 }));
+check('pos / scale place the strip', eq(scopeBand(0.25, 0.125), { pos: 0.25, scale: 0.125, top: 0.125, height: 0.25 }));
+check('clamped: pos 0..1, scale .02...5', scopeBand(7, 9).pos === 1 && scopeBand(7, 9).scale === 0.5 && scopeBand(-1, 0).pos === 0 && scopeBand(-1, 0).scale === 0.02);
+check('junk falls back to the defaults', eq(scopeBand('x', NaN), scopeBand()));
+
+section('theme colours for the rig canvases');
+const rc = buildRigColors({ accent: [1, 2, 3], cyan: [4, 5, 6], pink: [7, 8, 9], amber: [10, 11, 12], text: [13, 14, 15] });
+check('out = accent, in = cyan, loops = amber, clip = pink', rc.out === 'rgba(1,2,3,0.92)' && rc.in === 'rgba(4,5,6,0.9)' && rc.loops === 'rgba(10,11,12,0.9)' && rc.clip === 'rgba(7,8,9,0.95)');
+check('lanes alternate accent / cyan; playhead pink', rc.laneA === 'rgba(1,2,3,0.85)' && rc.laneB === 'rgba(4,5,6,0.85)' && rc.head === 'rgba(7,8,9,0.95)');
+check('lane ground from the text colour', rc.laneBg === 'rgba(13,14,15,0.035)' && rc.laneMid === 'rgba(13,14,15,0.08)');
+check('no document → the fallback set, not a throw', rigColors() === FALLBACK_RIG_COLORS);
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

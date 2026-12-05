@@ -50,7 +50,8 @@ the cycle grid owns the IN point there, which is the whole point of syncing.
 | `looper.js` | Orchestrator: track model, all DOM/UI (incl. the strip's geq/peq editors), persistence, the qualem surface. (~3,500 lines — should shed the strip UI, tuner, and cab/amp library; see backlog.) |
 | `looper-audio.js` | The capture + playback engine. Owns its **own native `AudioContext`** (worklets reject Tone's wrapped context). Hosts the rig strip and rig master. |
 | `looper-render.js` | Pure canvas waveform renderer, one per track ("takes in lanes" + sweeping playhead), with cached min/max peaks. Also drives the inline Strudel widget (optional caption / count-in hooks). |
-| `looper-strudel.js` | The Strudel-facing surface: `track(name, cycles)` declarations and the `._wave()` / `._rigscope()` inline widgets. Drives `looper.code.*`; owns no audio. See *Code tracks* below. |
+| `looper-strudel.js` | The Strudel-facing surface: `track(name, cycles)` declarations, the `._wave()` / `._rigscope()` inline widgets and the background `rigscope()`. Drives `looper.code.*`; owns no audio. See *Code tracks* below. |
+| `rig-colors.js` | The rig canvases' colours from the active theme (`--accent` out / `--cyan` in / `--amber` loops / `--pink` clip + playhead), shared by the panel's scopes and lanes and the Strudel widgets. Cached until the theme changes, so it is safe per frame. |
 | `looper-store.js` | Minimal IndexedDB store (`tracks` + `misc`). |
 | `looper-stretch.js` | Lazy loader for **signalsmith-stretch** (WASM + worklet, pitch-preserving time-stretch). |
 | `worklets/looper-recorder.js` | The audio-thread processor: armed real-time capture (posts 128-frame quanta) **and** the always-on ~40 s ring for retro grabs (slice posted only on `{cmd:'grab'}`, so lookback is free until used). |
@@ -195,7 +196,10 @@ built:
   `_scope` / `_pianoroll`; `code-api.js` `defineWidget`). `._wave()` hosts one `looper-render.js`
   renderer per lane, fed by `looper.code.view/recordView/state`; a 4 Hz tick follows the track list
   and runs a lane's rAF loop only while it's on screen with something moving. `._rigscope()` reads
-  `looper.getScopeAnalyser('out' | 'in' | 'loops')`. CodeMirror only keeps on-screen lines in the
+  `looper.getScopeAnalyser('out' | 'in' | 'loops')`. The background `rigscope()` draws the
+  same trace into its own fixed strip canvas (one per call, sized to its band of the window,
+  inserted right after Strudel's `#test-canvas`) on one shared rAF loop; the strips are reconciled
+  per successful evaluate and removed when Strudel stops. CodeMirror only keeps on-screen lines in the
   DOM and hands the same element back when a widget scrolls into view, so "detached" doesn't mean
   "gone": widgets are stamped with an evaluate generation and disposed after a successful evaluate
   that didn't re-declare them.

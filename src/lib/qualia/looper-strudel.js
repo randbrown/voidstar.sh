@@ -1,11 +1,12 @@
-// Strudel-facing looper bindings: `track()` plus the inline `._wave()` and
-// `._rigscope()` widgets.
+// Strudel-facing looper bindings: `track()` / `tape()`, the inline `._wave()`
+// and `._rigscope()` widgets, and the background `rigscope()`.
 //
 //   stack(
 //     s("bd*4, ~ sd"),
 //     track('a', 4)._wave(viz()),     // no take yet → capture 4 cycles, then loop it
 //   )
-//   s("hh*8")._rigscope(viz.thin())   // live scope of the rig output
+//   s("hh*8")._rigscope(viz.thin())   // live scope of the rig output, under the line
+//   rigscope()                        // …or across the stage, behind the code
 //
 // `track(name, cycles)` is a DECLARATION, like everything else in a Strudel
 // buffer: it says "a take called `name`, `cycles` long, is looping". The
@@ -42,11 +43,20 @@
 // analysers. They register through the same registerWidget() hook Strudel's
 // widgets use, so the transpiler places them under the line like any other.
 //
+// `rigscope()` is the stage-sized one — Strudel's `.scope()` for the rig. It
+// is declared like track(): the strips on screen are whatever the last
+// successful evaluate called for, and they clear when Strudel stops. Each
+// strip is its own canvas, layered right above Strudel's draw canvas
+// (#test-canvas) rather than painted into it: `.scope()` and `.pianoroll()`
+// each wipe that whole canvas every frame, so sharing it would leave whichever
+// painter ran last. Colours default to the theme's (rig-colors.js).
+//
 // The declaration logic at the top is pure (no DOM, no audio) and exercised
 // by scripts/check-qualia-looper-strudel.mjs.
 
 import { createLooperRenderer } from './looper-render.js';
 import { idleTrace } from './scope-draw.js';
+import { rigColors } from './rig-colors.js';
 import { encodeWav } from './wav.js';
 
 // ── pure: declarations ─────────────────────────────────────────────────────
@@ -213,14 +223,22 @@ export function scopeZoom(follower, max = 40) {
   return 1 / Math.max(1 / max, Math.min(1, follower > 0 ? follower : 0));
 }
 
+/**
+ * Where a background rigscope() strip sits, Strudel-scope style: `pos` is the
+ * trace's centre line (0 = top of the window, 1 = bottom; default 0.75) and
+ * `scale` its reach above and below, as a fraction of the window height
+ * (default 0.25). → { pos, scale, top, height } — top/height as fractions.
+ */
+export function scopeBand(pos, scale) {
+  const num = (v, d, lo, hi) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
+  const p = num(pos, 0.75, 0, 1);
+  const k = num(scale, 0.25, 0.02, 0.5);
+  return { pos: p, scale: k, top: p - k, height: 2 * k };
+}
+export const MAX_BG_SCOPES = 8;
+
 // ── install ────────────────────────────────────────────────────────────────
 
-const SCOPE_COLORS = {
-  out:   'rgba(167,139,250,0.92)',   // violet — the rig panel's OUT scope
-  in:    'rgba(34,211,238,0.9)',     // cyan — the rig panel's IN scope
-  loops: 'rgba(244,114,182,0.9)',
-};
-const CLIP_COLOR = 'rgba(244,114,182,0.95)';
 const NOT_RECORDING = { recording: false };
 
 /**
@@ -492,6 +510,25 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     height: Math.max(16, Math.round(Number(o.height) || 60)),
   });
   const shown = (el) => el.isConnected && el.offsetParent !== null;
+  const clampNum = (v, d, lo, hi) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
+  // A `color` option → a CSS colour string, or null for "the theme's".
+  const cssColor = (v) => { v = unpattern(v); return (typeof v === 'string' && v.trim()) ? v.trim() : null; };
+  // What _rigscope() and rigscope() share. `gain` is a plain multiplier on the
+  // trace (the inline widget's `scale`); the background one leaves it at 1 —
+  // there `scale` is the strip's size.
+  const scopeConfig = (o, { thickness, gain }) => {
+    const src = unpattern(o.source);
+    return {
+      source: (src === 'in' || src === 'loops') ? src : 'out',
+      pixelRatio: Math.max(1, Math.min(2, Number(o.pixelRatio) || globalThis.devicePixelRatio || 1)),
+      color: cssColor(o.color),
+      thickness: clampNum(o.thickness, thickness, 0.5, 12),
+      gain,
+      smear: clampNum(o.smear, 0, 0, 0.98),
+      align: o.align === undefined ? true : !!o.align,
+      auto: o.auto === undefined ? true : !!o.auto,
+    };
+  };
 
   // ._wave() — one lane per track: the take's peaks with a sweeping playhead,
   // the live peaks while it records, and a caption with the count-in.
@@ -550,6 +587,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
         },
         emptyText: () => (ref == null ? 'no loops yet — track(\'a\', 4) or ● in the rig' : ''),
         normalize: true,           // zoom each take to fill its lane (it's a thin strip)
+        getColor: () => w.cfg.color,   // null → the theme's lane colours
       });
       w.lanes.push({ ref, renderer, live: false });
     }
@@ -583,9 +621,10 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       w = { el, cfg: null, sig: '', lanes: [], gen };
       waves.set(id, w);
     }
-    w.cfg = { ref, ...sizeOf(o) };
+    w.cfg = { ref, color: cssColor(o.color), ...sizeOf(o) };
     w.gen = gen;
     layoutWave(w);
+    for (const l of w.lanes) if (!l.live) l.renderer.paintOnce();   // a new colour on a stopped lane
     g.setWidget(id, w.el);
     if (!waveTimer) waveTimer = setInterval(tickWaves, 250);
     return pat;
@@ -624,7 +663,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     const now = performance.now();
     sc.follow = followPeak(sc.follow || 0, peak, sc.lastT ? (now - sc.lastT) / 1000 : 0);
     sc.lastT = now;
-    const k = mid * 0.9 * cfg.scale * (cfg.auto ? scopeZoom(sc.follow) : 1);
+    const k = mid * 0.9 * cfg.gain * (cfg.auto ? scopeZoom(sc.follow) : 1);
     g2d.beginPath();
     for (let i = 0; i < span; i++) {
       const x = (i / (span - 1)) * W;
@@ -633,7 +672,10 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       if (i === 0) g2d.moveTo(x, y); else g2d.lineTo(x, y);
     }
     g2d.lineWidth = cfg.thickness * cfg.pixelRatio;
-    g2d.strokeStyle = peak > 0.985 ? CLIP_COLOR : cfg.color;
+    // The theme's colour for this source unless the code named one; read per
+    // frame (cached), so a theme switch recolours a running scope.
+    const C = rigColors();
+    g2d.strokeStyle = peak > 0.985 ? C.clip : (cfg.color || C[cfg.source]);
     g2d.stroke();
   }
   function runScope(sc) {
@@ -654,11 +696,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
   defineWidget('_rigscope', (id, options, pat) => {
     if (typeof id !== 'string') return pat;
     const o = (options && typeof options === 'object') ? options : {};
-    const src = unpattern(o.source);
-    const source = (src === 'in' || src === 'loops') ? src : 'out';
     const { width, height } = sizeOf(o);
-    const pixelRatio = Math.max(1, Math.min(2, Number(o.pixelRatio) || globalThis.devicePixelRatio || 1));
-    const num = (v, d, lo, hi) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
     let sc = scopes.get(id);
     if (!sc) {
       const canvas = document.createElement('canvas');
@@ -666,16 +704,8 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       sc = { canvas, g2d: canvas.getContext('2d'), cfg: null, raf: 0, timer: null, buf: null, follow: 0, lastT: 0, gen, dead: false };
       scopes.set(id, sc);
     }
-    const color = unpattern(o.color);
-    sc.cfg = {
-      source, pixelRatio,
-      color: (typeof color === 'string' && color) ? color : SCOPE_COLORS[source],
-      thickness: num(o.thickness, 2, 0.5, 12),
-      scale: num(o.scale, 1, 0.05, 20),
-      smear: num(o.smear, 0, 0, 0.98),
-      align: o.align === undefined ? true : !!o.align,
-      auto: o.auto === undefined ? true : !!o.auto,
-    };
+    sc.cfg = scopeConfig(o, { thickness: 2, gain: clampNum(o.scale, 1, 0.05, 20) });
+    const { pixelRatio } = sc.cfg;
     const cw = Math.round(width * pixelRatio), ch = Math.round(height * pixelRatio);
     if (sc.canvas.width !== cw || sc.canvas.height !== ch) { sc.canvas.width = cw; sc.canvas.height = ch; }
     sc.canvas.style.cssText = `display:block;width:${width}px;height:${height}px`;
@@ -684,6 +714,91 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     runScope(sc);
     return pat;
   });
+
+  // ── rigscope() — the rig's signal across the stage ──
+  // Strudel's .scope() for the rig: same options (pos, scale, thickness,
+  // smear, align, color) plus `source` and `auto`. Declared per evaluate like
+  // track(); each strip is a fixed canvas covering just its band of the
+  // window, inserted right after #test-canvas — over the visuals, under the
+  // pose/crawler canvas, the windows and the code.
+  const bg = [];                 // live strips: { canvas, g2d, cfg, band, buf, follow, lastT }
+  let bgPending = [];            // declared by the evaluate in progress: { cfg, band }
+  let bgRaf = 0, bgPollAt = 0, bgSeenClock = false, bgSilent = 0;
+
+  function placeBg(sc) {
+    const { canvas, band, cfg } = sc;
+    canvas.style.top = `${band.top * 100}%`;
+    canvas.style.height = `${band.height * 100}%`;
+    canvas._band = band;         // the crawler reads this to map the strip onto its grid (overlay.js)
+    const w = Math.max(1, Math.round((globalThis.innerWidth || 1) * cfg.pixelRatio));
+    const h = Math.max(1, Math.round((globalThis.innerHeight || 1) * band.height * cfg.pixelRatio));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  }
+  function setBg(list) {
+    while (bg.length > list.length) bg.pop().canvas.remove();
+    for (let i = 0; i < list.length; i++) {
+      let sc = bg[i];
+      if (!sc) {
+        const canvas = document.createElement('canvas');
+        canvas.className = 'qualia-rigscope-bg';
+        canvas.style.cssText = 'position:fixed;left:0;width:100%;display:block;pointer-events:none;z-index:5;background:transparent';
+        // After the previous strip (later calls paint over earlier ones),
+        // the first one right after Strudel's canvas.
+        const prev = i > 0 ? bg[i - 1].canvas : document.getElementById('test-canvas');
+        if (prev) prev.after(canvas); else document.body.prepend(canvas);
+        sc = bg[i] = { canvas, g2d: canvas.getContext('2d'), cfg: null, band: null, buf: null, follow: 0, lastT: 0 };
+      }
+      sc.cfg = list[i].cfg;
+      sc.band = list[i].band;
+      placeBg(sc);
+    }
+    if (bg.length) {
+      bgSeenClock = false; bgSilent = 0; bgPollAt = 0;
+      if (!bgRaf) bgRaf = requestAnimationFrame(bgLoop);
+    } else if (bgRaf) { cancelAnimationFrame(bgRaf); bgRaf = 0; }
+  }
+  function bgLoop() {
+    bgRaf = 0;
+    if (!bg.length) return;
+    // Like .scope(), the strips belong to the running pattern: once Strudel
+    // has been seen playing and then stops, they clear. (Two polls in a row,
+    // so the gap while an evaluate swaps patterns doesn't count.)
+    const now = performance.now();
+    if (now - bgPollAt > 250) {
+      bgPollAt = now;
+      if (code.clock()) { bgSeenClock = true; bgSilent = 0; }
+      else if (bgSeenClock && ++bgSilent >= 2) { setBg([]); return; }
+    }
+    for (let i = 0; i < bg.length; i++) { try { drawScope(bg[i]); } catch {} }
+    bgRaf = requestAnimationFrame(bgLoop);
+  }
+  if (typeof globalThis.addEventListener === 'function') {
+    globalThis.addEventListener('resize', () => { for (const sc of bg) placeBg(sc); });
+    globalThis.addEventListener('qualia:strudel-evaluate', () => { bgPending = []; });
+    globalThis.addEventListener('qualia:strudel-evaluated', (e) => {
+      const list = bgPending;
+      bgPending = [];
+      if (!e.detail?.ok) return;           // a failed evaluate leaves the stage as it was
+      try { setBg(list); } catch (err) { console.warn('[qualia] rigscope() failed:', err); }
+    });
+  }
+  function declareBg(options) {
+    if (bgPending.length >= MAX_BG_SCOPES) return;
+    const o = (options && typeof options === 'object' && typeof options.queryArc !== 'function') ? options : {};
+    bgPending.push({
+      cfg: scopeConfig(o, { thickness: 3, gain: 1 }),
+      band: scopeBand(unpattern(o.pos), unpattern(o.scale)),
+    });
+  }
+  // As its own line — rigscope() — or chained like .scope(): s("bd*4").rigscope().
+  defineFn('rigscope', (options) => { declareBg(options); return g.silence; });
+  const proto = g.Pattern?.prototype;
+  if (proto && (!proto.rigscope || proto.rigscope.__qualiaBinding)) {
+    proto.rigscope = function (options) { declareBg(options); return this; };
+    proto.rigscope.__qualiaBinding = true;
+  } else if (proto) {
+    console.warn('[qualia] strudel binding ".rigscope()" skipped — Pattern.rigscope already defined');
+  }
 
   return {
     /** Names declared by the last successful evaluate. */
