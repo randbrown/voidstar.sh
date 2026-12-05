@@ -43,6 +43,7 @@ import { getRotation, setRotation, getMirror, setMirror } from './video.js';
 import { QUALIA_FUNCTIONS, filterFunctions, groupByCategory } from './strudel-reference.js';
 import { getBool, setBool } from './prefs.js';
 import { makeViz } from './viz-opts.js';
+import { installLooperBindings } from './looper-strudel.js';
 import { makePalette } from './code-palette.js';
 import { makeKit } from './code-kit.js';
 import { createCodeMode } from './code-mode.js';
@@ -159,17 +160,21 @@ function computedColor(token) {
 function editorPanelWidth() {
   try {
     for (const ed of document.querySelectorAll('strudel-editor')) {
-      const root = ed.shadowRoot || ed;
-      const scroller = root.querySelector('.cm-scroller');
-      if (!scroller || !scroller.clientWidth) continue;
-      const gutters = root.querySelector('.cm-gutters');
-      const content = root.querySelector('.cm-content');
-      let w = scroller.clientWidth - (gutters?.offsetWidth || 0);
-      if (content) {
-        const cs = getComputedStyle(content);
-        w -= (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      // <strudel-editor> (1.3.0) renders nothing inside itself: it inserts the
+      // CodeMirror container as its next SIBLING. Look there (its parent) as
+      // well as in the element / a shadow root, should a later bundle move it.
+      for (const root of [ed.shadowRoot, ed, ed.parentElement]) {
+        const scroller = root?.querySelector('.cm-scroller');
+        if (!scroller || !scroller.clientWidth) continue;
+        const gutters = root.querySelector('.cm-gutters');
+        const content = root.querySelector('.cm-content');
+        let w = scroller.clientWidth - (gutters?.offsetWidth || 0);
+        if (content) {
+          const cs = getComputedStyle(content);
+          w -= (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        }
+        if (w > 0) return Math.floor(w);
       }
-      if (w > 0) return Math.floor(w);
     }
   } catch {}
   return globalThis.innerWidth || 0;
@@ -688,6 +693,18 @@ export function installCodeApi(deps) {
       frozen:       () => !!safe(() => looper.isFrozen(), false),
       rigLevel: gs(() => looper.getRig().level, (v) => looper.setRigLevel(+v)),
       rigMute:  gsBool(() => looper.getRig().muted, (on) => looper.setRigMuted(on)),
+      // — named code tracks: the imperative side of the Strudel track() function —
+      /** Every track with a take or a name: [{index, name, cycles, playing, muted, …}]. */
+      tracks: () => safe(() => looper.code.list(), []),
+      /** Capture a fixed-length take right now (count-in → `cycles` → loop),
+       *  outside the declarative track() flow: capture('a', 4, {snap, lead}).
+       *  Always records, replacing an existing take of that name. */
+      capture: (name, cycles, o) => !!safe(() => _looperBindings?.capture(name, cycles, o), false),
+      /** Delete a track by name (or panel row number) — take and all. */
+      clear: (ref) => !!safe(() => looper.code.clear(ref), false),
+      /** Delete every named track the current code no longer declares (the
+       *  takes you recorded, didn't like, and removed the line for). → names. */
+      prune: () => safe(() => _looperBindings?.prune(), []) || [],
     },
     rig: {
       /** Signal transport (same idiom as vox.start/stop): play opens the input
@@ -905,6 +922,7 @@ export function installCodeApi(deps) {
   installStrudelBindings(existing, {
     flashAuto: (kind) => page.flashAuto?.(kind),
     armEpoch:  (kind) => page.autoArmEpoch?.(kind) ?? 0,
+    looper,
   });
   return existing;
 }
@@ -926,6 +944,9 @@ export function installCodeApi(deps) {
 // variant reports garbage.
 let _strudelBindingsInstalled = false;
 let _bindPollT = null;
+// Handle from installLooperBindings (track() + the looper widgets), once the
+// Strudel globals exist — qualia.looper.capture() goes through its queue.
+let _looperBindings = null;
 
 function atAudibleTime(args, fn) {
   const hap = args[0];
@@ -964,6 +985,62 @@ function tryRegisterStrudelBindings(api, hooks) {
     f.__qualiaBinding = true;
     g[name] = f;
   };
+
+  // A plain global (not a register()ed pattern function — its arguments are
+  // names and numbers, not patterns), under the same no-clobber rule.
+  const defineFn = (name, fn) => {
+    const cur = g[name];
+    if (cur !== undefined && !cur?.__qualiaBinding) {
+      console.warn(`[qualia] strudel binding "${name}" skipped — global already defined`);
+      return;
+    }
+    fn.__qualiaBinding = true;
+    g[name] = fn;
+  };
+  // An inline editor widget, through the hook Strudel's own _scope/_pianoroll
+  // use: registerWidget tells the transpiler to give `.name(…)` calls a slot
+  // under their line and installs Pattern.prototype[name] = (id, options) →
+  // fn(id, options, pattern); fn hands its element to setWidget(id, el).
+  const defineWidget = (name, fn) => {
+    const proto = g.Pattern?.prototype;
+    if (typeof g.registerWidget !== 'function' || typeof g.setWidget !== 'function' || !proto) {
+      console.warn(`[qualia] strudel widget "${name}" skipped — this bundle doesn't expose registerWidget`);
+      return;
+    }
+    if (proto[name] && !proto[name].__qualiaBinding) {
+      console.warn(`[qualia] strudel widget "${name}" skipped — Pattern.${name} already defined`);
+      return;
+    }
+    g.registerWidget(name, fn);
+    if (proto[name]) proto[name].__qualiaBinding = true;
+  };
+
+  // A plain global VALUE (a pattern, not a function), same no-clobber rule.
+  const defineValue = (name, value) => {
+    if (g[name] !== undefined && g[name] !== value) {
+      console.warn(`[qualia] strudel binding "${name}" skipped — global already defined`);
+      return;
+    }
+    g[name] = value;
+  };
+  // Stage names for Strudel's `silence` — the empty pattern, which is the
+  // neutral thing to hang a widget on (`aether._rigscope(viz())`) when it
+  // shouldn't sit on a sounding line. `silence._rigscope()` reads, to an
+  // audience, like a scope of nothing; these read like where the signal is
+  // coming from. `nullptr` is the house one: ((void*)0).
+  if (g.silence) {
+    defineValue('aether', g.silence);
+    defineValue('nullptr', g.silence);
+  }
+
+  // ── Looper: track() + the ._wave() / ._rigscope() widgets ─────────────────
+  // (defineFn('track') / defineWidget('_wave') / defineWidget('_rigscope')
+  // live in looper-strudel.js.)
+  try {
+    _looperBindings = installLooperBindings({ g, looper: hooks.looper, defineFn, defineWidget });
+  } catch (e) {
+    console.warn('[qualia] looper strudel bindings skipped:', e);
+  }
 
   // A silent control lane: fires `apply` per hap at its audible time and
   // produces no sound (dominant onTrigger) — stack it next to audio patterns.
@@ -1079,6 +1156,19 @@ function tryRegisterStrudelBindings(api, hooks) {
   // takes hold.
   define('qtext', (pat) =>
     lane(pat, (hap) => api.setParam?.('text', 'text', String(laneValue(hap)))));
+
+  // Whole-looper transport on the beat: qloop("<play ~ ~ stop>"). play starts
+  // every rig loop (on its own next snap boundary, like the rig's ▶); stop
+  // stops them all. Takes that Strudel is playing as tape() samples aren't
+  // rig loops and are left to the pattern.
+  define('qloop', (pat) =>
+    lane(pat, (hap) => {
+      const v = laneValue(hap);
+      const word = String(v).toLowerCase();
+      if (v === 1 || v === true || word === 'play' || word === 'on' || word === '1') api.looper.play();
+      else if (v === 0 || v === false || word === 'stop' || word === 'off' || word === '0') api.looper.stop();
+      else console.warn(`[qualia] qloop: expected play / stop, got "${v}"`);
+    }));
 
   // Generic escape hatch: qcall(v => qualia.blackout(v > 0), "0 1")
   define('qcall', (fn, pat) =>
@@ -1393,7 +1483,7 @@ function tryRegisterStrudelBindings(api, hooks) {
     console.warn('[qualia] voicing chord-stash wrapper skipped:', e);
   }
 
-  console.log('[qualia] strudel bindings registered: quale, qset, qpreset, qphase, qglitch, qtext, qcall, qtrig, edo, edoscale, ji, cents, jitune');
+  console.log('[qualia] strudel bindings registered: quale, qset, qpreset, qphase, qglitch, qtext, qcall, qtrig, qloop, track, tape, _wave, _rigscope, aether, nullptr, edo, edoscale, ji, cents, jitune');
   return true;
 }
 

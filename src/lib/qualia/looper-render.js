@@ -15,8 +15,15 @@
 //
 // Both map a musical position (cycles) → lane + x via the same grid width, so
 // stretching the loop visually stretches the take across more/fewer lanes.
+//
+// Two optional hooks serve the inline Strudel widget (looper-strudel.js), which
+// has no track row around the canvas to say what it's showing: `getLabel()`
+// returns a short caption drawn top-left every frame (track name + state) —
+// or `{ text, big }`, where `big` is drawn large in the middle of the canvas
+// (the count-in number, legible from playing distance) — and `emptyText`
+// replaces the "no loop yet" hint.
 
-export function createLooperRenderer({ canvas, getView, getRecordView }) {
+export function createLooperRenderer({ canvas, getView, getRecordView, getLabel = null, emptyText = 'no loop yet — click ● to record' }) {
   const ctx2d = canvas.getContext('2d');
   let peaks = null, peaksKey = '';
   let rafId = null, dpr = 1;
@@ -72,7 +79,25 @@ export function createLooperRenderer({ canvas, getView, getRecordView }) {
     ctx2d.fillStyle = 'rgba(148,163,184,0.55)';
     ctx2d.font = `${12 * dpr}px ui-monospace, monospace`;
     ctx2d.textAlign = 'center'; ctx2d.textBaseline = 'middle';
-    ctx2d.fillText('no loop yet — click ● to record', W / 2, H / 2);
+    ctx2d.fillText(typeof emptyText === 'function' ? emptyText() : emptyText, W / 2, H / 2);
+  }
+
+  function drawLabel(text) {
+    ctx2d.font = `${11 * dpr}px ui-monospace, monospace`;
+    ctx2d.textAlign = 'left'; ctx2d.textBaseline = 'top';
+    const x = 6 * dpr, y = 4 * dpr;
+    const w = ctx2d.measureText(text).width;
+    ctx2d.fillStyle = 'rgba(2,4,12,0.62)';
+    ctx2d.fillRect(x - 3 * dpr, y - 2 * dpr, w + 6 * dpr, 15 * dpr);
+    ctx2d.fillStyle = 'rgba(226,232,240,0.92)';
+    ctx2d.fillText(text, x, y);
+  }
+  function drawBig(text, W, H) {
+    const px = Math.max(14 * dpr, Math.min(H * 0.7, 96 * dpr));
+    ctx2d.font = `600 ${px}px ui-monospace, monospace`;
+    ctx2d.textAlign = 'center'; ctx2d.textBaseline = 'middle';
+    ctx2d.fillStyle = 'rgba(248,113,113,0.9)';
+    ctx2d.fillText(text, W / 2, H / 2);
   }
 
   function drawStatic(view, W, H) {
@@ -135,10 +160,15 @@ export function createLooperRenderer({ canvas, getView, getRecordView }) {
     const W = canvas.width, H = canvas.height;
     ctx2d.clearRect(0, 0, W, H);
     const rv = getRecordView?.();
-    if (rv && rv.recording) { drawLive(rv, W, H); return; }
-    const view = getView?.();
-    if (view && view.buffer) { drawStatic(view, W, H); return; }
-    drawEmpty(W, H);
+    const view = (rv && rv.recording) ? null : getView?.();
+    if (rv && rv.recording) drawLive(rv, W, H);
+    else if (view && view.buffer) drawStatic(view, W, H);
+    else drawEmpty(W, H);
+    const label = getLabel?.();
+    if (label && typeof label === 'object') {
+      if (label.big) drawBig(label.big, W, H);
+      if (label.text) drawLabel(label.text);
+    } else if (label) drawLabel(label);
   }
 
   function paintOnce() { try { draw(); } catch (e) { console.warn('[qualia] looper draw failed:', e); } }
