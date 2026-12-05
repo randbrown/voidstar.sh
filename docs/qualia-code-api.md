@@ -324,9 +324,9 @@ in its own audio context.
 | `._rigscope({ source: 'in' })` / `'loops'` | the raw input / the loop bus alone |
 
 A widget has to hang off a pattern. When it shouldn't sit on a sounding line,
-use **`aether`** or **`nullptr`** — two stage names for Strudel's `silence`
-(the empty pattern: no sound, changes nothing), on their own line or inside
-`stack(...)`: `aether._rigscope(viz())`, `nullptr._wave(viz('tall'))`.
+use **`aether`** — a stage name for Strudel's `silence` (the empty pattern: no
+sound, changes nothing), on its own line or inside `stack(...)`:
+`aether._rigscope(viz())`, `aether._wave(viz('tall'))`.
 
 `_rigscope` options: `color` (any CSS colour — `palette.accent` works),
 `thickness` (px, default 2), `scale` (vertical zoom), `smear` (0–0.98 fading

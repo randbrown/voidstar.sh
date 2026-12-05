@@ -46,10 +46,10 @@ for (const name of defined) {
 }
 
 section('registered pattern values (defineValue) → appear in an entry name + example');
-// Plain globals that are patterns, not functions (aether / nullptr — the
-// stage aliases for `silence`): no call to look for, just the word.
+// Plain globals that are patterns, not functions (aether — the stage alias
+// for `silence`): no call to look for, just the word.
 const values = [...src.matchAll(/^\s*defineValue\('([A-Za-z_$][\w$]*)'/gm)].map(m => m[1]);
-check('found the defineValue() registrations', values.length >= 2, values.join(', '));
+check('found the defineValue() registrations', values.length >= 1, values.join(', '));
 for (const name of values) {
   const word = new RegExp(`(^|[^\\w$.])${esc(name)}\\b`);
   const f = funcs.find(e => word.test(e.name));

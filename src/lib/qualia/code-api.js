@@ -1023,14 +1023,13 @@ function tryRegisterStrudelBindings(api, hooks) {
     }
     g[name] = value;
   };
-  // Stage names for Strudel's `silence` — the empty pattern, which is the
+  // A stage name for Strudel's `silence` — the empty pattern, which is the
   // neutral thing to hang a widget on (`aether._rigscope(viz())`) when it
   // shouldn't sit on a sounding line. `silence._rigscope()` reads, to an
-  // audience, like a scope of nothing; these read like where the signal is
-  // coming from. `nullptr` is the house one: ((void*)0).
+  // audience, like a scope of nothing; this reads like where the signal is
+  // coming from.
   if (g.silence) {
     defineValue('aether', g.silence);
-    defineValue('nullptr', g.silence);
   }
 
   // ── Looper: track() + the ._wave() / ._rigscope() widgets ─────────────────
@@ -1483,7 +1482,7 @@ function tryRegisterStrudelBindings(api, hooks) {
     console.warn('[qualia] voicing chord-stash wrapper skipped:', e);
   }
 
-  console.log('[qualia] strudel bindings registered: quale, qset, qpreset, qphase, qglitch, qtext, qcall, qtrig, qloop, track, tape, _wave, _rigscope, aether, nullptr, edo, edoscale, ji, cents, jitune');
+  console.log('[qualia] strudel bindings registered: quale, qset, qpreset, qphase, qglitch, qtext, qcall, qtrig, qloop, track, tape, _wave, _rigscope, aether, edo, edoscale, ji, cents, jitune');
   return true;
 }
 

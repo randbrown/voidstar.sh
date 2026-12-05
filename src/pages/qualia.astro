@@ -1418,9 +1418,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
        wrapped height) so fullscreen never buries the transport menu — zen
        (Z) hides the HUD and hands the fullscreen editor the true
        edge-to-edge canvas (the :has() override below). The bottom runs to
-       the screen edge: the panel-card tab chips down there are secondary
-       navigation (z 16, under the panel) — reserving their band left a
-       permanent gap that read as "fullscreen never reaches the bottom". */
+       the screen edge — reserving the lower HUD's band left a permanent gap
+       that read as "fullscreen never reaches the bottom" — and the HUD (card
+       stack + tab bar) is lifted OVER the fullscreen panel instead, by the
+       rule after this one. */
     #strudel-panel.fs {
       left:   max(var(--strudel-fs-pad, 0px), env(safe-area-inset-left))   !important;
       top:    max(var(--strudel-fs-pad, 0px), env(safe-area-inset-top), var(--topbar-h, 0px)) !important;
@@ -1439,6 +1440,16 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
          z-index (19) on the touched panel. */
       z-index: 24 !important;
     }
+    /* The lower HUD keeps its standing rule in fullscreen: it always stacks
+       above the floating editors (see #panel-stack), so the cards and their
+       tabs stay readable and clickable instead of sitting under the code.
+       Fullscreen's z24 is there to beat the topbar band and other panels,
+       not the HUD — raise the HUD past it while a panel is fullscreen. Not
+       in zen: there the stack is only faded out (opacity 0, still hit-
+       testable), and over the editor it would swallow clicks in the code's
+       lower-left corner — total immersion (⇧X + Z) keeps the old order. */
+    body:not(:has(#topbar.zen)):has(#strudel-panel.fs) #panel-stack,
+    body:not(:has(#topbar.zen)):has(#strudel-panel.fs) #panel-tabs { z-index: 25; }
     /* Zen reclaims the top band too: the topbar hides by transform (its
        layout height — and so --topbar-h — never changes), so key off the
        .zen class instead. ⇧X + Z = total immersion. */
