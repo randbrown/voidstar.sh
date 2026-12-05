@@ -26,6 +26,17 @@
 // To re-record: bump `take` (track('a', 4, { take: 2 })), change the length,
 // or delete the track in the rig panel and evaluate again.
 //
+// `tape(name, cycles)` declares the same take but has STRUDEL play it, as a
+// sample, instead of the rig voice — so it takes Strudel's functions and
+// effects: tape('a', 4).chop(8).rev().room(.5).delay(.3). Every named take is
+// registered as the sound `loop_<name>` (s("loop_a") works too); tape() is
+// s("loop_a").loopAt(cycles), shifted so each pass starts on the cycles the
+// take was recorded on. A take declared by tape() alone is silent in the rig;
+// declared by both, both play. Switching a take between the two engines
+// happens on its next loop boundary (looper.code.handover / playAtBoundary),
+// and a take captured for tape() is bridged by the rig voice until that
+// boundary, so it's heard as soon as it lands.
+//
 // The rig runs in its own AudioContext, so Strudel's stock _scope/_pianoroll
 // can't see it; the two widgets here draw from the looper's own takes and
 // analysers. They register through the same registerWidget() hook Strudel's
@@ -36,6 +47,7 @@
 
 import { createLooperRenderer } from './looper-render.js';
 import { idleTrace } from './scope-draw.js';
+import { encodeWav } from './wav.js';
 
 // ── pure: declarations ─────────────────────────────────────────────────────
 
@@ -53,10 +65,11 @@ const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
 
 /**
  * Validate one track() call.
- * @returns {{ name, cycles, snap, lead, take, sig } | { error: string }}
+ * @returns {{ name, cycles, snap, lead, take, sig, gain, mute } | { error: string }}
  *   cycles is null for a bare track('a') (a reference: play it if it exists).
  *   `sig` identifies the take the declaration asks for — a take captured for a
- *   different sig is re-recorded.
+ *   different sig is re-recorded. `gain` (0..2) / `mute` are the rig voice's
+ *   code-side mix; they never trigger a re-take.
  */
 export function normalizeDecl(name, cycles, opts) {
   name = unpattern(name);
@@ -76,20 +89,60 @@ export function normalizeDecl(name, cycles, opts) {
   const snap = n == null ? null : clampInt(num(o.snap, n), 1, 64);
   const lead = Math.max(0, Math.min(16, num(o.lead, 1)));
   const take = num(o.take, 0);
-  return { name, cycles: n, snap, lead, take, sig: n == null ? null : `${n}:${take}` };
+  const gain = Math.max(0, Math.min(2, num(o.gain, 1)));
+  const m = unpattern(o.mute);
+  const mute = m === true || m === 1 || m === 'on' || m === 'true';
+  return { name, cycles: n, snap, lead, take, sig: n == null ? null : `${n}:${take}`, gain, mute };
+}
+
+/**
+ * Fold one track() ('rig') or tape() ('tape') call into the evaluate's
+ * declaration for that name. The take's identity comes from whichever call
+ * gave a length (the later one wins); `rig` / `tape` say which engines play it.
+ */
+export function mergeDecl(prev, d, kind) {
+  const out = prev ? { ...prev }
+    : { name: d.name, cycles: null, snap: null, lead: 1, take: 0, sig: null, gain: 1, mute: false, rig: false, tape: false };
+  if (d.cycles != null) {
+    out.cycles = d.cycles; out.snap = d.snap; out.lead = d.lead; out.take = d.take; out.sig = d.sig;
+  }
+  if (kind === 'tape') out.tape = true;
+  else { out.rig = true; out.gain = d.gain; out.mute = d.mute; }
+  return out;
+}
+
+/** The Strudel sound a named take is registered as. */
+export const SOUND_PREFIX = 'loop_';
+export const soundName = (name) => SOUND_PREFIX + name;
+
+/** Cycles to shift tape()'s loopAt pattern by so each pass starts where the
+ *  take's head was recorded (anchor ≡ offset, mod its length). */
+export function tapeOffset(anchor, cycles) {
+  const N = cycles > 0 ? cycles : 1;
+  const a = Number.isFinite(anchor) ? anchor : 0;
+  const r = a % N;
+  return (r < 0 ? r + N : r) + 0;
 }
 
 /**
  * What to do to bring the looper in line with one successful evaluate.
- * @param decls  Map<name, decl> declared by this evaluate
- * @param prev   Set<name> declared by the previous successful evaluate
+ * @param decls  Map<name, decl> declared by this evaluate (see mergeDecl)
+ * @param prev   Map<name, decl> of the previous successful evaluate
  * @param infoOf (name) => looper.code.info(name) — null when no such track
  * @param queuedSigOf (name) => sig of a capture already waiting for the recorder
- * @returns [{ type: 'release'|'capture'|'play', name, decl? }]
+ * @returns [{ type, name, decl? }] — type is one of
+ *   release         stop the rig voice now (the line is gone)
+ *   capture         record a take for this declaration
+ *   play            start the rig voice now, at its locked phase
+ *   playAtBoundary  start it on the take's next loop boundary — it was
+ *                   tape-only until now, and the sample pass still ringing
+ *                   ends there (starting now would double it)
+ *   handover        tape-only now, but the rig voice is playing: let it finish
+ *                   the pass and stop on the boundary, where the sample starts
  */
 export function planActions({ decls, prev, infoOf, queuedSigOf = () => undefined }) {
   const out = [];
-  for (const name of prev) if (!decls.has(name)) out.push({ type: 'release', name });
+  for (const name of prev.keys()) if (!decls.has(name)) out.push({ type: 'release', name });
   for (const [name, decl] of decls) {
     const info = infoOf(name);
     if (decl.cycles != null) {
@@ -100,7 +153,13 @@ export function planActions({ decls, prev, infoOf, queuedSigOf = () => undefined
         continue;
       }
     }
-    if (info && info.hasTake && !info.playing && !info.capturing) out.push({ type: 'play', name });
+    if (!info || !info.hasTake || info.capturing) continue;
+    if (decl.rig) {
+      if (!info.playing) {
+        const was = prev.get(name);
+        out.push({ type: (was && was.tape && !was.rig) ? 'playAtBoundary' : 'play', name });
+      }
+    } else if (info.playing) out.push({ type: 'handover', name });
   }
   return out;
 }
@@ -108,7 +167,7 @@ export function planActions({ decls, prev, infoOf, queuedSigOf = () => undefined
 const fmt1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
 
 /** The caption drawn on a ._wave() lane, from looper.code.state(). */
-export function stateLabel(st, ref) {
+export function stateLabel(st, ref, tape = false) {
   if (!st || st.state === 'none') return typeof ref === 'string' ? `${ref} · no take` : `track ${ref} · none`;
   const who = st.name || `track ${st.index}`;
   switch (st.state) {
@@ -118,7 +177,7 @@ export function stateLabel(st, ref) {
     case 'finishing': return `${who} · ●`;
     case 'empty':     return `${who} · no take`;
     case 'playing':   return st.muted ? `${who} · muted` : who;
-    default:          return `${who} · stopped`;
+    default:          return tape ? `${who} · tape` : `${who} · stopped`;
   }
 }
 
@@ -157,12 +216,70 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
   const code = looper?.code;
   if (!code) return null;
 
-  // ── track() declarations ──
-  let pending = new Map();       // declared by the evaluate in progress
-  let committed = new Set();     // declared by the last successful evaluate
+  // ── track() / tape() declarations ──
+  let pending = new Map();       // name → decl, declared by the evaluate in progress
+  let committed = new Map();     // name → decl, of the last successful evaluate
   const queue = new Map();       // name → decl waiting for the recorder
-  const trackOf = new WeakMap(); // pattern returned by track() → name
+  const trackOf = new WeakMap(); // pattern returned by track() / tape() → name
   let pumping = false, retryT = null;
+
+  // ── named takes as Strudel sounds ──
+  // smp: what's registered. gates: for a tape()d name, the cycle before which
+  // its sample must not start a pass — Infinity while its take is still being
+  // recorded, then the boundary the bridging rig voice stops on.
+  const smp = new Map();         // name → { key, url, sound, ready, loaded }
+  const gates = new Map();       // name → cycle
+  const wanted = new Set();      // names tape() has asked for this session (worth pre-decoding)
+  let syncQueued = false;
+
+  function preload(entry) {
+    if (entry.loaded || typeof g.loadBuffer !== 'function') return Promise.resolve();
+    entry.loaded = true;
+    // Decode now: superdough loads a sample on its first trigger and drops
+    // that trigger if the decode outlasts the scheduler's lookahead — which
+    // for a loop would mean a whole pass of silence.
+    return Promise.resolve(g.loadBuffer(entry.url, g.getAudioContext(), entry.sound, 0)).catch(() => {});
+  }
+  function syncSamples() {
+    syncQueued = false;
+    if (typeof g.samples !== 'function') return;
+    const live = new Set();
+    for (const t of code.list()) {
+      if (!t.name || !t.hasTake) continue;
+      live.add(t.name);
+      const cur = smp.get(t.name);
+      if (cur && cur.key === t.takeKey) continue;
+      const take = code.exportTake(t.name);
+      if (!take) continue;
+      let url;
+      try { url = URL.createObjectURL(new Blob([encodeWav(take.channels, take.sampleRate)], { type: 'audio/wav' })); }
+      catch (e) { console.warn(`[qualia] could not register take "${t.name}" as a sound:`, e); continue; }
+      const entry = { key: take.key, url, sound: soundName(t.name), ready: false, loaded: false };
+      smp.set(t.name, entry);
+      if (cur) setTimeout(() => { try { URL.revokeObjectURL(cur.url); } catch {} }, 15000);   // a load in flight has its bytes by then
+      Promise.resolve(g.samples({ [entry.sound]: [url] }))
+        .then(() => (wanted.has(t.name) ? preload(entry) : null))
+        .catch((e) => console.warn(`[qualia] could not register take "${t.name}" as a sound:`, e))
+        .finally(() => { entry.ready = true; });
+    }
+    for (const [name, e] of smp) {
+      if (live.has(name)) continue;
+      smp.delete(name);
+      gates.delete(name);
+      try { g.soundMap?.setKey?.(e.sound, undefined); } catch {}
+      setTimeout(() => { try { URL.revokeObjectURL(e.url); } catch {} }, 15000);
+    }
+  }
+  function queueSync() {
+    if (syncQueued) return;
+    syncQueued = true;
+    setTimeout(syncSamples, 0);
+  }
+  code.onChange?.(queueSync);
+  queueSync();                   // takes restored before Strudel loaded
+
+  const setGate = (name, cycle) => { if (cycle == null || cycle === -Infinity) gates.delete(name); else gates.set(name, cycle); };
+  const applyMode = (name, d) => code.setMode(name, { rig: !!d.rig, gain: d.gain, mute: d.mute });
 
   function pump() {
     if (pumping || !queue.size) return;
@@ -174,8 +291,18 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     const [name, d] = queue.entries().next().value;
     queue.delete(name);
     pumping = true;
-    code.capture(name, { cycles: d.cycles, snap: d.snap, lead: d.lead, sig: d.sig })
-      .then((r) => { if (r && !r.ok && r.reason === 'busy' && !queue.has(name)) queue.set(name, d); })
+    code.capture(name, { cycles: d.cycles, snap: d.snap, lead: d.lead, sig: d.sig, handover: !!d.tape && !d.rig })
+      .then((r) => {
+        if (r && !r.ok && r.reason === 'busy' && !queue.has(name)) { queue.set(name, d); return; }
+        // What the code says NOW — it may have been re-evaluated mid-capture.
+        const cur = committed.get(name);
+        if (!r || !r.ok || !cur) { if (!queue.has(name)) setGate(name, null); return; }
+        applyMode(name, cur);
+        let at = r.handoverAt;
+        if (cur.rig && at != null) { code.play(name); at = null; }          // rig-declared meanwhile: keep the voice
+        else if (!cur.rig && at == null) at = code.handover(name);          // tape-only meanwhile: bridge to the boundary
+        setGate(name, cur.rig ? null : at);
+      })
       .catch((e) => console.warn('[qualia] track() capture failed:', e))
       .finally(() => { pumping = false; pump(); });
   }
@@ -186,15 +313,26 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       infoOf: (name) => code.info(name),
       queuedSigOf: (name) => queue.get(name)?.sig,
     });
-    committed = new Set(decls.keys());
+    committed = new Map(decls);
+    for (const [name, d] of decls) applyMode(name, d);      // no-op until the track exists (pump re-applies)
+    const acted = new Set();
     for (const a of actions) {
-      if (a.type === 'release') { queue.delete(a.name); code.release(a.name); }
-      else if (a.type === 'play') code.play(a.name);
+      acted.add(a.name);
+      if (a.type === 'release') {
+        queue.delete(a.name);
+        code.release(a.name);
+        code.setMode(a.name, { rig: true, gain: 1, mute: false });   // back to an ordinary rig track
+        setGate(a.name, null);
+      } else if (a.type === 'play') { code.play(a.name); setGate(a.name, null); }
+      else if (a.type === 'playAtBoundary') { code.playAtBoundary(a.name); setGate(a.name, null); }
+      else if (a.type === 'handover') setGate(a.name, code.handover(a.name));
       else if (a.type === 'capture') {
         // Same name mid-capture for an older declaration: drop that one first.
         const cap = code.capturing();
         if (cap && cap.name === a.name) code.release(a.name);
         queue.set(a.name, a.decl);
+        // The sample waits for the new take (an old one finishes its pass).
+        if (a.decl.tape) setGate(a.name, Infinity);
       }
     }
     pump();
@@ -249,7 +387,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
   defineFn('track', (name, cycles, opts) => {
     const d = normalizeDecl(name, cycles, opts);
     if (d.error) { console.warn(`[qualia] ${d.error}`); return g.silence; }
-    pending.set(d.name, d);
+    pending.set(d.name, mergeDecl(pending.get(d.name), d, 'rig'));
     // A silent lane, so track() sits in a stack() and takes widgets. The name
     // rides in the hap context, which survives chained transforms.
     let pat = g.pure(d.name).onTrigger(noop, true);
@@ -257,6 +395,54 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     trackOf.set(pat, d.name);
     return pat;
   });
+
+  // tape(name, cycles?) — the take as a SOUNDING Strudel pattern.
+  // s(loop_<name>).loopAt(length), shifted to the cycles the take was recorded
+  // on, built at query time: the take (and so its length and anchor) can
+  // arrive, or be re-recorded, long after the pattern was evaluated.
+  defineFn('tape', (name, cycles, opts) => {
+    const d = normalizeDecl(name, cycles, opts);
+    if (d.error) { console.warn(`[qualia] ${d.error.replace(/^track\(/, 'tape(')}`); return g.silence; }
+    pending.set(d.name, mergeDecl(pending.get(d.name), d, 'tape'));
+    wanted.add(d.name);
+    const have = smp.get(d.name);
+    if (have) preload(have);
+    let inner = null, innerKey = '';
+    const pat = new g.Pattern((state) => {
+      const e = smp.get(d.name);
+      if (!e || !e.ready) return [];
+      const t = code.info(d.name);
+      if (!t || !t.hasTake || !(t.cycles > 0)) return [];
+      const off = tapeOffset(t.anchorCycle, t.cycles);
+      const key = `${e.sound}:${t.cycles}:${off}`;
+      if (key !== innerKey) {
+        innerKey = key;
+        inner = g.s(e.sound).loopAt(t.cycles);
+        if (off) inner = inner.late(off);
+      }
+      let haps = inner.query(state);
+      const gate = gates.get(d.name);
+      if (gate !== undefined) {
+        const from = state.span.begin.valueOf();
+        if (gate === Infinity) haps = [];                                 // its take is still being recorded
+        else if (from < gate - t.cycles - 1) gates.delete(d.name);       // the cycle counter restarted: stale
+        else {
+          haps = haps.filter((h) => h.whole && h.whole.begin.valueOf() >= gate - 1e-6);
+          if (from > gate + t.cycles) gates.delete(d.name);              // long past it
+        }
+      }
+      return haps;
+    });
+    trackOf.set(pat, d.name);
+    return pat;
+  });
+  // Is Strudel (rather than the rig voice) playing this take right now?
+  function tapeLive(name, pos) {
+    const d = committed.get(name);
+    if (!d || !d.tape || !smp.get(name)?.ready) return false;
+    const gate = gates.get(name);
+    return gate === undefined || (Number.isFinite(pos) && pos >= gate);
+  }
 
   function trackNameOf(pat) {
     const direct = trackOf.get(pat);
@@ -301,9 +487,20 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       // lane isn't rebuilding a string and a state object every frame.
       const label = { text: '', big: '' };
       let labelAt = 0;
+      // Tape mode has no rig voice to read a playhead from: derive the loop
+      // position from Strudel's clock (refreshed with the caption).
+      let tape = null;               // { anchor, cycles } while Strudel is playing this take
       const renderer = createLooperRenderer({
         canvas,
-        getView: () => (ref == null ? null : code.view(ref)),
+        getView: () => {
+          if (ref == null) return null;
+          const v = code.view(ref);
+          if (v && v.playhead01 == null && tape) {
+            const clk = code.clock();
+            if (clk) v.playhead01 = tapeOffset(clk.pos - tape.anchor, tape.cycles) / tape.cycles;
+          }
+          return v;
+        },
         getRecordView: () => (ref == null ? NOT_RECORDING : code.recordView(ref)),
         getLabel: () => {
           if (ref == null) return '';
@@ -311,7 +508,9 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
           if (now - labelAt > 100) {
             labelAt = now;
             const st = code.state(ref);
-            label.text = stateLabel(st, ref);
+            const isTape = typeof ref === 'string' && st.state === 'stopped' && tapeLive(ref, code.clock()?.pos);
+            tape = isTape ? { anchor: st.anchorCycle || 0, cycles: st.cycles || 1 } : null;
+            label.text = stateLabel(st, ref, isTape);
             label.big = countInNumber(st);
           }
           return label;
@@ -329,7 +528,8 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       if (visible) layoutWave(w);
       for (const l of w.lanes) {
         const st = (visible && l.ref != null) ? code.state(l.ref) : null;
-        const moving = !!st && (st.state === 'playing' || st.state === 'count' || st.state === 'rec' || st.state === 'finishing');
+        const moving = !!st && (st.state === 'playing' || st.state === 'count' || st.state === 'rec' || st.state === 'finishing'
+          || (st.state === 'stopped' && typeof l.ref === 'string' && tapeLive(l.ref, code.clock()?.pos)));
         if (moving) { if (!l.live) { l.renderer.start(); l.live = true; } }
         else if (l.live || visible) { l.renderer.stop(); l.live = false; }   // stop() repaints once: captions stay current
       }
@@ -446,7 +646,18 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
 
   return {
     /** Names declared by the last successful evaluate. */
-    declared: () => [...committed],
+    declared: () => [...committed.keys()],
+    /** Delete every named track the current code doesn't declare (and that
+     *  isn't waiting to be recorded). → the names removed. */
+    prune: () => {
+      const cap = code.capturing();
+      const gone = [];
+      for (const t of code.list()) {
+        if (!t.name || committed.has(t.name) || queue.has(t.name) || (cap && cap.name === t.name)) continue;
+        if (code.clear(t.name)) gone.push(t.name);
+      }
+      return gone;
+    },
     /** Imperative capture (qualia.looper.capture): same queue as track(). */
     capture: (name, cycles, opts) => {
       const d = normalizeDecl(name, cycles, opts);

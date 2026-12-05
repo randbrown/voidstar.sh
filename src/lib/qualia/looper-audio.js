@@ -186,7 +186,8 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   // node isn't re-created on every re-lock. A VOICE (voices) is the transient
   // playback: the live bufferSource (varispeed) or the active stretch schedule.
   let loopMaster = null, analyser = null;
-  const chans = new Map();          // trackId -> { gain, stretch, vol, muted }
+  const chans = new Map();          // trackId -> { gain, stretch, vol, muted, mod, modMuted }
+  const _pendingMods = new Map();   // trackId -> { gain, mute } set before the loop bus existed
   const voices = new Map();         // trackId -> { kind: 'buffer'|'stretch', source?, playStartAbs, playLoopDur }
   let _muted = false;               // header master mute (all loops)
   let _master = 0.9;                // overall looper output level
@@ -1017,6 +1018,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       const N = grid > 0 ? grid : 1;
       let outAbs = ctx.currentTime;
       let cycleOut = null;
+      let exactSec = 0;             // fixed-length take at a steady tempo: its exact duration
       if (snapIn) {
         const info = syncStrudel?.getStrudelCyclePos?.();
         const live = info && info.cps > 0 && typeof info.pos === 'number';
@@ -1027,6 +1029,13 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
           cycleOut = snapIn.cycleIn + snapIn.len;
           outAbs = live ? ctx.currentTime + (cycleOut - info.pos) / info.cps
                         : snapIn.inAbs + snapIn.len / snapIn.cps;
+          // IN and OUT are each read off two clocks that tick in 128-frame
+          // quanta, so (OUT − IN) lands a few ms off the musical length. When
+          // the tempo didn't move during the take, cut it to exactly
+          // len / cps instead: a natural-rate loop then stays in lock without
+          // re-locks, and Strudel's loopAt plays the take at rate 1.000 (a
+          // 6 ms error on a 2 s take is 5 cents of pitch).
+          if (!live || Math.abs(info.cps / snapIn.cps - 1) < 1e-6) exactSec = snapIn.len / snapIn.cps;
         } else if (live) {
           const stopAbs = ctx.currentTime;
           cycleOut = Math.round(info.pos / N) * N;                 // NEAREST grid boundary
@@ -1062,7 +1071,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
         let inFrame, outFrame, recordedCycles;
         if (snapIn && cycleOut != null) {
           inFrame  = Math.round((snapIn.inAbs - z) * sr);
-          outFrame = Math.round((outAbs - z) * sr);
+          outFrame = exactSec > 0 ? inFrame + Math.round(exactSec * sr) : Math.round((outAbs - z) * sr);
           recordedCycles = cycleOut - snapIn.cycleIn;
         } else if (transientFrame != null) {
           // Free-run + transient start: the loop begins at the first note, backed
@@ -1355,11 +1364,15 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       const gain = ctx.createGain();
       gain.gain.value = 1;
       gain.connect(loopMaster);
-      c = { gain, stretch: null, vol: 0.5, muted: false };
+      c = { gain, stretch: null, vol: 0.5, muted: false, mod: 1, modMuted: false };
       chans.set(id, c);
     }
     return c;
   }
+  // A channel's gain target: the panel's fader × mute, times the code-side
+  // multiplier / mute set by Strudel's track(name, n, { gain, mute }) — kept
+  // apart so code never moves (or persists into) the performer's fader.
+  const chanLevel = (c) => ((c.muted || c.modMuted) ? 0 : c.vol * c.mod);
 
   // Lazily attach a Signalsmith stretch node to a channel (pitch-preserving
   // time-stretch). Cached on the channel; null if the library fails to load
@@ -1456,9 +1469,12 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     ensureBus();
     stopVoice(track.id);
     const c = ensureChan(track.id);
+    const pm = _pendingMods.get(track.id);
+    if (pm) { _pendingMods.delete(track.id); c.mod = Math.max(0, Math.min(2, Number.isFinite(+pm.gain) ? +pm.gain : 1)); c.modMuted = !!pm.mute; }
     c.vol = clamp01(track.volume == null ? 0.5 : track.volume);
     c.muted = !!track.muted;
-    c.gain.gain.value = c.muted ? 0 : c.vol;
+    try { c.gain.gain.cancelScheduledValues(0); } catch {}   // a hand-over fade may still be scheduled
+    c.gain.gain.value = chanLevel(c);
     const sr = track.sampleRate;
     // Fill mode decides rate + loop length:
     //   fit  → stretch the region to `length` cycles (rate ≠ 1; vari/keep pitch)
@@ -1567,7 +1583,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (!info) return;
     const now = ctx.currentTime;
     for (const v of voices.values()) {
-      if (!v.syncOn || !v.track || v.relocking || now < v.when + 0.05) continue;
+      if (!v.syncOn || !v.track || v.relocking || v.ending || now < v.when + 0.05) continue;
       let off;
       if (!(v.lockCps > 0) || Math.abs(info.cps / v.lockCps - 1) > LOCK_CPS_TOL) off = true;
       else {
@@ -1601,6 +1617,33 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     }
     voices.delete(id);
     maybeRelease();
+  }
+
+  // Stop a voice `sec` from now, sample-accurately on the looper's clock, with
+  // a short fade — the hand-over when Strudel's own playback of the take (the
+  // `tape()` sample) picks the loop up on its next boundary.
+  const HANDOVER_FADE_SEC = 0.012;
+  function stopVoiceIn(id, sec = 0) {
+    const v = voices.get(id);
+    const c = chans.get(id);
+    if (!v || !c || !ctx) return false;
+    const wait = Math.max(0, Number(sec) || 0);
+    v.ending = true;                       // the lock watchdog leaves it alone
+    if (v.kind === 'buffer' && v.source) {
+      const at = ctx.currentTime + wait;
+      try {
+        c.gain.gain.cancelScheduledValues(at);
+        c.gain.gain.setValueAtTime(chanLevel(c), at);
+        c.gain.gain.linearRampToValueAtTime(0, at + HANDOVER_FADE_SEC);
+        v.source.stop(at + HANDOVER_FADE_SEC + 0.004);
+      } catch {}
+    }
+    setTimeout(() => {
+      if (voices.get(id) !== v) return;    // replaced or stopped meanwhile
+      stopVoice(id);
+      try { c.gain.gain.cancelScheduledValues(0); c.gain.gain.value = chanLevel(c); } catch {}
+    }, (wait + HANDOVER_FADE_SEC + 0.03) * 1000);
+    return true;
   }
 
   function stopAll() {
@@ -1651,13 +1694,26 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     const c = chans.get(id);
     if (!c) return;
     c.vol = clamp01(v);
-    if (!c.muted) ramp(c.gain.gain, c.vol);
+    ramp(c.gain.gain, chanLevel(c));
   }
   function setTrackMuted(id, on) {
     const c = chans.get(id);
     if (!c) return;
     c.muted = !!on;
-    ramp(c.gain.gain, c.muted ? 0 : c.vol);
+    ramp(c.gain.gain, chanLevel(c));
+  }
+  // Code-side gain multiplier (0..2) + mute for one track. Works before the
+  // track has ever played (the channel is created on demand).
+  function setTrackMod(id, { gain = 1, mute = false } = {}) {
+    if (!ctx || !loopMaster) {
+      // No bus yet: remember it on a stub so the first play picks it up.
+      _pendingMods.set(id, { gain, mute });
+      return;
+    }
+    const c = ensureChan(id);
+    c.mod = Math.max(0, Math.min(2, Number.isFinite(+gain) ? +gain : 1));
+    c.modMuted = !!mute;
+    ramp(c.gain.gain, chanLevel(c));
   }
   function setOffsetMs(v) { _offsetMs = Number(v) || 0; }
   function getOffsetMs() { return _offsetMs; }
@@ -1824,9 +1880,10 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     },
     // Full rig output (signal + loops, post master) — for the output scope.
     getOutputAnalyser: () => outputAnalyser,
-    playVoice, stopVoice, stopAll, removeTrack, removeAll,
+    playVoice, stopVoice, stopVoiceIn, stopAll, removeTrack, removeAll,
     setMuted, setMaster,
-    setTrackVolume, setTrackMuted,
+    setTrackVolume, setTrackMuted, setTrackMod,
+    getOffsetFrames: (track) => effLoopStartFrame(track),
     setOffsetMs, getOffsetMs,
     makeBuffer,
     getLoopRegion,

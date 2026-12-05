@@ -702,6 +702,9 @@ export function installCodeApi(deps) {
       capture: (name, cycles, o) => !!safe(() => _looperBindings?.capture(name, cycles, o), false),
       /** Delete a track by name (or panel row number) — take and all. */
       clear: (ref) => !!safe(() => looper.code.clear(ref), false),
+      /** Delete every named track the current code no longer declares (the
+       *  takes you recorded, didn't like, and removed the line for). → names. */
+      prune: () => safe(() => _looperBindings?.prune(), []) || [],
     },
     rig: {
       /** Signal transport (same idiom as vox.start/stop): play opens the input
@@ -1136,6 +1139,19 @@ function tryRegisterStrudelBindings(api, hooks) {
   define('qtext', (pat) =>
     lane(pat, (hap) => api.setParam?.('text', 'text', String(laneValue(hap)))));
 
+  // Whole-looper transport on the beat: qloop("<play ~ ~ stop>"). play starts
+  // every rig loop (on its own next snap boundary, like the rig's ▶); stop
+  // stops them all. Takes that Strudel is playing as tape() samples aren't
+  // rig loops and are left to the pattern.
+  define('qloop', (pat) =>
+    lane(pat, (hap) => {
+      const v = laneValue(hap);
+      const word = String(v).toLowerCase();
+      if (v === 1 || v === true || word === 'play' || word === 'on' || word === '1') api.looper.play();
+      else if (v === 0 || v === false || word === 'stop' || word === 'off' || word === '0') api.looper.stop();
+      else console.warn(`[qualia] qloop: expected play / stop, got "${v}"`);
+    }));
+
   // Generic escape hatch: qcall(v => qualia.blackout(v > 0), "0 1")
   define('qcall', (fn, pat) =>
     lane(pat, (hap) => { try { fn(laneValue(hap), hap); } catch (e) { console.warn('[qualia] qcall:', e); } }));
@@ -1449,7 +1465,7 @@ function tryRegisterStrudelBindings(api, hooks) {
     console.warn('[qualia] voicing chord-stash wrapper skipped:', e);
   }
 
-  console.log('[qualia] strudel bindings registered: quale, qset, qpreset, qphase, qglitch, qtext, qcall, qtrig, track, _wave, _rigscope, edo, edoscale, ji, cents, jitune');
+  console.log('[qualia] strudel bindings registered: quale, qset, qpreset, qphase, qglitch, qtext, qcall, qtrig, qloop, track, tape, _wave, _rigscope, edo, edoscale, ji, cents, jitune');
   return true;
 }
 

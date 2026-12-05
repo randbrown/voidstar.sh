@@ -6,6 +6,8 @@
 // IEEE float so a loop survives the round-trip bit-exact; the decoder also reads
 // 16-bit PCM so hand-dropped .wav files import fine too.
 
+const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
 /**
  * Encode channels of Float32 PCM into a 32-bit-float WAV (interleaved).
  * @param {Float32Array[]} channels  one Float32Array per channel (equal length)
@@ -36,6 +38,18 @@ export function encodeWav(channels, sampleRate = 48000) {
   wStr(36, 'data');
   dv.setUint32(40, dataLen, true);
 
+  if (LITTLE_ENDIAN) {
+    // The 44-byte header is 4-aligned, so on a little-endian machine (every
+    // browser target) the samples can be written through a Float32Array view —
+    // several times faster than a DataView call per sample, which matters when
+    // a freshly recorded take is encoded on the main thread mid-set.
+    const out = new Float32Array(buf, 44, frames * numCh);
+    let i = 0;
+    for (let f = 0; f < frames; f++) {
+      for (let c = 0; c < numCh; c++) out[i++] = channels[c][f] || 0;
+    }
+    return new Uint8Array(buf);
+  }
   let off = 44;
   for (let f = 0; f < frames; f++) {
     for (let c = 0; c < numCh; c++) {

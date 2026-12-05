@@ -3,7 +3,8 @@
 //   node scripts/check-qualia-looper-strudel.mjs
 
 import {
-  unpattern, normalizeDecl, planActions, stateLabel, countInNumber, risingCrossing,
+  unpattern, normalizeDecl, mergeDecl, planActions, stateLabel, countInNumber, risingCrossing,
+  soundName, tapeOffset,
 } from '../src/lib/qualia/looper-strudel.js';
 
 let failed = 0;
@@ -23,13 +24,17 @@ check('a throwing Pattern yields undefined', unpattern({ queryArc: () => { throw
 
 section('normalizeDecl');
 const d = normalizeDecl('a', 4);
-check("track('a', 4)", eq(d, { name: 'a', cycles: 4, snap: 4, lead: 1, take: 0, sig: '4:0' }), JSON.stringify(d));
+check("track('a', 4)", eq(d, { name: 'a', cycles: 4, snap: 4, lead: 1, take: 0, sig: '4:0', gain: 1, mute: false }), JSON.stringify(d));
 check('snap defaults to cycles; overridable', normalizeDecl('a', 8, { snap: 1 }).snap === 1 && normalizeDecl('a', 8).snap === 8);
 check('lead: default 1, clamped 0..16', normalizeDecl('a', 4, { lead: 0 }).lead === 0 && normalizeDecl('a', 4, { lead: 99 }).lead === 16 && normalizeDecl('a', 4, { lead: -2 }).lead === 0);
 check('take changes the sig', normalizeDecl('a', 4, { take: 2 }).sig === '4:2' && normalizeDecl('a', 4).sig !== normalizeDecl('a', 4, { take: 2 }).sig);
 check('cycles changes the sig', normalizeDecl('a', 4).sig !== normalizeDecl('a', 8).sig);
 check('snap / lead do NOT change the sig (no surprise re-take)', normalizeDecl('a', 4, { snap: 1, lead: 3 }).sig === normalizeDecl('a', 4).sig);
-check('bare reference: cycles + sig null', eq(normalizeDecl('a'), { name: 'a', cycles: null, snap: null, lead: 1, take: 0, sig: null }));
+check('bare reference: cycles + sig null', eq(normalizeDecl('a'), { name: 'a', cycles: null, snap: null, lead: 1, take: 0, sig: null, gain: 1, mute: false }));
+check('gain: default 1, clamped 0..2', normalizeDecl('a', 4, { gain: .5 }).gain === 0.5 && normalizeDecl('a', 4, { gain: 9 }).gain === 2 && normalizeDecl('a', 4, { gain: -1 }).gain === 0);
+check('mute: true / 1 / "on"; anything else is off', normalizeDecl('a', 4, { mute: true }).mute && normalizeDecl('a', 4, { mute: 1 }).mute && normalizeDecl('a', 4, { mute: 'on' }).mute
+  && !normalizeDecl('a', 4, { mute: 0 }).mute && !normalizeDecl('a', 4, { mute: 'off' }).mute && !normalizeDecl('a', 4, {}).mute);
+check('gain / mute do NOT change the sig (no re-take)', normalizeDecl('a', 4, { gain: .3, mute: true }).sig === normalizeDecl('a', 4).sig);
 check('mini-notated name and count', eq(normalizeDecl(pat('pad_2'), pat(8)), normalizeDecl('pad_2', 8)));
 check('cycles rounded + clamped to 1..64', normalizeDecl('a', 3.6).cycles === 4 && normalizeDecl('a', 500).cycles === 64);
 check('names are trimmed', normalizeDecl(' verse ', 2).name === 'verse');
@@ -40,35 +45,72 @@ for (const bad of [0, -1, 0.4, 'four', NaN]) {
   check(`rejects cycles ${String(bad)}`, !!normalizeDecl('a', bad).error);
 }
 
+section('mergeDecl — track() and tape() calls for one name');
+const rigOnly = mergeDecl(undefined, normalizeDecl('a', 4, { gain: .5 }), 'rig');
+check("track('a', 4) → rig", rigOnly.rig === true && rigOnly.tape === false && rigOnly.sig === '4:0' && rigOnly.gain === 0.5);
+const tapeOnly = mergeDecl(undefined, normalizeDecl('a', 4), 'tape');
+check("tape('a', 4) → tape only", tapeOnly.tape === true && tapeOnly.rig === false && tapeOnly.sig === '4:0');
+const both = mergeDecl(mergeDecl(undefined, normalizeDecl('a', 4, { mute: true }), 'rig'), normalizeDecl('a'), 'tape');
+check("track('a', 4) + tape('a') → both, length from the one that gave it", both.rig && both.tape && both.cycles === 4 && both.sig === '4:0' && both.mute === true, JSON.stringify(both));
+const both2 = mergeDecl(mergeDecl(undefined, normalizeDecl('a'), 'tape'), normalizeDecl('a', 8, { take: 1 }), 'rig');
+check('order does not matter', both2.rig && both2.tape && both2.cycles === 8 && both2.sig === '8:1');
+check('two lengths: the later call wins', mergeDecl(mergeDecl(undefined, normalizeDecl('a', 4), 'rig'), normalizeDecl('a', 8), 'tape').sig === '8:0');
+check("tape() never carries the rig mix", mergeDecl(undefined, normalizeDecl('a', 4, { gain: .2, mute: true }), 'tape').gain === 1
+  && mergeDecl(undefined, normalizeDecl('a', 4, { gain: .2, mute: true }), 'tape').mute === false);
+check('bare tape() reference', eq(mergeDecl(undefined, normalizeDecl('a'), 'tape'),
+  { name: 'a', cycles: null, snap: null, lead: 1, take: 0, sig: null, gain: 1, mute: false, rig: false, tape: true }));
+
 section('planActions');
-const decl = (name, cycles, opts) => normalizeDecl(name, cycles, opts);
+const rig = (name, cycles, opts) => mergeDecl(undefined, normalizeDecl(name, cycles, opts), 'rig');
+const tape = (name, cycles, opts) => mergeDecl(undefined, normalizeDecl(name, cycles, opts), 'tape');
 const info = (o = {}) => ({ hasTake: true, playing: true, sig: '4:0', capturing: null, capturingSig: null, ...o });
 const plan = (decls, prev, infos, queued = {}) => planActions({
   decls: new Map(decls.map((x) => [x.name, x])),
-  prev: new Set(prev),
+  prev: new Map(prev.map((x) => (typeof x === 'string' ? [x, rig(x, 4)] : [x.name, x]))),
   infoOf: (n) => (n in infos ? infos[n] : null),
   queuedSigOf: (n) => queued[n],
 }).map((a) => `${a.type}:${a.name}`);
 
-check('new declaration, no track → capture', eq(plan([decl('a', 4)], [], {}), ['capture:a']));
-check('declared again, looping → nothing', eq(plan([decl('a', 4)], ['a'], { a: info() }), []));
-check('declared again, stopped → play (never re-record)', eq(plan([decl('a', 4)], ['a'], { a: info({ playing: false }) }), ['play:a']));
+check('new declaration, no track → capture', eq(plan([rig('a', 4)], [], {}), ['capture:a']));
+check('declared again, looping → nothing', eq(plan([rig('a', 4)], ['a'], { a: info() }), []));
+check('declared again, stopped → play (never re-record)', eq(plan([rig('a', 4)], ['a'], { a: info({ playing: false }) }), ['play:a']));
 check('line removed → release', eq(plan([], ['a'], { a: info() }), ['release:a']));
 check('line removed, track already gone → still release (drops a queued capture)', eq(plan([], ['a'], {}), ['release:a']));
-check('never releases what it did not declare', eq(plan([decl('b', 2)], [], { a: info(), b: info({ sig: '2:0' }) }), []));
-check('take bumped → capture', eq(plan([decl('a', 4, { take: 2 })], ['a'], { a: info() }), ['capture:a']));
-check('length changed → capture', eq(plan([decl('a', 8)], ['a'], { a: info() }), ['capture:a']));
-check('track exists but blank → capture', eq(plan([decl('a', 4)], ['a'], { a: info({ hasTake: false, playing: false, sig: null }) }), ['capture:a']));
-check('being captured for this declaration → nothing', eq(plan([decl('a', 4)], ['a'], { a: info({ hasTake: false, playing: false, sig: null, capturing: 'armed', capturingSig: '4:0' }) }), []));
-check('being captured for an OLDER declaration → capture again', eq(plan([decl('a', 8)], ['a'], { a: info({ capturing: 'recording', capturingSig: '4:0' }) }), ['capture:a']));
-check('already queued for this declaration → nothing', eq(plan([decl('a', 4)], ['a'], {}, { a: '4:0' }), []));
-check('queued for an older declaration → capture (replaces it)', eq(plan([decl('a', 8)], ['a'], {}, { a: '4:0' }), ['capture:a']));
-check("bare track('a'), take stopped → play", eq(plan([decl('a')], [], { a: info({ playing: false }) }), ['play:a']));
-check("bare track('a'), no take → nothing (never records)", eq(plan([decl('a')], [], {}), []) && eq(plan([decl('a')], [], { a: info({ hasTake: false, playing: false }) }), []));
-check("bare track('a') while it is being captured → nothing", eq(plan([decl('a')], ['a'], { a: info({ hasTake: false, playing: false, capturing: 'armed', capturingSig: '4:0' }) }), []));
+check('never releases what it did not declare', eq(plan([rig('b', 2)], [], { a: info(), b: info({ sig: '2:0' }) }), []));
+check('take bumped → capture', eq(plan([rig('a', 4, { take: 2 })], ['a'], { a: info() }), ['capture:a']));
+check('length changed → capture', eq(plan([rig('a', 8)], ['a'], { a: info() }), ['capture:a']));
+check('gain / mute changed → nothing (applied without a re-take)', eq(plan([rig('a', 4, { gain: .2, mute: true })], ['a'], { a: info() }), []));
+check('track exists but blank → capture', eq(plan([rig('a', 4)], ['a'], { a: info({ hasTake: false, playing: false, sig: null }) }), ['capture:a']));
+check('being captured for this declaration → nothing', eq(plan([rig('a', 4)], ['a'], { a: info({ hasTake: false, playing: false, sig: null, capturing: 'armed', capturingSig: '4:0' }) }), []));
+check('being captured for an OLDER declaration → capture again', eq(plan([rig('a', 8)], ['a'], { a: info({ capturing: 'recording', capturingSig: '4:0' }) }), ['capture:a']));
+check('already queued for this declaration → nothing', eq(plan([rig('a', 4)], ['a'], {}, { a: '4:0' }), []));
+check('queued for an older declaration → capture (replaces it)', eq(plan([rig('a', 8)], ['a'], {}, { a: '4:0' }), ['capture:a']));
+check("bare track('a'), take stopped → play", eq(plan([rig('a')], [], { a: info({ playing: false }) }), ['play:a']));
+check("bare track('a'), no take → nothing (never records)", eq(plan([rig('a')], [], {}), []) && eq(plan([rig('a')], [], { a: info({ hasTake: false, playing: false }) }), []));
+check("bare track('a') while it is being captured → nothing", eq(plan([rig('a')], ['a'], { a: info({ hasTake: false, playing: false, capturing: 'armed', capturingSig: '4:0' }) }), []));
 check('mixed: release one, keep one, capture one', eq(
-  plan([decl('b', 4), decl('c', 2)], ['a', 'b'], { a: info(), b: info() }),
+  plan([rig('b', 4), rig('c', 2)], ['a', 'b'], { a: info(), b: info() }),
   ['release:a', 'capture:c']));
+
+// Which engine plays the take.
+check("tape('a', 4), no take → capture (same as track)", eq(plan([tape('a', 4)], [], {}), ['capture:a']));
+check('tape only, rig voice silent → nothing (Strudel plays it)', eq(plan([tape('a', 4)], [tape('a', 4)], { a: info({ playing: false }) }), []));
+check('track → tape: the playing rig voice hands over on the boundary', eq(plan([tape('a', 4)], [rig('a', 4)], { a: info() }), ['handover:a']));
+check('tape only, but the rig voice was started by hand → hand over again', eq(plan([tape('a', 4)], [tape('a', 4)], { a: info() }), ['handover:a']));
+check('tape → track: the rig voice waits for the boundary', eq(plan([rig('a', 4)], [tape('a', 4)], { a: info({ playing: false }) }), ['playAtBoundary:a']));
+check('tape → both: likewise (the sample pass is still ringing)', eq(plan([both], [tape('a', 4)], { a: info({ playing: false }) }), ['playAtBoundary:a']));
+check('both → track: rig already playing → nothing', eq(plan([rig('a', 4)], [both], { a: info() }), []));
+check('both → tape: hand over', eq(plan([tape('a', 4)], [both], { a: info() }), ['handover:a']));
+check('first evaluate after a reload, track(): plays at once', eq(plan([rig('a', 4)], [], { a: info({ playing: false }) }), ['play:a']));
+check('tape line removed → release (resets the track to an ordinary rig one)', eq(plan([], [tape('a', 4)], { a: info({ playing: false }) }), ['release:a']));
+check('tape re-take → capture', eq(plan([tape('a', 4, { take: 3 })], [tape('a', 4)], { a: info({ playing: false }) }), ['capture:a']));
+
+section('sounds');
+check('sound name', soundName('a') === 'loop_a' && soundName('pad_2') === 'loop_pad_2');
+check('tape offset: anchor on a phrase boundary → 0', tapeOffset(8, 4) === 0 && tapeOffset(0, 4) === 0 && Object.is(tapeOffset(0, 4), 0));
+check('tape offset: take started mid-phrase (snap: 1)', tapeOffset(9, 4) === 1 && tapeOffset(11, 4) === 3 && tapeOffset(5, 2) === 1);
+check('tape offset: negative / missing anchor', tapeOffset(-1, 4) === 3 && tapeOffset(null, 4) === 0 && tapeOffset(undefined, 0) === 0);
+check('tape offset doubles as the loop position', tapeOffset(13.5 - 9, 4) / 4 === 0.125);
 
 section('captions');
 check('no such track (by name / by row)', stateLabel(null, 'a') === 'a · no take' && stateLabel({ state: 'none' }, 3) === 'track 3 · none');
@@ -77,6 +119,7 @@ check('recording, fixed length', stateLabel({ state: 'rec', name: 'a', head: 2.3
 check('recording, open-ended (a manual take)', stateLabel({ state: 'rec', index: 2, head: 0.5, target: 0 }, 2) === 'track 2 · ● 0.5');
 check('playing = just the name', stateLabel({ state: 'playing', name: 'a' }, 'a') === 'a');
 check('playing but muted', stateLabel({ state: 'playing', name: 'a', muted: true }, 'a') === 'a · muted');
+check('stopped, but Strudel is playing it as a tape', stateLabel({ state: 'stopped', name: 'a' }, 'a', true) === 'a · tape');
 check('stopped / empty / waiting', stateLabel({ state: 'stopped', index: 1 }, 1) === 'track 1 · stopped'
   && stateLabel({ state: 'empty', name: 'a' }, 'a') === 'a · no take'
   && stateLabel({ state: 'wait', name: 'a' }, 'a') === 'a · waiting for strudel');

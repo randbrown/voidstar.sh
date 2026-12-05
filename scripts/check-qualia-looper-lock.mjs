@@ -1,7 +1,7 @@
 // Phrase-lock math for the looper's Strudel sync (src/lib/qualia/looper-lock.js).
 // Run: node scripts/check-qualia-looper-lock.mjs
 import assert from 'node:assert/strict';
-import { mod, loopCycles, planLock, lockErrorSec, retroOutCycle, recordInCycle } from '../src/lib/qualia/looper-lock.js';
+import { mod, loopCycles, planLock, lockErrorSec, retroOutCycle, recordInCycle, nextLoopBoundary } from '../src/lib/qualia/looper-lock.js';
 
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) < eps;
 let n = 0;
@@ -115,4 +115,20 @@ console.log(`check-qualia-looper-lock: ${n} assertions passed`);
   assert.equal(recordInCycle(0.2, 2, 3), 4, 'lead longer than the snap skips several');
   assert.equal(recordInCycle(7.5, 0, 0), 8, 'bad grid falls back to 1');
   console.log('check-qualia-looper-lock: record IN downbeat ok');
+}
+
+// The cycle a take's loop next wraps on — where the rig voice and Strudel's
+// playback of the same take hand over.
+{
+  assert.equal(nextLoopBoundary(4.65, 2, 2), 6, 'take anchored at 2, 2 long: wraps at 4, 6, 8…');
+  assert.equal(nextLoopBoundary(6, 2, 2), 6, 'exactly on a boundary');
+  assert.equal(nextLoopBoundary(6.01, 2, 2), 8, 'just past → the next');
+  assert.equal(nextLoopBoundary(5.9, 2, 2, 0.25), 8, 'too close for the lead → skip to the next pass');
+  assert.equal(nextLoopBoundary(5.7, 2, 2, 0.25), 6, 'far enough → this one');
+  assert.equal(nextLoopBoundary(10.2, 9, 4), 13, 'anchor off the phrase grid (snap: 1): 9, 13, 17…');
+  assert.equal(nextLoopBoundary(1.5, 9, 4), 5, 'before the anchor (Strudel restarted): still ≡ anchor mod length');
+  assert.equal(nextLoopBoundary(0, 0, 4), 0, 'cold start, no -0');
+  assert.ok(Object.is(nextLoopBoundary(0, 0, 4), 0));
+  assert.equal(nextLoopBoundary(3.2, null, 0), 4, 'missing anchor / bad length fall back to 0 / 1');
+  console.log('check-qualia-looper-lock: loop boundary ok');
 }

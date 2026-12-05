@@ -59,6 +59,7 @@ stack(
 | `qphase(pat)` | Step the quale's phase per event (value = direction ±1). Claims **auto-phase**. |
 | `qglitch(name, pat)` | Set a glitch post's mode per event (`ascii/mosh/edge/stitch/voxel/negative` × `off/on/blip/flip`). |
 | `qtext(pat)` | Write the **Text** quale's text per event (the text video-synth — pair with `quale("text")`). Underscores render as spaces: `qtext("<VOID one_more_time>")`. |
+| `qloop(pat)` | Rig looper transport on the beat: `play` (or `1`/`on`) starts every rig loop — each on its own next snap boundary, like the rig's ▶ — and `stop` (`0`/`off`) stops them all. `qloop("<play ~ ~ stop>").slow(4)`. Takes Strudel plays through `tape()` follow their own pattern. |
 | `qcall(fn, pat)` | Call `fn(value, hap)` per event — the generic escape hatch. |
 | `pat.qtrig(fn)` | **Chainable, keeps the audio**: fires `fn(value, hap)` on each event of the pattern it's chained to — `s("bd*4").qtrig(() => qualia.phase())`. |
 
@@ -204,7 +205,7 @@ s("bd*2 [~ sd] rim hh*4").bank("<metal v0metal sigmetal r0metal>")
 s("bd*2 [~ sd] rim hh*4").bank(kit.ab('metal'))
 ```
 
-### The rig looper from code — `track()`, `._wave()`, `._rigscope()`
+### The rig looper from code — `track()`, `tape()`, `._wave()`, `._rigscope()`
 
 `track(name, cycles)` declares a rig-looper track the way the rest of a buffer
 declares patterns: it says *"a take called `name`, `cycles` long, is looping"*,
@@ -242,9 +243,15 @@ stack(
   it down. OUT is exactly `cycles` later; the loop starts about half a second
   after that (the recorder keeps a short tail so the nudge can slide the take),
   already at the right phase.
-- **To re-record:** bump `take`, change the length, or delete the track in the
-  rig panel and evaluate again. `snap` and `lead` are not part of the take's
+- **To re-record:** bump `take`, change the length, or delete the track and
+  evaluate again. `snap`, `lead`, `gain` and `mute` are not part of the take's
   identity — changing them never triggers a re-take.
+- **To delete a take:** removing the line only stops it. The 🗑 on its rig row,
+  `qualia.looper.clear('a')`, or `qualia.looper.prune()` — every named track
+  the current code no longer declares — remove it for good.
+- **Level from code:** `track('a', 4, { gain: .6 })` (0–2) and `{ mute: true }`
+  set this loop's level without moving the rig's fader or mute button; drop the
+  option and it's back to the fader. (For *patterned* gain, use `tape()`.)
 - **One at a time.** The recorder is a single stream, so several new tracks in
   one evaluate record one after another (in code order), each on its own next
   downbeat.
@@ -264,13 +271,53 @@ stack(
 - **The rig input must be open to record.** A capture opens it; the first one
   on a fresh page may raise the browser's microphone prompt.
 
+#### `tape()` — a take as a Strudel sample
+
+`track()` loops a take through the **rig** (its limiter and master; it keeps
+going when Strudel stops). `tape()` declares the same take but has **Strudel**
+play it, as a sample — so everything Strudel can do to a sample works on it:
+
+```js
+stack(
+  s("bd*4, ~ sd"),
+  tape('a', 4).room(.5).delay(.3)._wave(viz()),            // record, then loop through Strudel's fx
+  // tape('a').chop(8).rev().lpf(sine.range(400, 4000).slow(8)),
+  // tape('a').gain("<1 .5 1 0>").pan(sine.slow(4)),
+  // track('a', 4), tape('a').hpf(2000).delay(.5),         // dry loop + a processed layer
+)
+s("loop_a").slice(8, "0 3 2 5 4 1 6 7").loopAt(4)          // the same take as a plain sound
+```
+
+- **Same declaration rules as `track()`** — no take → count in, record
+  `cycles`, never re-record on re-evaluate, `{ take: 2 }` to redo. `tape('a')`
+  plays an existing take.
+- **Who plays it.** A take declared by `tape()` alone is silent in the rig;
+  declared by both `track()` and `tape()`, both play. Every *named* take is
+  also registered as the sound **`loop_<name>`**, whether or not `tape()` is
+  used; `tape('a', 4)` is `s("loop_a").loopAt(4)`, shifted so each pass starts
+  on the cycles the take was recorded on (which matters with `snap: 1`).
+- **No gap after recording.** Strudel can only start a pass on a loop
+  boundary, and the take isn't finished until just after one — so the rig
+  plays it dry until the *next* boundary and stops there as Strudel's first
+  pass starts. You hear your take once clean, then processed.
+- **Switching engines lands on the boundary.** `track` → `tape`: the rig voice
+  finishes its pass, then hands over. `tape` → `track`: the rig voice starts
+  on the boundary, where the sample pass that's still ringing ends.
+- **What's different from `track()`.** It goes through Strudel's output — its
+  volume, mute and effects, not the rig's limiter and master. It stops when
+  Strudel stops. A tempo change repitches it, like any `loopAt` sample (a
+  capture is cut to exactly `cycles`, so at the recorded tempo the rate is
+  exactly 1). The rig's nudge still applies: the sample is cut from the same
+  window. It costs memory: the take is held again as a WAV, and decoded once
+  more inside Strudel.
+
 Two **inline widgets** (the same kind as `_scope` — they sit under their line;
 size them with `viz()`). Strudel's own `_scope` can't see the rig, which runs
 in its own audio context.
 
 | Widget | Shows |
 |---|---|
-| `track('a', 4)._wave(viz())` | that track: a large count-in number, the take filling in as it records, then the loop with a sweeping playhead |
+| `track('a', 4)._wave(viz())` (or `tape(…)`) | that track: a large count-in number, the take filling in as it records, then the loop with a sweeping playhead (captioned `a · tape` while Strudel is the one playing it) |
 | `s("bd")._wave(viz('tall'))` | on any other pattern: **every** looper track, one lane each — takes recorded in the rig panel included |
 | `._wave({ track: 'a' })` / `._wave({ track: 2 })` | one track by name / by rig-panel row number |
 | `._rigscope(viz())` | live oscilloscope of the rig **out**put (live signal + loops — what reaches the speakers) |
@@ -707,6 +754,8 @@ qualia.looper.capture('pad', 8)    // record a fixed-length take NOW (count-in �
                                    // → loop), replacing one of that name; {snap, lead}.
                                    // The imperative twin of track() — see above
 qualia.looper.clear('pad')         // delete a track by name (or rig-panel row number)
+qualia.looper.prune()              // delete every named track the code no longer
+                                   // declares → the names removed
 
 qualia.rig.play(); qualia.rig.stop(); qualia.rig.playing()
                                    // signal transport (header ▶) — play opens
@@ -867,7 +916,7 @@ toggles, `mixer.*`) all still exist unchanged.
   `stack(...)`; to re-assert one rhythmically, wrap it in a lane:
   `qcall(() => qualia.nextQuale(), "1").slow(16)`.
 - **What belongs in `stack(...)`:** the registered lane functions
-  (`quale`/`qset`/`qpreset`/`qphase`/`qglitch`/`qtext`/`qcall`/`qtrig`), `track()`, and
+  (`quale`/`qset`/`qpreset`/`qphase`/`qglitch`/`qtext`/`qloop`/`qcall`/`qtrig`), `track()` / `tape()`, and
   any scalar knob handed a pattern (the patterned-knobs section above) —
   those return real silent lanes.
 - **Controls chained on the enclosing stack are fine.** `stack(...).room(.5)`

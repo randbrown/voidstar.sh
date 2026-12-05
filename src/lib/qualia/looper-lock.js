@@ -71,6 +71,17 @@ export function recordInCycle(pos, grid = 1, minLead = 0) {
   return c;
 }
 
+// The next time a take's loop wraps: the first cycle ≡ anchor (mod lenCycles)
+// that is at least `minLead` cycles after `pos`. The rig voice and Strudel's
+// own playback of the same take (the `tape()` sample, which starts a pass on
+// exactly these cycles) hand over to each other here; `minLead` keeps the
+// hand-over out of the window Strudel's scheduler has already queried.
+export function nextLoopBoundary(pos, anchor = 0, lenCycles = 1, minLead = 0) {
+  const N = lenCycles > 0 ? lenCycles : 1;
+  const a = Number.isFinite(anchor) ? anchor : 0;
+  return a + Math.ceil((pos + Math.max(0, minLead) - a) / N - EPS) * N + 0;
+}
+
 // Retro grab OUT point: the NEAREST grid boundary (like stop-record), which can
 // be a little in the future when grab is pressed just before the downbeat —
 // the caller waits for it instead of dropping back a whole grid unit (which

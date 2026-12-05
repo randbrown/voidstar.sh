@@ -132,7 +132,7 @@ can't reliably load.
 
 `track('a', 4)` in the Strudel editor declares a looper track; the user-facing behaviour (what each
 evaluate does, the widgets) is in
-[`qualia-code-api.md`](qualia-code-api.md#the-rig-looper-from-code--track-_wave-_rigscope). How it's
+[`qualia-code-api.md`](qualia-code-api.md#the-rig-looper-from-code--track-tape-_wave-_rigscope). How it's
 built:
 
 - **A code track is an ordinary track with a name.** `track.code` (the name) and `track.codeSig`
@@ -148,7 +148,11 @@ built:
   `immediate: true`, so the loop drops in at its locked phase ~0.5 s after OUT instead of waiting a
   whole snap unit for the next boundary. A 40 ms main-thread poll of Strudel's cycle clock calls
   stop ~120 ms before OUT; it also cancels the take if Strudel stops or its cycle counter jumps
-  backwards (restart / sync jump), since the planned cycles no longer mean anything.
+  backwards (restart / sync jump), since the planned cycles no longer mean anything. When the
+  tempo didn't move during the take, the region is cut to **exactly** `len / cps` frames rather
+  than `OUT − IN` (two reads of two clocks that tick in 128-frame quanta — a few ms off): a
+  natural-rate loop then holds lock without re-locks, and the take plays at rate 1.000 as a
+  Strudel sample (a 6 ms error on a 2 s take is 5 cents).
 - **One recorder.** `codeBusy()` is true during a manual take, a count-in, a grab, or another
   capture; `looper-strudel.js` queues captures and feeds them one at a time. While a capture runs
   the code track is the armed track (the recorder writes to the armed track); when it ends the arm
@@ -164,6 +168,29 @@ built:
   stops a loop. Strudel's own `[eval] code updated` log is **not** used for this — its logger drops
   a message identical to the previous one within 1 s, so a quick double Ctrl-Enter would lose the
   second evaluate.
+- **Takes as Strudel sounds (`tape()`).** `looper-strudel.js` registers every named take as the
+  sound `loop_<name>`: `looper.code.exportTake` hands over the loop region (the nudge-adjusted
+  window, as views), it's encoded to a 32-bit-float WAV (`wav.js`, ~8 ms for 16 s of stereo) behind
+  a blob URL, and passed to Strudel's `samples()`. `looper.code.onChange` re-syncs on a new take,
+  a delete, a restore, a length or nudge change; a deleted take's sound is removed from `soundMap`.
+  Names `tape()` has asked for are pre-decoded with `loadBuffer` — superdough otherwise decodes on
+  the first trigger and drops it if that outlasts the scheduler's lookahead, which for a loop is a
+  whole pass of silence. `tape(name)` is a query-time wrapper around
+  `s(loop_<name>).loopAt(cycles).late(anchor mod cycles)`, so the take (and its length / anchor)
+  can arrive or change after the pattern was evaluated.
+- **Rig voice ⇄ sample hand-over.** Each declaration carries `rig` / `tape` flags (`mergeDecl`);
+  `track.tapeOnly` keeps a tape-only take out of the rig's ▶ / `playAll`. Strudel can only start a
+  pass on a loop boundary (`nextLoopBoundary` in `looper-lock.js`: cycles ≡ anchor mod length, at
+  least 0.25 cycles ahead so it's clear of what the scheduler has already queried), so switches
+  happen there: `looper.code.handover` lets the rig voice finish the pass and stops it on the
+  boundary (`looperAudio.stopVoiceIn` — a 12 ms fade scheduled on the looper's clock);
+  `playAtBoundary` starts it there. A take captured for `tape()` alone is played by the rig voice
+  until that first boundary. `looper-strudel.js` keeps a per-name *gate* — the cycle before which
+  the sample must not start a pass (∞ while its take is being recorded, then the hand-over
+  boundary) — so a chopped pattern can't play over the bridging rig voice.
+- **Code-side mix.** `track(…, { gain, mute })` sets a per-channel multiplier / mute in
+  `looper-audio.js` (`setTrackMod`) that multiplies the panel's fader × mute rather than writing to
+  them, so code never moves or persists the performer's fader.
 - **Widgets** register through the bundle's `registerWidget` / `setWidget` (the hook behind
   `_scope` / `_pianoroll`; `code-api.js` `defineWidget`). `._wave()` hosts one `looper-render.js`
   renderer per lane, fed by `looper.code.view/recordView/state`; a 4 Hz tick follows the track list

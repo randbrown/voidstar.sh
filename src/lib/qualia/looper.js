@@ -31,6 +31,7 @@ import { parseAmpModel, isFullRigGearType, calTrimFor, CAL_DEFAULT_INTERFACE_DBU
 import { loadTones, getToneById, getToneByName, addTone, updateTone, removeTone,
          downloadTone, importToneFile } from './tone-presets.js';
 import { createLooperRenderer } from './looper-render.js';
+import { nextLoopBoundary } from './looper-lock.js';
 import { traceWave, idleTrace } from './scope-draw.js';
 import * as loopStore from './looper-store.js';
 import { wirePicker, getStoredDeviceId } from './devices.js';
@@ -547,6 +548,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // Header master mute (all loops). The live input is independent (audio.js).
   let _muted = false;
   let recording = false;
+  // Listeners (looper-strudel.js) told when the set of named takes, or the
+  // audio window they're cut from, changes — see the code-tracks section.
+  const _codeListeners = new Set();
+  function notifyCode() { for (const fn of _codeListeners) { try { fn(); } catch (e) { console.warn('[qualia] looper code listener:', e); } } }
   let _everOpened = false;
 
   const looperAudio = createLooperAudio({ audio, syncStrudel });
@@ -717,6 +722,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     refreshTransport();
     refreshLooperBtn();
     setStatus(`restored ${restored.length} loop${restored.length === 1 ? '' : 's'}`);
+    notifyCode();
   }
 
   // ── transport ──────────────────────────────────────────────────────────
@@ -837,6 +843,8 @@ export function createLooper({ audio, syncStrudel } = {}) {
     t.recordedCycles = cyc;
     t.anchorCycle = Number.isFinite(res.anchorCycle) ? res.anchorCycle : null;
     t.length = cyc;
+    t.rev = (t.rev || 0) + 1;      // a new take in the same track (see takeKey)
+    notifyCode();
     renderers.get(t.id)?.invalidate();
     refreshTrackRow(t);
     refreshAddBtn();
@@ -889,7 +897,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     const wasPlaying = looperAudio.anyPlaying();
     await commitTake(t, res, 'grabbed');
     if (!wasPlaying) {
-      const others = model.tracks.filter(o => o !== t && o.buffer && !looperAudio.isVoicePlaying(o.id));
+      const others = model.tracks.filter(o => o !== t && o.buffer && !o.tapeOnly && !looperAudio.isVoicePlaying(o.id));
       for (const o of others) await looperAudio.playVoice(o, { grid: o.grid, syncOn: syncOn(), cps: currentCps(), immediate: model.immediate });
       if (others.length) { syncRenderers(); refreshTransport(); refreshLooperBtn(); setStatus(`grabbed · ${fmtLen(t.length)} cyc · looping`); }
     }
@@ -932,7 +940,9 @@ export function createLooper({ audio, syncStrudel } = {}) {
       phase: looperAudio.isVoicePlaying(t.id) ? looperAudio.getPlayhead01(t.id) : null,   // 0..1 through the loop
       cycles: t.buffer ? (t.length || t.grid) : null,
       anchorCycle: Number.isFinite(t.anchorCycle) ? t.anchorCycle : null,
-      muted: !!t.muted,
+      muted: !!t.muted || !!t.codeMute,
+      takeKey: t.buffer ? takeKey(t) : null,
+      rig: !t.tapeOnly,
       sig: t.codeSig || null,
       capturing: cap ? cap.phase : null,
       capturingSig: cap ? cap.sig : null,
@@ -942,7 +952,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // Start a fixed-length capture into the code track `name` (created on
   // demand). Resolves when it ends — { ok: true } once the take is looping,
   // else { ok: false, reason }.
-  function codeCapture(name, { cycles, snap, lead = 1, sig = null } = {}) {
+  function codeCapture(name, { cycles, snap, lead = 1, sig = null, handover = false } = {}) {
     return new Promise((resolve) => {
       const N = Math.max(1, Math.min(64, Math.round(cycles) || 0));
       if (typeof name !== 'string' || !name || !(cycles > 0)) { resolve({ ok: false, reason: 'bad arguments' }); return; }
@@ -960,7 +970,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       t.grid = S;
       const cap = _capture = {
         name, trackId: t.id, cycles: N, snap: S, lead: Math.max(0, +lead || 0), sig,
-        prevArmed: model.armedTrackId, created,
+        prevArmed: model.armedTrackId, created, handover: !!handover, handoverAt: null,
         phase: 'clock', timer: null, cycleIn: null, lastPos: null, lost: 0, stoppedOld: false, resolve,
       };
       model.armedTrackId = t.id;
@@ -1042,6 +1052,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
     t.codeSig = cap.sig;
     t.fitMode = 'once';
     await commitTake(t, res, `track ${cap.name}`, { immediate: true });
+    // Declared by tape() only: Strudel plays this take as a sample, starting
+    // on the next loop boundary. The rig voice covers the pass in between
+    // (so the take is heard right after it's recorded) and hands over there.
+    if (cap.handover) cap.handoverAt = codeHandover(cap.name);
     endCodeCapture(cap, true);
   }
   function endCodeCapture(cap, ok, reason) {
@@ -1080,12 +1094,14 @@ export function createLooper({ audio, syncStrudel } = {}) {
     refreshTransport();
     refreshLooperBtn();
     if (!ok && reason) setStatus(`track ${cap.name}: ${reason}`);
-    cap.resolve({ ok, reason: ok ? null : reason });
+    if (rebuilt) notifyCode();
+    cap.resolve({ ok, reason: ok ? null : reason, handoverAt: cap.handoverAt });
   }
   // Play a take that isn't playing (dropped in at its locked phase).
   function codePlay(ref) {
     const t = trackByRef(ref);
     if (!t || !t.buffer) return false;
+    _switches.delete(t.id);
     if (!looperAudio.isVoicePlaying(t.id)) playVoice(t, { immediate: true }).then(() => { syncRenderers(); setStatus(strudelLive() ? 'looping · locked' : 'looping'); });
     return true;
   }
@@ -1094,12 +1110,98 @@ export function createLooper({ audio, syncStrudel } = {}) {
     if (_capture && _capture.name === ref) endCodeCapture(_capture, false, 'released');
     const t = trackByRef(ref);
     if (!t) return false;
+    _switches.delete(t.id);
     looperAudio.stopVoice(t.id);
     syncRenderers();
     refreshTransport();
     refreshLooperBtn();
     return true;
   }
+
+  // ── rig voice ⇄ Strudel sample hand-over ──
+  // A take can also be played by Strudel itself (looper-strudel.js registers
+  // named takes as sounds; `tape('a')` plays one, starting a pass on every
+  // loop boundary). Switching a take between the rig voice and that sample
+  // happens ON a boundary, so nothing is cut mid-pass and nothing doubles:
+  //   handover       — the rig voice keeps playing and stops (short fade) on
+  //                    the next boundary, where the sample's next pass starts
+  //   playAtBoundary — the rig voice starts on the next boundary, where the
+  //                    sample pass that's still ringing ends
+  const HANDOVER_LEAD = 0.25;      // cycles: clear of the window Strudel has already scheduled
+  const _switches = new Map();     // trackId → { type: 'stop' | 'play', cycle }
+  let _switchTimer = null;
+  const takeCycles = (t) => t.length || t.recordedCycles || t.grid || 1;
+  function scheduleSwitch(t, type) {
+    const info = strudelClock();
+    if (!info) return null;
+    const cycle = nextLoopBoundary(info.pos, t.anchorCycle, takeCycles(t), HANDOVER_LEAD);
+    _switches.set(t.id, { type, cycle });
+    if (!_switchTimer) _switchTimer = setInterval(tickSwitches, 30);
+    return cycle;
+  }
+  function tickSwitches() {
+    const info = strudelClock();
+    for (const [id, sw] of _switches) {
+      const t = getTrack(id);
+      if (!t || !t.buffer) { _switches.delete(id); continue; }
+      if (!info) continue;                       // Strudel stopped: hold (a bridging loop keeps looping)
+      const N = takeCycles(t);
+      // The cycle counter restarted under us: aim at the next boundary again.
+      if (info.pos < sw.cycle - N - 1) sw.cycle = nextLoopBoundary(info.pos, t.anchorCycle, N, HANDOVER_LEAD);
+      const remaining = (sw.cycle - info.pos) / info.cps;
+      if (sw.type === 'stop' && remaining <= 0.12) {
+        _switches.delete(id);
+        const wait = Math.max(0, remaining);
+        looperAudio.stopVoiceIn(id, wait);
+        setTimeout(() => { syncRenderers(); refreshTransport(); refreshLooperBtn(); }, (wait + 0.1) * 1000);
+      } else if (sw.type === 'play' && remaining <= 0.085) {
+        _switches.delete(id);                    // playVoice's own lookahead lands it on the boundary
+        if (!t.tapeOnly) playVoice(t, { immediate: true }).then(syncRenderers);
+      }
+    }
+    if (!_switches.size && _switchTimer) { clearInterval(_switchTimer); _switchTimer = null; }
+  }
+  // → the boundary cycle the rig voice will stop on, or null when it isn't
+  // (or can't be) bridging — then the voice, if any, has been stopped now.
+  function codeHandover(ref) {
+    const t = trackByRef(ref);
+    if (!t || !t.buffer) return null;
+    if (!looperAudio.isVoicePlaying(t.id)) { _switches.delete(t.id); return null; }
+    const cycle = syncOn() ? scheduleSwitch(t, 'stop') : null;
+    if (cycle == null) codeRelease(ref);         // free-running / no clock: no boundary to wait for
+    return cycle;
+  }
+  function codePlayAtBoundary(ref) {
+    const t = trackByRef(ref);
+    if (!t || !t.buffer) return null;
+    if (looperAudio.isVoicePlaying(t.id)) { _switches.delete(t.id); return null; }
+    const cycle = syncOn() ? scheduleSwitch(t, 'play') : null;
+    if (cycle == null) codePlay(ref);
+    return cycle;
+  }
+  // Which engine plays this take + the code-side mix (track(…, { gain, mute })).
+  function codeSetMode(ref, { rig = true, gain = 1, mute = false } = {}) {
+    const t = trackByRef(ref);
+    if (!t) return false;
+    t.tapeOnly = !rig;
+    t.codeGain = Number.isFinite(+gain) ? Math.max(0, Math.min(2, +gain)) : 1;
+    t.codeMute = !!mute;
+    looperAudio.setTrackMod(t.id, { gain: t.codeGain, mute: t.codeMute });
+    return true;
+  }
+  // The loop region as PCM (views, not copies) for registering the take as a
+  // Strudel sound, with what's needed to play it in phase: its length in
+  // cycles and the Strudel cycle its head was recorded on.
+  const takeKey = (t) => `${t.id}:${t.rev || 0}:${looperAudio.getOffsetFrames(t)}:${t.regionFrames}`;
+  function codeExportTake(ref) {
+    const t = trackByRef(ref);
+    if (!t || !t.buffer) return null;
+    const start = looperAudio.getOffsetFrames(t);
+    const channels = [];
+    for (let c = 0; c < t.buffer.numberOfChannels; c++) channels.push(t.buffer.getChannelData(c).subarray(start, start + t.regionFrames));
+    return { key: takeKey(t), channels, sampleRate: t.sampleRate || t.buffer.sampleRate };
+  }
+
   function codeClear(ref) {
     const t = trackByRef(ref);
     if (!t) return false;
@@ -1188,7 +1290,9 @@ export function createLooper({ audio, syncStrudel } = {}) {
 
   // ▶ — play every recorded track, locked to the same boundary.
   async function playAll() {
-    const withAudio = model.tracks.filter(t => t.buffer);
+    // Not the takes Strudel is playing itself (tape('a') without track('a')) —
+    // the rig voice on top would double them.
+    const withAudio = model.tracks.filter(t => t.buffer && !t.tapeOnly);
     if (!withAudio.length) return;
     for (const t of withAudio) {
       await looperAudio.playVoice(t, { grid: t.grid, syncOn: syncOn(), cps: currentCps(), immediate: model.immediate });
@@ -1222,6 +1326,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     refreshTrackRow(t);
     if (looperAudio.isVoicePlaying(id)) playVoice(t);
     persistSoon(id);
+    notifyCode();
   }
   function setTrackVolume(id, v) {
     const t = getTrack(id);
@@ -1292,6 +1397,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     refreshTransport();
     refreshLooperBtn();
     setStatus('deleted');
+    notifyCode();
   }
   function clearAll() {
     looperAudio.removeAll();
@@ -1305,6 +1411,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     refreshTransport();
     refreshLooperBtn();
     setStatus('cleared');
+    notifyCode();
   }
   function addTrack() {
     const t = makeTrack();
@@ -1542,7 +1649,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
     looperAudio.setOffsetMs(model.offsetMs);
     lsSet(OFFSET_KEY, model.offsetMs);
     for (const t of model.tracks) renderers.get(t.id)?.invalidate();
-    if (looperAudio.anyPlaying()) playAll();   // re-lock with the new window
+    // Re-lock the voices that are playing with the new window (not playAll:
+    // a code track stopped by its declaration should stay stopped).
+    for (const t of model.tracks) if (looperAudio.isVoicePlaying(t.id)) playVoice(t);
+    notifyCode();                              // the Strudel samples are cut from the same window
   }
   function setCps(v) {
     const c = parseFloat(v);
@@ -5622,6 +5732,12 @@ export function createLooper({ audio, syncStrudel } = {}) {
       play: codePlay,
       release: codeRelease,
       clear: codeClear,
+      handover: codeHandover,
+      playAtBoundary: codePlayAtBoundary,
+      setMode: codeSetMode,
+      exportTake: codeExportTake,
+      clock: strudelClock,
+      onChange: (fn) => { _codeListeners.add(fn); return () => _codeListeners.delete(fn); },
       view: codeView,
       recordView: codeRecordView,
       state: codeState,
