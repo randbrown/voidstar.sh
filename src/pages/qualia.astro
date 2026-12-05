@@ -3040,7 +3040,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       background: rgba(244, 114, 182, 0.14);
     }
     #btn-looper-play.playing { color: var(--pink); border-color: var(--pink); }
-    #btn-looper-close, #btn-looper-delete {
+    #btn-looper-close, #btn-looper-delete, #btn-looper-undo {
       padding: 0.1rem 0.55rem; font-size: 0.95rem; line-height: 1;
     }
     #btn-looper-delete:disabled, #btn-looper-play:disabled, #btn-looper-stop:disabled {
@@ -5132,6 +5132,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       <button class="ctrl-btn panel-mute-btn" id="btn-looper-mute" title="Mute loop output (keeps looping in time)">live</button>
       <input type="range" class="panel-gain-slider" id="looper-gain" min="0" max="1" step="0.01" value="0.9" title="Loop output level (0–1×)" />
       <button class="ctrl-btn" id="btn-looper-sync"   title="Realign all loops to the next cycle boundary" style="display:none">⟲</button>
+      <button class="ctrl-btn" id="btn-looper-undo" title="Undo clear" style="display:none">↶</button>
       <button class="ctrl-btn" id="btn-looper-delete" title="Clear all loops">🗑</button>
     </div>
     <div id="looper-props"></div>
