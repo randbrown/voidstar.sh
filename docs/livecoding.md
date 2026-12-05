@@ -27,7 +27,12 @@ tabs and header extras hide, the frame goes transparent, the code floats over th
 **fullscreen editor** (⛶ or `⇧X`; `Esc` or `⇧X` exits). Fullscreen pins the panel to the viewport
 edges — geometry only, chrome stays — while clearing the **live topbar band** (`--topbar-h` tracks
 the wrapped height) so the transport menu stays reachable; the bottom runs to the screen edge, and
-**zen (`Z`) hides the HUD and hands fullscreen the true edge-to-edge canvas**. The **pad** slider insets every edge
+**zen (`Z`) hides the HUD and hands fullscreen the true edge-to-edge canvas**. A fullscreen editor is
+the **backdrop** of the workspace, not the front window: it sits at z16, under the camera preview,
+every other floating panel (rig / mix / seq / vox / deck) and the lower HUD, and click-to-front
+doesn't lift it — so going fullscreen never buries a window you have open. The crawler's
+on-top-of-the-code canvas follows the panel's layer, so it still climbs over the code while the
+editor is unfocused (and stays under those windows). The **pad** slider insets every edge
 (persisted, 0–64 px) for screen-protector cutoffs; CSS `max()`es the pad against
 `env(safe-area-inset-*)` so notches still win. Drag/resize suspend while fullscreen and the
 pre-fullscreen geometry returns on exit. Ghost + fullscreen compose: bare code over full-bleed

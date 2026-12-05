@@ -69,23 +69,23 @@ Strudel's inline widgets (`_scope`, `_pianoroll`, `_punchcard`, `_spectrum`,
 `_spiral`, `_pitchwheel`) default to a 500×60 strip or a 200–275px square.
 `viz()` returns an options object sized to where the widgets live instead: the
 full width of the Strudel editor panel (minus its gutter and padding, so the
-canvas never overflows into a horizontal scrollbar), 1/7 of the window height.
+canvas never overflows into a horizontal scrollbar), 1/10 of the window height.
 With no editor mounted it falls back to the window width. It's a bare global and also `qualia.viz`.
 Implementation: [`src/lib/qualia/viz-opts.js`](../src/lib/qualia/viz-opts.js),
 checked by `scripts/check-qualia-viz.mjs`.
 
 ```js
 stack(
-  s("bd*4, ~ hh").color("cyan")._scope(viz()),            // panel width, 1/7 high
+  s("bd*4, ~ hh").color("cyan")._scope(viz()),            // panel width, 1/10 high
   note("c3 eb3 g3").s("sawtooth")._pianoroll(viz('tall')), // 1/4 high
-  s("~ sd")._scope(viz.thin({ thickness: 2, smear: .6 })), // 1/14 high, phosphor trail
+  s("~ sd")._scope(viz.thin({ thickness: 2, smear: .6 })), // 1/20 high, phosphor trail
 )
 ```
 
 | Call | Height |
 |---|---|
-| `viz()` / `viz('band')` | 1/7 of the window (default) |
-| `viz('thin')` · `'tall'` · `'third'` · `'half'` · `'full'` | 1/14 · 1/4 · 1/3 · 1/2 · all of it |
+| `viz()` / `viz('band')` | 1/10 of the window (default) |
+| `viz('thin')` · `'tall'` · `'third'` · `'half'` · `'full'` | 1/20 · 1/4 · 1/3 · 1/2 · all of it |
 | `viz(.2)` | a fraction of the window height (≤ 1) |
 | `viz(120)` | pixels (> 1) |
 | `viz('tall', {…})` / `viz({ height, … })` | merge extra widget options |
@@ -328,10 +328,17 @@ use **`aether`** — a stage name for Strudel's `silence` (the empty pattern: no
 sound, changes nothing), on its own line or inside `stack(...)`:
 `aether._rigscope(viz())`, `aether._wave(viz('tall'))`.
 
+Both widgets **zoom to fit**, because an instrument-level signal sits far
+below full scale and would be a hairline in a thin strip: each `._wave()` lane
+is scaled so its take's loudest peak fills the lane (up to 40×, so a silent
+take stays flat), and `._rigscope()` follows the signal's recent peak (instant
+attack, ~1.5 s release). They show shape, not level — for level, use the rig
+panel's own lanes and scopes, which stay true-scale.
+
 `_rigscope` options: `color` (any CSS colour — `palette.accent` works),
-`thickness` (px, default 2), `scale` (vertical zoom), `smear` (0–0.98 fading
-trail), `align: false` (don't lock to a zero crossing). The trace turns pink
-on clipping. Widgets idle when scrolled out of view or when the panel is
+`thickness` (px, default 2), `scale` (extra vertical zoom on top), `auto:
+false` (true scale, no auto-zoom), `smear` (0–0.98 fading trail), `align:
+false` (don't lock to a zero crossing). The trace turns pink on clipping. Widgets idle when scrolled out of view or when the panel is
 hidden, and are disposed when their line leaves the code.
 
 ### Microtonal tuning helpers — 31-TET and beyond

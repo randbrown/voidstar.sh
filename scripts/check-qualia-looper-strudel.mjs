@@ -4,8 +4,9 @@
 
 import {
   unpattern, normalizeDecl, mergeDecl, planActions, stateLabel, countInNumber, risingCrossing,
-  soundName, tapeOffset,
+  soundName, tapeOffset, followPeak, scopeZoom,
 } from '../src/lib/qualia/looper-strudel.js';
+import { normalizeZoom } from '../src/lib/qualia/looper-render.js';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -133,6 +134,22 @@ const x = risingCrossing(wave, 32);
 check('finds the first rising zero crossing', x > 0 && wave[x - 1] < 128 && wave[x] >= 128, String(x));
 check('flat buffer → 0', risingCrossing(new Uint8Array(64).fill(128), 32) === 0);
 check('respects the search limit', risingCrossing(wave, 2) === 0);
+
+const fwave = Float32Array.from(wave, (b) => (b - 128) / 128);
+check('same crossing on float data (zero = 0)', risingCrossing(fwave, 32, 0) === x);
+
+section('zoom — waveforms fill their strip');
+const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
+check('lane: a take peaking at 0.1 is drawn 10× (fills the lane)', near(normalizeZoom(0.1), 10));
+check('lane: full-scale take is drawn at 1×', normalizeZoom(1) === 1 && normalizeZoom(1.4) === 1);
+check('lane: capped at 40× — silence stays flat', normalizeZoom(0) === 40 && normalizeZoom(0.001) === 40 && normalizeZoom(NaN) === 40);
+check('lane: while recording the floor is higher (10× at most)', normalizeZoom(0.01, 0.1) === 10 && near(normalizeZoom(0.5, 0.1), 2));
+check('scope: follower jumps to a louder peak at once', followPeak(0.1, 0.6, 0.016) === 0.6);
+check('scope: …and lets go slowly (≈ 37 % after the release time)', near(followPeak(0.6, 0, 1.5), 0.6 / Math.E, 1e-9));
+check('scope: one quiet frame barely moves it', followPeak(0.6, 0.05, 0.016) > 0.59);
+check('scope: no time passed → holds', followPeak(0.4, 0.1, 0) === 0.4);
+check('scope: zoom fills the strip for a quiet signal', near(scopeZoom(0.05), 20) && scopeZoom(1) === 1);
+check('scope: capped at 40× for silence', scopeZoom(0) === 40 && scopeZoom(1e-6) === 40);
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

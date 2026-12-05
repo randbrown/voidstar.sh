@@ -249,7 +249,7 @@ export function installCodeApi(deps) {
   const api = {
     // — Strudel widget sizing —
     /** Options for _scope/_pianoroll/_punchcard/_spectrum/…: the Strudel
-     *  editor panel's width, 1/7 of the window height. viz('tall') / viz(.25) / viz(120) pick the
+     *  editor panel's width, 1/10 of the window height. viz('tall') / viz(.25) / viz(120) pick the
      *  height; viz({…}) merges extra widget options. Also a bare global `viz`. */
     viz: makeViz(() => ({
       width: editorPanelWidth(),

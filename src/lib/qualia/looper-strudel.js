@@ -187,11 +187,30 @@ export function countInNumber(st) {
   return (st && st.state === 'count' && st.toInCycles > 0) ? String(Math.ceil(st.toInCycles - 1e-6)) : '';
 }
 
-/** First rising zero crossing of a byte time-domain buffer in [0, limit), so
- *  successive scope frames start at the same point of the wave. 0 if none. */
-export function risingCrossing(buf, limit) {
-  for (let i = 1; i < limit; i++) if (buf[i - 1] < 128 && buf[i] >= 128) return i;
+/** First rising zero crossing of a time-domain buffer in [0, limit), so
+ *  successive scope frames start at the same point of the wave. 0 if none.
+ *  `zero` is the buffer's centre value: 128 for byte data, 0 for float. */
+export function risingCrossing(buf, limit, zero = 128) {
+  for (let i = 1; i < limit; i++) if (buf[i - 1] < zero && buf[i] >= zero) return i;
   return 0;
+}
+
+/**
+ * The scope's auto-zoom: a peak follower with an instant attack and a slow
+ * release, so the trace fills the strip whether the rig is whispering or
+ * loud, without pumping on every note. → the new follower value.
+ * @param prev  follower value last frame
+ * @param peak  this frame's peak |sample|
+ * @param dtSec seconds since last frame
+ */
+export function followPeak(prev, peak, dtSec, releaseSec = 1.5) {
+  const held = prev * Math.exp(-Math.max(0, dtSec) / releaseSec);
+  return peak > held ? peak : held;
+}
+/** Zoom for a follower value: fill the strip, but never more than `max`× —
+ *  silence stays a flat line rather than a strip full of noise floor. */
+export function scopeZoom(follower, max = 40) {
+  return 1 / Math.max(1 / max, Math.min(1, follower > 0 ? follower : 0));
 }
 
 // ── install ────────────────────────────────────────────────────────────────
@@ -530,6 +549,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
           return label;
         },
         emptyText: () => (ref == null ? 'no loops yet — track(\'a\', 4) or ● in the rig' : ''),
+        normalize: true,           // zoom each take to fill its lane (it's a thin strip)
       });
       w.lanes.push({ ref, renderer, live: false });
     }
@@ -588,21 +608,27 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     const an = looper.getScopeAnalyser?.(cfg.source);
     if (!an) { idleTrace(g2d, W, mid); return; }
     const n = an.fftSize;
-    if (!sc.buf || sc.buf.length !== n) sc.buf = new Uint8Array(n);
+    // Float data: at 8 bits a quiet signal is a handful of steps, which the
+    // auto-zoom would turn into a staircase.
+    if (!sc.buf || sc.buf.length !== n) sc.buf = new Float32Array(n);
     const buf = sc.buf;
-    an.getByteTimeDomainData(buf);
+    an.getFloatTimeDomainData(buf);
     // Draw half the window, starting on a rising crossing found in the other
     // half, so a steady note stands still.
     const span = n >> 1;
-    const from = cfg.align ? risingCrossing(buf, n - span) : 0;
-    const k = mid * 0.92 * cfg.scale;
+    const from = cfg.align ? risingCrossing(buf, n - span, 0) : 0;
     let peak = 0;
+    for (let i = 0; i < span; i++) { const v = buf[from + i]; const a = v < 0 ? -v : v; if (a > peak) peak = a; }
+    // Auto-zoom (cfg.auto, on by default): instrument level sits far below
+    // full scale, which at true scale is a near-flat line in a thin strip.
+    const now = performance.now();
+    sc.follow = followPeak(sc.follow || 0, peak, sc.lastT ? (now - sc.lastT) / 1000 : 0);
+    sc.lastT = now;
+    const k = mid * 0.9 * cfg.scale * (cfg.auto ? scopeZoom(sc.follow) : 1);
     g2d.beginPath();
     for (let i = 0; i < span; i++) {
-      const v = (buf[from + i] - 128) / 128;
-      const a = v < 0 ? -v : v; if (a > peak) peak = a;
       const x = (i / (span - 1)) * W;
-      let y = mid - v * k;
+      let y = mid - buf[from + i] * k;
       if (y < 0) y = 0; else if (y > H) y = H;
       if (i === 0) g2d.moveTo(x, y); else g2d.lineTo(x, y);
     }
@@ -637,7 +663,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     if (!sc) {
       const canvas = document.createElement('canvas');
       canvas.className = 'qualia-rigscope-widget';
-      sc = { canvas, g2d: canvas.getContext('2d'), cfg: null, raf: 0, timer: null, buf: null, gen, dead: false };
+      sc = { canvas, g2d: canvas.getContext('2d'), cfg: null, raf: 0, timer: null, buf: null, follow: 0, lastT: 0, gen, dead: false };
       scopes.set(id, sc);
     }
     const color = unpattern(o.color);
@@ -648,6 +674,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       scale: num(o.scale, 1, 0.05, 20),
       smear: num(o.smear, 0, 0, 0.98),
       align: o.align === undefined ? true : !!o.align,
+      auto: o.auto === undefined ? true : !!o.auto,
     };
     const cw = Math.round(width * pixelRatio), ch = Math.round(height * pixelRatio);
     if (sc.canvas.width !== cw || sc.canvas.height !== ch) { sc.canvas.width = cw; sc.canvas.height = ch; }

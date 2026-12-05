@@ -21,12 +21,24 @@
 // returns a short caption drawn top-left every frame (track name + state) —
 // or `{ text, big }`, where `big` is drawn large in the middle of the canvas
 // (the count-in number, legible from playing distance) — and `emptyText`
-// replaces the "no loop yet" hint.
+// replaces the "no loop yet" hint. `normalize` zooms the waveform so the
+// take's loudest peak fills the lane: an instrument-level take peaks well
+// under full scale, which at true scale is a hairline in a thin strip. The
+// rig panel leaves it off (true scale reads as level there).
 
-export function createLooperRenderer({ canvas, getView, getRecordView, getLabel = null, emptyText = 'no loop yet — click ● to record' }) {
+// Zoom for a normalized lane: bring `peak` up to full lane height, but no
+// further than MAX_ZOOM — a silent take stays a flat line, not blown-up hiss.
+const MAX_ZOOM = 40;
+export function normalizeZoom(peak, floor = 1 / MAX_ZOOM) {
+  return 1 / Math.max(floor, Math.min(1, peak > 0 ? peak : 0));
+}
+
+export function createLooperRenderer({ canvas, getView, getRecordView, getLabel = null, emptyText = 'no loop yet — click ● to record', normalize = false }) {
   const ctx2d = canvas.getContext('2d');
   let peaks = null, peaksKey = '';
   let rafId = null, dpr = 1;
+  // Live (recording) peak, tracked incrementally over the bins as they arrive.
+  let livePeak = 0, liveSeen = 0;
 
   function resize() {
     dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -54,7 +66,9 @@ export function createLooperRenderer({ canvas, getView, getRecordView, getLabel 
       if (e <= s) { lo = 0; hi = 0; }
       min[i] = lo; max[i] = hi;
     }
-    peaks = { min, max, buffer }; peaksKey = key;
+    let peak = 0;
+    for (let i = 0; i < bins; i++) { if (max[i] > peak) peak = max[i]; if (-min[i] > peak) peak = -min[i]; }
+    peaks = { min, max, buffer, peak }; peaksKey = key;
     return peaks;
   }
 
@@ -107,11 +121,12 @@ export function createLooperRenderer({ canvas, getView, getRecordView, getLabel 
     const laneH = H / lanes;
     const P = ensurePeaks(view.buffer, view.startFrame, view.endFrame);
     const cols = Math.max(1, Math.round(W));
+    const zoom = normalize ? normalizeZoom(P.peak) : 1;
 
     for (let L = 0; L < lanes; L++) {
       const a = Math.min(1, (L * grid) / length);
       const b = Math.min(1, ((L + 1) * grid) / length);
-      const y0 = L * laneH, mid = y0 + laneH * 0.5, amp = laneH * 0.45;
+      const y0 = L * laneH, mid = y0 + laneH * 0.5, amp = laneH * 0.45 * zoom;
       laneBg(L, laneH, W);
       if (b <= a) continue;
       ctx2d.strokeStyle = (L % 2) ? 'rgba(34,211,238,0.85)' : 'rgba(139,92,246,0.85)';
@@ -138,6 +153,19 @@ export function createLooperRenderer({ canvas, getView, getRecordView, getLabel 
     const lanes = Math.max(1, Math.ceil((head + 1e-3) / grid));
     const laneH = H / lanes;
     for (let L = 0; L < lanes; L++) laneBg(L, laneH, W);
+    // Normalized: zoom to the loudest peak so far. The floor is higher than
+    // for a finished take (0.1 → at most 10×), so the input's noise floor
+    // before the first note isn't drawn as a full-height band.
+    let zoom = 1;
+    if (normalize) {
+      if (rv.bins < liveSeen) { livePeak = 0; liveSeen = 0; }      // a new take started
+      for (let i = liveSeen; i < rv.bins; i++) {
+        if (rv.max[i] > livePeak) livePeak = rv.max[i];
+        if (-rv.min[i] > livePeak) livePeak = -rv.min[i];
+      }
+      liveSeen = rv.bins;
+      zoom = normalizeZoom(livePeak, 0.1);
+    }
 
     // Draw each peak bin at/after the musical IN at its lane+x.
     for (let i = rv.inBin; i < rv.bins; i++) {
@@ -145,7 +173,7 @@ export function createLooperRenderer({ canvas, getView, getRecordView, getLabel 
       if (cycle < 0 || cycle > lanes * grid) continue;
       const L = Math.min(lanes - 1, Math.floor(cycle / grid));
       const x = Math.round(((cycle - L * grid) / grid) * W) + 0.5;
-      const y0 = L * laneH, mid = y0 + laneH * 0.5, amp = laneH * 0.45;
+      const y0 = L * laneH, mid = y0 + laneH * 0.5, amp = laneH * 0.45 * zoom;
       ctx2d.strokeStyle = (L % 2) ? 'rgba(34,211,238,0.7)' : 'rgba(139,92,246,0.7)';
       ctx2d.beginPath();
       ctx2d.moveTo(x, mid - rv.max[i] * amp);

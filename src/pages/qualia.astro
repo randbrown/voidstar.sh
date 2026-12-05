@@ -1420,8 +1420,8 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
        edge-to-edge canvas (the :has() override below). The bottom runs to
        the screen edge — reserving the lower HUD's band left a permanent gap
        that read as "fullscreen never reaches the bottom" — and the HUD (card
-       stack + tab bar) is lifted OVER the fullscreen panel instead, by the
-       rule after this one. */
+       stack + tab bar), like every other floating window, simply sits OVER
+       the fullscreen panel (see its z-index below). */
     #strudel-panel.fs {
       left:   max(var(--strudel-fs-pad, 0px), env(safe-area-inset-left))   !important;
       top:    max(var(--strudel-fs-pad, 0px), env(safe-area-inset-top), var(--topbar-h, 0px)) !important;
@@ -1432,24 +1432,25 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       min-width: 0; min-height: 0;
       transform: none !important;
       border-radius: 0;
-      /* Above the topbar (20) and api-echo (22) — fullscreen means the whole
-         screen, and a topbar overlaying the header would swallow the very
-         clicks (⛶/◌/×) that exit the mode. Still under the recording pill
-         (25, pointer-events:none), zen handle, quick menu and modals.
-         !important like the geometry: click-to-front writes an INLINE
-         z-index (19) on the touched panel. */
-      z-index: 24 !important;
+      /* Fullscreen is the BACKDROP of the workspace, not the front window:
+         z16 puts it under everything that floats — the camera preview (17),
+         the other panels (rig / mix / seq / vox / deck: 18, 19 when touched)
+         and the lower HUD + topbar (20) — so going fullscreen never buries a
+         window you have open. Still above the stage and the fade scrim (15).
+         It needn't beat the topbar: the top edge clears that band above, and
+         zen takes the topbar away. !important like the geometry: click-to-
+         front writes an INLINE z-index (19) on the touched panel, and a
+         click in the code must not lift this over the rig. The crawler's
+         "on top of the editor" canvas follows this panel's computed z
+         (crawler-code.js), so it stays just above the code — and under the
+         other windows — while the editor isn't focused. */
+      z-index: 16 !important;
     }
-    /* The lower HUD keeps its standing rule in fullscreen: it always stacks
-       above the floating editors (see #panel-stack), so the cards and their
-       tabs stay readable and clickable instead of sitting under the code.
-       Fullscreen's z24 is there to beat the topbar band and other panels,
-       not the HUD — raise the HUD past it while a panel is fullscreen. Not
-       in zen: there the stack is only faded out (opacity 0, still hit-
-       testable), and over the editor it would swallow clicks in the code's
-       lower-left corner — total immersion (⇧X + Z) keeps the old order. */
-    body:not(:has(#topbar.zen)):has(#strudel-panel.fs) #panel-stack,
-    body:not(:has(#topbar.zen)):has(#strudel-panel.fs) #panel-tabs { z-index: 25; }
+    /* Zen only FADES the card stack (inline opacity 0 — page-init setZen), so
+       it stayed hit-testable; over a fullscreen editor that now sits beneath
+       it, the invisible cards would swallow clicks in the code's lower-left
+       corner. Faded out means out of the way. */
+    body:has(#topbar.zen) #panel-stack { pointer-events: none; }
     /* Zen reclaims the top band too: the topbar hides by transform (its
        layout height — and so --topbar-h — never changes), so key off the
        .zen class instead. ⇧X + Z = total immersion. */
