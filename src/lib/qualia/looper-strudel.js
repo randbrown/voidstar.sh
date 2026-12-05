@@ -383,17 +383,31 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     });
   }
 
+  // Which track a pattern belongs to, for ._wave(). The pattern track() /
+  // tape() returned is remembered directly, but a chained call —
+  // tape('a', 4).gain(1).pan("<0 1>")._wave() — hands the widget a NEW
+  // pattern wrapped around it. So both are built on a query function that,
+  // while a probe is open, reports its name: querying whatever pattern the
+  // widget was given reaches it through any chain of transforms, whether or
+  // not it has anything to play yet.
+  let probe = null;
+  const named = (name, inner) => {
+    const pat = new g.Pattern((state) => {
+      if (probe) { probe.push(name); return []; }   // a lookup, not playback: no haps, no side effects
+      return inner(state);
+    });
+    trackOf.set(pat, name);
+    return pat;
+  };
+
   const noop = () => {};
   defineFn('track', (name, cycles, opts) => {
     const d = normalizeDecl(name, cycles, opts);
     if (d.error) { console.warn(`[qualia] ${d.error}`); return g.silence; }
     pending.set(d.name, mergeDecl(pending.get(d.name), d, 'rig'));
-    // A silent lane, so track() sits in a stack() and takes widgets. The name
-    // rides in the hap context, which survives chained transforms.
-    let pat = g.pure(d.name).onTrigger(noop, true);
-    try { pat = pat.withContext((c) => ({ ...c, qtrack: d.name })); } catch {}
-    trackOf.set(pat, d.name);
-    return pat;
+    // A silent lane, so track() sits in a stack() and takes widgets.
+    const lane = g.pure(d.name).onTrigger(noop, true);
+    return named(d.name, (state) => lane.query(state));
   });
 
   // tape(name, cycles?) — the take as a SOUNDING Strudel pattern.
@@ -408,7 +422,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     const have = smp.get(d.name);
     if (have) preload(have);
     let inner = null, innerKey = '';
-    const pat = new g.Pattern((state) => {
+    return named(d.name, (state) => {
       const e = smp.get(d.name);
       if (!e || !e.ready) return [];
       const t = code.info(d.name);
@@ -433,8 +447,6 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       }
       return haps;
     });
-    trackOf.set(pat, d.name);
-    return pat;
   });
   // Is Strudel (rather than the rig voice) playing this take right now?
   function tapeLive(name, pos) {
@@ -447,10 +459,12 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
   function trackNameOf(pat) {
     const direct = trackOf.get(pat);
     if (direct) return direct;
-    try {
-      for (const hap of pat.queryArc(0, 1)) if (hap.context?.qtrack) return hap.context.qtrack;
-    } catch {}
-    return null;
+    const seen = probe = [];
+    try { pat.queryArc(0, 1); } catch {} finally { probe = null; }
+    // One track under the chain → that one. None (a plain pattern), or
+    // several (a stack of tracks) → the widget shows every looper track.
+    const names = [...new Set(seen)];
+    return names.length === 1 ? names[0] : null;
   }
 
   // ── widgets ──
