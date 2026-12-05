@@ -585,6 +585,8 @@ export function createLooper({ audio, syncStrudel } = {}) {
       volume: 0.5,                                  // Ditto-centre default
       muted: false,
       preservePitch: false,                         // varispeed by default (only used in "fit")
+      code: null,                                   // name given by Strudel's track('name', …), else null
+      codeSig: null,                                // the declaration the take was captured for (re-take when it changes)
     };
   }
   function getTrack(id) { return model.tracks.find(t => t.id === id) || null; }
@@ -641,6 +643,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       loopStartBase: t.loopStartBase, naturalSeconds: t.naturalSeconds,
       recordedCycles: t.recordedCycles, anchorCycle: t.anchorCycle ?? null,
       grid: t.grid, length: t.length, fitMode: t.fitMode, volume: t.volume, muted: t.muted, preservePitch: t.preservePitch,
+      code: t.code || null, codeSig: t.codeSig || null,
     };
   }
   function onPersistErr(e) {
@@ -700,6 +703,8 @@ export function createLooper({ audio, syncStrudel } = {}) {
         volume: clamp01(r.volume == null ? 0.5 : r.volume),
         muted: !!r.muted,
         preservePitch: !!r.preservePitch,
+        code: typeof r.code === 'string' && r.code ? r.code : null,
+        codeSig: typeof r.codeSig === 'string' ? r.codeSig : null,
       });
     }
     if (!restored.length) return;
@@ -737,7 +742,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   }
 
   async function startRecording() {
-    if (recording) return;
+    if (recording || _capture) return;
     if (cancelArming('record cancelled')) return;
     const { delay, transient } = freeRunArming();
     if (delay > 0) {
@@ -800,6 +805,9 @@ export function createLooper({ audio, syncStrudel } = {}) {
 
   async function stopRecording() {
     if (cancelArming('record cancelled')) return;   // still counting in — abort instead
+    // A code capture has its OUT fixed already, so a manual ■ (or pause / rig
+    // stop) can only mean "never mind": drop it.
+    if (_capture) { endCodeCapture(_capture, false, 'cancelled'); return; }
     if (!recording) return;
     const t = armedTrack();
     setStatus('finishing…');
@@ -818,7 +826,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // Apply a finished take (from record OR retro grab) to a track: store the
   // buffer + region metadata, refresh the row, persist, and play it (other
   // tracks keep looping). `verb` is the status prefix ("recorded" / "grabbed").
-  async function commitTake(t, res, verb) {
+  async function commitTake(t, res, verb, playOpts) {
     const cyc = (res.recordedCycles != null && res.recordedCycles > 0) ? res.recordedCycles : Math.max(t.grid, 1);
     t.buffer = res.buffer;
     t.sampleRate = res.sampleRate;
@@ -835,7 +843,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     refreshTransport();
     persistSoon(t.id);            // save the new take (PCM + settings) to IndexedDB
     setStatus(`${verb} · ${fmtLen(cyc)} cyc`);
-    await playVoice(t);            // play the new take; other tracks keep looping
+    await playVoice(t, playOpts);  // play the new take; other tracks keep looping
     syncRenderers();
   }
 
@@ -844,7 +852,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // open) and the AudioWorklet available (the ring lives in the processor).
   let _grabbing = false;
   async function doRetroGrab() {
-    if (recording || _grabbing) return;   // a grab may wait for its downbeat — don't stack them
+    if (recording || _grabbing || _capture) return;   // a grab may wait for its downbeat — don't stack them
     if (!looperAudio.isRetroCapable()) { setStatus('retro needs AudioWorklet'); return; }
     if (!looperAudio.isCapturing()) { setStatus('turn the buffer on first'); return; }
     // Grab off the armed take's grid (or the default if nothing's armed yet).
@@ -887,6 +895,256 @@ export function createLooper({ audio, syncStrudel } = {}) {
     }
   }
 
+  // ── code tracks — the Strudel `track(name, cycles)` surface ───────────────
+  // A track made from code carries a `code` name. looper-strudel.js declares
+  // them per editor eval and drives the primitives below (exposed as
+  // `looper.code`). A capture is an ordinary synced take with its length fixed
+  // up front: IN on the next `snap` downbeat (after at least `lead` cycles of
+  // count-in, so there's time to get hands on the instrument), OUT exactly
+  // `cycles` later, stopped automatically, then looped at once. One capture at
+  // a time — the recorder is a single stream; callers queue.
+  const codeTrack = (name) => model.tracks.find(t => t.code === name) || null;
+  // `ref` → track: a code name, or a 1-based row number in the rig panel.
+  function trackByRef(ref) {
+    if (typeof ref === 'number') return Number.isFinite(ref) ? (model.tracks[Math.round(ref) - 1] || null) : null;
+    if (typeof ref !== 'string' || !ref) return null;
+    return codeTrack(ref) || (/^\d+$/.test(ref) ? (model.tracks[+ref - 1] || null) : null);
+  }
+  function strudelClock() {
+    const info = syncStrudel?.getStrudelCyclePos?.();
+    return (info && info.cps > 0 && Number.isFinite(info.pos)) ? info : null;
+  }
+  // { name, trackId, cycles, snap, lead, sig, prevArmed, created, phase, timer,
+  //   cycleIn, lastPos, lost, stoppedOld, resolve } — phase: 'clock' (waiting
+  // for a readable Strudel clock) → 'armed' (counting in to the IN downbeat)
+  // → 'recording' → 'finishing' (waiting out OUT + the post-roll pad).
+  let _capture = null;
+  function codeBusy() { return !!_capture || recording || isArming() || _grabbing; }
+
+  function trackInfo(t) {
+    if (!t) return null;
+    const cap = (_capture && _capture.trackId === t.id) ? _capture : null;
+    return {
+      index: model.tracks.indexOf(t) + 1,
+      name: t.code || null,
+      hasTake: !!t.buffer,
+      playing: looperAudio.isVoicePlaying(t.id),
+      phase: looperAudio.isVoicePlaying(t.id) ? looperAudio.getPlayhead01(t.id) : null,   // 0..1 through the loop
+      cycles: t.buffer ? (t.length || t.grid) : null,
+      anchorCycle: Number.isFinite(t.anchorCycle) ? t.anchorCycle : null,
+      muted: !!t.muted,
+      sig: t.codeSig || null,
+      capturing: cap ? cap.phase : null,
+      capturingSig: cap ? cap.sig : null,
+    };
+  }
+
+  // Start a fixed-length capture into the code track `name` (created on
+  // demand). Resolves when it ends — { ok: true } once the take is looping,
+  // else { ok: false, reason }.
+  function codeCapture(name, { cycles, snap, lead = 1, sig = null } = {}) {
+    return new Promise((resolve) => {
+      const N = Math.max(1, Math.min(64, Math.round(cycles) || 0));
+      if (typeof name !== 'string' || !name || !(cycles > 0)) { resolve({ ok: false, reason: 'bad arguments' }); return; }
+      if (codeBusy()) { resolve({ ok: false, reason: 'busy' }); return; }
+      const S = Math.max(1, Math.min(64, Math.round(snap) || N));
+      let t = codeTrack(name);
+      const created = !t;
+      if (!t) {
+        t = makeTrack(); t.code = name; t.fitMode = 'once';
+        // Above any trailing blank lanes, so the spare armed lane stays last.
+        let at = model.tracks.length;
+        while (at > 0 && !model.tracks[at - 1].buffer && !model.tracks[at - 1].code) at--;
+        model.tracks.splice(at, 0, t);
+      }
+      t.grid = S;
+      const cap = _capture = {
+        name, trackId: t.id, cycles: N, snap: S, lead: Math.max(0, +lead || 0), sig,
+        prevArmed: model.armedTrackId, created,
+        phase: 'clock', timer: null, cycleIn: null, lastPos: null, lost: 0, stoppedOld: false, resolve,
+      };
+      model.armedTrackId = t.id;
+      renderTracks();
+      refreshTransport();
+      refreshLooperBtn();
+      setStatus(`track ${name}: waiting for strudel…`);
+      runCodeCapture(cap, t);
+    });
+  }
+  async function runCodeCapture(cap, t) {
+    // The eval that declared this track may have only just started Strudel:
+    // wait for a readable, fresh cycle clock before deciding the IN downbeat.
+    const t0 = performance.now();
+    while (_capture === cap && !(strudelClock() && (syncStrudel?.isStrudelSchedulerFresh?.() ?? true))) {
+      if (performance.now() - t0 > 4000) { endCodeCapture(cap, false, 'strudel is not playing'); return; }
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    if (_capture !== cap) return;
+    let res = null;
+    try {
+      res = await looperAudio.startRecording({
+        grid: cap.snap, syncOn: true, cps: currentCps(), deviceId: model.deviceId,
+        lengthCycles: cap.cycles, minLeadCycles: cap.lead,
+      });
+    } catch (err) {
+      console.warn('[qualia] looper code capture failed:', err);
+      if (_capture === cap) endCodeCapture(cap, false, 'mic error — check permissions');
+      return;
+    }
+    // Cancelled while the input was opening: drop what just started (unless a
+    // manual take has claimed the recorder in the meantime).
+    if (_capture !== cap) { if (!recording) looperAudio.abortRecording(); return; }
+    if (!res?.snapped) { looperAudio.abortRecording(); endCodeCapture(cap, false, 'no strudel clock'); return; }
+    recording = true;
+    cap.phase = 'armed';
+    cap.cycleIn = res.cycleIn;
+    refreshTransport();
+    refreshLooperBtn();
+    renderers.get(t.id)?.start();
+    try { picker?.populate?.(model.deviceId); } catch {}
+    setStatus(`track ${cap.name}: ${fmtLen(cap.cycles)} cyc from cycle ${res.cycleIn}`);
+    cap.timer = setInterval(() => codeCaptureTick(cap), 40);
+  }
+  function codeCaptureTick(cap) {
+    if (_capture !== cap || cap.phase === 'finishing') return;
+    if (!getTrack(cap.trackId) || !looperAudio.isRecording()) { endCodeCapture(cap, false, 'cancelled'); return; }
+    const info = strudelClock();
+    if (!info || !syncStrudel?.isStrudelPlaying?.()) {
+      // Strudel stopped under the take — there's no phrase left to capture.
+      // (A few ticks of grace: a re-eval can blink the clock.)
+      if (++cap.lost >= 6) endCodeCapture(cap, false, 'strudel stopped');
+      return;
+    }
+    cap.lost = 0;
+    // The cycle counter jumped backwards (Strudel restarted, or a sync jump):
+    // the planned IN/OUT cycles no longer mean what they did.
+    if (cap.lastPos != null && info.pos < cap.lastPos - 0.5) { endCodeCapture(cap, false, 'strudel restarted'); return; }
+    cap.lastPos = info.pos;
+    if (cap.phase === 'armed' && info.pos >= cap.cycleIn) {
+      cap.phase = 'recording';
+      // A re-take replaces the old one on the downbeat: it keeps looping
+      // through the count-in and stops as the new take starts.
+      const t = getTrack(cap.trackId);
+      if (t && looperAudio.isVoicePlaying(t.id)) { looperAudio.stopVoice(t.id); cap.stoppedOld = true; }
+      refreshTransport();
+    }
+    if ((cap.cycleIn + cap.cycles - info.pos) / info.cps <= 0.12) finishCodeCapture(cap);
+  }
+  async function finishCodeCapture(cap) {
+    cap.phase = 'finishing';
+    if (cap.timer) { clearInterval(cap.timer); cap.timer = null; }
+    const res = await looperAudio.stopRecording({ grid: cap.snap, syncOn: true });
+    if (_capture !== cap) return;              // cancelled while waiting out OUT + pad
+    recording = false;
+    refreshLooperBtn();
+    const t = getTrack(cap.trackId);
+    if (!res || !t) { endCodeCapture(cap, false, 'nothing captured'); return; }
+    t.codeSig = cap.sig;
+    t.fitMode = 'once';
+    await commitTake(t, res, `track ${cap.name}`, { immediate: true });
+    endCodeCapture(cap, true);
+  }
+  function endCodeCapture(cap, ok, reason) {
+    if (_capture !== cap) return;
+    _capture = null;
+    if (cap.timer) { clearInterval(cap.timer); cap.timer = null; }
+    let rebuilt = false;
+    const t = getTrack(cap.trackId);
+    if (!ok) {
+      if (cap.phase !== 'clock') { looperAudio.abortRecording(); recording = false; }
+      if (t) {
+        renderers.get(t.id)?.stop();
+        if (!t.buffer && cap.created) {
+          // Made for this capture and never got a take: no blank named lane.
+          looperAudio.removeTrack(t.id);
+          model.tracks = model.tracks.filter(x => x !== t);
+          rebuilt = true;
+        } else if (t.buffer && cap.stoppedOld && reason !== 'released') {
+          playVoice(t, { immediate: true });   // failed re-take: the old one comes back
+        }
+      }
+    }
+    // Hand the arm back so a manual ● can't land on the code take.
+    const prev = getTrack(cap.prevArmed);
+    if (prev && prev.id !== cap.trackId) model.armedTrackId = prev.id;
+    else {
+      let spare = null;
+      for (let i = model.tracks.length - 1; i >= 0 && !spare; i--) {
+        const x = model.tracks[i];
+        if (!x.buffer && !x.code) spare = x;
+      }
+      if (!spare) { spare = makeTrack(); model.tracks.push(spare); rebuilt = true; }
+      model.armedTrackId = spare.id;
+    }
+    if (rebuilt) renderTracks(); else { refreshArmIndicators(); syncRenderers(); }
+    refreshTransport();
+    refreshLooperBtn();
+    if (!ok && reason) setStatus(`track ${cap.name}: ${reason}`);
+    cap.resolve({ ok, reason: ok ? null : reason });
+  }
+  // Play a take that isn't playing (dropped in at its locked phase).
+  function codePlay(ref) {
+    const t = trackByRef(ref);
+    if (!t || !t.buffer) return false;
+    if (!looperAudio.isVoicePlaying(t.id)) playVoice(t, { immediate: true }).then(() => { syncRenderers(); setStatus(strudelLive() ? 'looping · locked' : 'looping'); });
+    return true;
+  }
+  // Stop a track's voice (the take is kept) and drop a capture aimed at it.
+  function codeRelease(ref) {
+    if (_capture && _capture.name === ref) endCodeCapture(_capture, false, 'released');
+    const t = trackByRef(ref);
+    if (!t) return false;
+    looperAudio.stopVoice(t.id);
+    syncRenderers();
+    refreshTransport();
+    refreshLooperBtn();
+    return true;
+  }
+  function codeClear(ref) {
+    const t = trackByRef(ref);
+    if (!t) return false;
+    if (_capture && _capture.trackId === t.id) endCodeCapture(_capture, false, 'released');
+    deleteTrack(t.id);
+    return true;
+  }
+  // Renderer views for the ._wave() widget: the take in ONE lane (the panel
+  // wraps it into `snap`-wide lanes; inline there's one strip per track).
+  const NOT_RECORDING = { recording: false };
+  function codeView(ref) {
+    const v = viewForTrack(trackByRef(ref));
+    if (v) v.grid = v.length;
+    return v;
+  }
+  function codeRecordView(ref) {
+    const t = trackByRef(ref);
+    if (!t || !recording || model.armedTrackId !== t.id) return NOT_RECORDING;
+    const lv = looperAudio.getLiveView();
+    if (lv.recording && lv.lengthCycles > 0) lv.grid = lv.lengthCycles;
+    return lv;
+  }
+  // What a track is doing right now, for the widget's label:
+  // none | empty | wait | count | rec | finishing | playing | stopped.
+  function codeState(ref) {
+    const t = trackByRef(ref);
+    if (!t) return { state: 'none' };
+    const out = trackInfo(t);
+    const cap = (_capture && _capture.trackId === t.id) ? _capture : null;
+    if (cap && cap.phase === 'clock') out.state = 'wait';
+    else if (recording && model.armedTrackId === t.id) {
+      const lv = looperAudio.getLiveView();
+      out.toInCycles = lv.toInCycles || 0;
+      out.head = lv.headCycle || 0;
+      out.target = lv.lengthCycles || 0;
+      out.state = (cap && cap.phase === 'finishing') ? 'finishing' : (out.toInCycles > 0 ? 'count' : 'rec');
+    } else out.state = !t.buffer ? 'empty' : (out.playing ? 'playing' : 'stopped');
+    return out;
+  }
+  function getScopeAnalyser(source) {
+    if (source === 'in') return looperAudio.getCaptureAnalyser?.() || null;
+    if (source === 'loops') return looperAudio.getLoopAnalyser?.() || null;
+    return looperAudio.getOutputAnalyser?.() || null;
+  }
+
   // ── live lookback buffer ───────────────────────────────────────────────────
   async function setBuffer(on) {
     model.bufferOn = !!on;
@@ -917,10 +1175,12 @@ export function createLooper({ audio, syncStrudel } = {}) {
     for (const t of model.tracks) if (!t.buffer && t.grid !== n) { t.grid = n; renderers.get(t.id)?.invalidate(); refreshTrackRow(t); }
   }
 
-  // Play (or re-lock) one track's voice.
-  async function playVoice(track) {
+  // Play (or re-lock) one track's voice. `immediate` overrides the panel's
+  // "start now" setting for this start (code tracks drop in mid-loop at the
+  // locked phase, the way a Strudel pattern resumes mid-cycle).
+  async function playVoice(track, { immediate = model.immediate } = {}) {
     if (!track || !track.buffer) return;
-    await looperAudio.playVoice(track, { grid: track.grid, syncOn: syncOn(), cps: currentCps(), immediate: model.immediate });
+    await looperAudio.playVoice(track, { grid: track.grid, syncOn: syncOn(), cps: currentCps(), immediate });
     renderers.get(track.id)?.start();
     refreshTransport();
     refreshLooperBtn();
@@ -1434,7 +1694,8 @@ export function createLooper({ audio, syncStrudel } = {}) {
     armBtn.addEventListener('click', () => armTrack(track.id));
     const nameSp = document.createElement('span');
     nameSp.className = 'looper-track-name';
-    nameSp.textContent = String(index + 1);
+    nameSp.textContent = track.code ? `${index + 1}·${track.code}` : String(index + 1);
+    if (track.code) nameSp.title = `Code track — track('${track.code}') in the Strudel editor declares it; removing that line stops it`;
     const muteBtn = document.createElement('button');
     muteBtn.type = 'button'; muteBtn.className = 'ctrl-btn seq-mini-mute looper-track-mute';
     muteBtn.addEventListener('click', () => setTrackMuted(track.id, !track.muted));
@@ -3496,6 +3757,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
             order: r.order, regionFrames: r.regionFrames, contentFrames: r.contentFrames, loopStartBase: r.loopStartBase,
             naturalSeconds: r.naturalSeconds, recordedCycles: r.recordedCycles, anchorCycle: r.anchorCycle ?? null,
             grid: r.grid, length: r.length, fitMode: r.fitMode, volume: r.volume, muted: r.muted, preservePitch: r.preservePitch,
+            code: r.code || null, codeSig: r.codeSig || null,
           },
         });
       }
@@ -3541,6 +3803,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
             regionFrames: m.regionFrames, contentFrames: m.contentFrames, loopStartBase: m.loopStartBase,
             naturalSeconds: m.naturalSeconds, recordedCycles: m.recordedCycles, anchorCycle: m.anchorCycle ?? null,
             grid: m.grid, length: m.length, fitMode: m.fitMode, volume: m.volume, muted: m.muted, preservePitch: m.preservePitch,
+            code: m.code || null, codeSig: m.codeSig || null,
           });
         }
         await reloadTracks();
@@ -5349,6 +5612,21 @@ export function createLooper({ audio, syncStrudel } = {}) {
     // lights its earth/metal/spring/delay/reverb/tuner pads from these.
     isStripStageOn: (stageId) => !!model.strip[stageId]?.on,
     isTunerOn: () => !!model.tunerOn,
+    // ── code tracks (Strudel track() / ._wave() / ._rigscope() — looper-strudel.js) ──
+    code: {
+      info: (ref) => trackInfo(trackByRef(ref)),
+      list: () => model.tracks.filter(t => t.buffer || t.code).map(trackInfo),
+      busy: codeBusy,
+      capturing: () => (_capture ? { name: _capture.name, sig: _capture.sig, phase: _capture.phase } : null),
+      capture: codeCapture,
+      play: codePlay,
+      release: codeRelease,
+      clear: codeClear,
+      view: codeView,
+      recordView: codeRecordView,
+      state: codeState,
+    },
+    getScopeAnalyser,
     // Tuner hotkey / pad / MIDI: brings the tuner up even with the rig hidden.
     // Rig hidden → open it (in whatever full/mini view it was left in) with the
     // tuner ON, never toggling it off unseen; rig visible → plain toggle.

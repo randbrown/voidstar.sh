@@ -38,7 +38,7 @@ import { createStretchNode } from './looper-stretch.js';
 import { createRigStrip } from './rig-strip.js';
 import { makeLimiter, makeRigLimiter, setLimiterEngaged, softLimiterReductionDb, RIG_LEVEL_MAX } from './limiter.js';
 import { autoCorrelate } from './pitch.js';
-import { planLock, lockErrorSec, retroOutCycle, countAudibleBlocks } from './looper-lock.js';
+import { planLock, lockErrorSec, retroOutCycle, recordInCycle, countAudibleBlocks } from './looper-lock.js';
 import { registerContext, resumeContext } from './audio-unlock.js';
 
 // Reused analysis window for the input-pitch reader (allocation-free hot path).
@@ -151,6 +151,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
 
   // ── recording state ──
   let recording = false;
+  let recSeq = 0;                   // bumped per take, so a stale stop timer can't cut a newer one
   let _ringStartT = null;           // ctx time the lookback ring began filling (capture open)
   let recChans = [];                 // per-channel array of Float32 chunk arrays
   let recChannelCount = 1;
@@ -944,10 +945,17 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   // ── record ──
   // `transientStart` (free-run only) captures from the moment of arming but
   // parks the loop's IN point on the first note played — see detectTransient.
-  async function startRecording({ grid = 1, syncOn = false, cps = 0.5, deviceId = '', transientStart = false, onTransient = null } = {}) {
+  // `lengthCycles` (synced only) fixes the take's length up front: IN still
+  // snaps to the next `grid` downbeat, but OUT is IN + lengthCycles whenever
+  // stopRecording is called, instead of the boundary nearest the stop. That's
+  // the Strudel `track(name, cycles)` capture — see getRecordPlan().
+  // `minLeadCycles` pushes IN to a later downbeat when the next one is closer
+  // than that (a hands-free capture needs a count-in to get to the instrument).
+  async function startRecording({ grid = 1, syncOn = false, cps = 0.5, deviceId = '', transientStart = false, onTransient = null, lengthCycles = 0, minLeadCycles = 0 } = {}) {
     if (recording) return { snapped: false };
     await ensureContext();
     await ensureCapture(deviceId);
+    recSeq++;
     recChans = []; recChannelCount = 1; recFrames = 0;
     firstChunkAbs = null;
     armEstimateAbs = ctx.currentTime;
@@ -959,9 +967,9 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (syncOn) {
       const info = syncStrudel?.getStrudelCyclePos?.();
       if (info && info.cps > 0 && typeof info.pos === 'number') {
-        const cycleIn = Math.ceil(info.pos / recN - EPS) * recN;   // next grid downbeat
+        const cycleIn = recordInCycle(info.pos, recN, minLeadCycles);   // next grid downbeat (after the count-in)
         const inAbs = armEstimateAbs + (cycleIn - info.pos) / info.cps;  // absolute ctx time
-        snapIn = { cycleIn, inAbs, cps: info.cps };
+        snapIn = { cycleIn, inAbs, cps: info.cps, len: lengthCycles > 0 ? lengthCycles : 0 };
         recCps = info.cps;
       }
     }
@@ -970,7 +978,31 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (transientStart && !snapIn) _transient = { floor: 1, chunks: 0, onFire: onTransient };
     recording = true;
     armRecorder(true);
-    return { snapped: !!snapIn, listening: !!_transient };
+    return { snapped: !!snapIn, listening: !!_transient, cycleIn: snapIn ? snapIn.cycleIn : null };
+  }
+  // The running take's snap plan, in the looper's own clock: seconds until the
+  // IN downbeat (≤ 0 once it has passed) and, for a fixed-length take, until
+  // OUT at the cps it was armed at. null when not recording / not snapped.
+  function getRecordPlan() {
+    if (!recording || !snapIn || !ctx) return null;
+    const now = ctx.currentTime;
+    return {
+      cycleIn: snapIn.cycleIn,
+      lengthCycles: snapIn.len || 0,
+      cps: snapIn.cps,
+      toInSec: snapIn.inAbs - now,
+      toOutSec: snapIn.len ? snapIn.inAbs + snapIn.len / snapIn.cps - now : null,
+    };
+  }
+  // Drop the running take on the floor (no buffer, no wait for OUT).
+  function abortRecording() {
+    if (!recording) return false;
+    recording = false;
+    armRecorder(false);
+    recChans = []; recFrames = 0;
+    snapIn = null; _transient = null; transientFrame = null;
+    maybeCloseCapture();
+    return true;
   }
   // True while a transient-start take is armed but hasn't heard its first note.
   function isAwaitingTransient() { return !!_transient; }
@@ -981,12 +1013,21 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   function stopRecording({ grid = 1, syncOn = false } = {}) {
     return new Promise((resolve) => {
       if (!recording) { resolve(null); return; }
+      const seq = recSeq;
       const N = grid > 0 ? grid : 1;
       let outAbs = ctx.currentTime;
       let cycleOut = null;
       if (snapIn) {
         const info = syncStrudel?.getStrudelCyclePos?.();
-        if (info && info.cps > 0 && typeof info.pos === 'number') {
+        const live = info && info.cps > 0 && typeof info.pos === 'number';
+        if (snapIn.len) {
+          // Fixed-length take: OUT was decided at arm time. Place it off the
+          // live clock when Strudel is readable (tracks a tempo change during
+          // the take), else off the arm-time cps.
+          cycleOut = snapIn.cycleIn + snapIn.len;
+          outAbs = live ? ctx.currentTime + (cycleOut - info.pos) / info.cps
+                        : snapIn.inAbs + snapIn.len / snapIn.cps;
+        } else if (live) {
           const stopAbs = ctx.currentTime;
           cycleOut = Math.round(info.pos / N) * N;                 // NEAREST grid boundary
           if (cycleOut <= snapIn.cycleIn) cycleOut = snapIn.cycleIn + N;   // ≥ one grid unit
@@ -995,6 +1036,9 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       }
 
       const finish = () => {
+        // Aborted while waiting out OUT + pad (abortRecording), possibly with
+        // a newer take already running: nothing of ours to cut.
+        if (!recording || seq !== recSeq) { resolve(null); return; }
         recording = false;
         armRecorder(false);
         // Release the rig capture if nothing else wants it open (buffer off and
@@ -1635,11 +1679,16 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (!recording) return { recording: false };
     const sr = ctx?.sampleRate || 48000;
     const inFrame = snapIn ? Math.max(0, Math.round((snapIn.inAbs - frameZeroAbs()) * sr)) : 0;
-    const headCycle = snapIn
+    let headCycle = snapIn
       ? Math.max(0, (ctx.currentTime - snapIn.inAbs) * snapIn.cps)
       : (liveTotalFrames / sr) * recCps;
+    // A fixed-length take keeps recording PAD_SEC past OUT (nudge headroom);
+    // hold the head at OUT so that tail doesn't sprout an extra lane.
+    if (snapIn && snapIn.len) headCycle = Math.min(headCycle, snapIn.len - 2e-3);
     return {
       recording: true,
+      lengthCycles: snapIn ? (snapIn.len || 0) : 0,
+      toInCycles: snapIn ? Math.max(0, (snapIn.inAbs - ctx.currentTime) * snapIn.cps) : 0,
       min: liveMin, max: liveMax, bins: liveBins,
       binSamples: liveBinSamples, sampleRate: sr,
       inBin: Math.floor(inFrame / Math.max(1, liveBinSamples)),
@@ -1783,6 +1832,10 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     getLoopRegion,
     getPlayhead01,
     getLiveView,
+    getRecordPlan, abortRecording,
+    // Loop bus only (the recorded takes, pre rig master) — for the Strudel
+    // ._rigscope({ source: 'loops' }) widget.
+    getLoopAnalyser: () => analyser,
     isCapturing: () => !!srcNode,
     isRecording: () => recording,
     isVoicePlaying: (id) => voices.has(id),

@@ -56,7 +56,9 @@ Strudel patterns drive the visuals.
 `globalThis.qualia` is the full code-side control surface — quales, params/presets, glitches,
 camera/pose, entanglement, set-level fades (`fadeOut`/`fadeIn`), and the audio engines — plus
 Strudel-registered pattern functions
-(`quale`, `qset`, `qpreset`, `qphase`, `qglitch`, `qtext`, `qcall`, `.qtrig`). Scalar `qualia.*` knobs are
+(`quale`, `qset`, `qpreset`, `qphase`, `qglitch`, `qtext`, `qcall`, `.qtrig`), the looper's
+`track(name, cycles)` (capture a take of the rig from code and loop it) and its inline
+`._wave()` / `._rigscope()` widgets. Scalar `qualia.*` knobs are
 also **patternable**: handed a pattern (in the editor, any double-quoted string) they return a
 silent control lane — `qualia.cam.walk("<0 1>/4")` inside `stack(...)` rides the pattern. The
 complete reference is [`qualia-code-api.md`](qualia-code-api.md) (module: `code-api.js`, installed

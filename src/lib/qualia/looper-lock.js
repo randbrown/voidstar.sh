@@ -59,6 +59,18 @@ export function lockErrorSec({ pos, cps, anchor = 0, loopDurSec, sinceStartSec }
   return e * loopDurSec;
 }
 
+// Record IN point: the next grid downbeat at or after `pos` — pushed on to a
+// later one while it is closer than `minLead` cycles. A hands-free capture
+// (Strudel's `track(name, cycles)`) needs that count-in: an evaluate landing
+// 0.1 cycles before the bar line would otherwise start a take nobody can
+// reach the instrument for.
+export function recordInCycle(pos, grid = 1, minLead = 0) {
+  const N = grid > 0 ? grid : 1;
+  let c = Math.ceil(pos / N - EPS) * N + 0;   // + 0: no -0 on a cold start
+  if (minLead > 0) while (c - pos < minLead - EPS) c += N;
+  return c;
+}
+
 // Retro grab OUT point: the NEAREST grid boundary (like stop-record), which can
 // be a little in the future when grab is pressed just before the downbeat —
 // the caller waits for it instead of dropping back a whole grid unit (which

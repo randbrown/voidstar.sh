@@ -49,7 +49,8 @@ the cycle grid owns the IN point there, which is the whole point of syncing.
 |---|---|
 | `looper.js` | Orchestrator: track model, all DOM/UI (incl. the strip's geq/peq editors), persistence, the qualem surface. (~3,500 lines — should shed the strip UI, tuner, and cab/amp library; see backlog.) |
 | `looper-audio.js` | The capture + playback engine. Owns its **own native `AudioContext`** (worklets reject Tone's wrapped context). Hosts the rig strip and rig master. |
-| `looper-render.js` | Pure canvas waveform renderer, one per track ("takes in lanes" + sweeping playhead), with cached min/max peaks. |
+| `looper-render.js` | Pure canvas waveform renderer, one per track ("takes in lanes" + sweeping playhead), with cached min/max peaks. Also drives the inline Strudel widget (optional caption / count-in hooks). |
+| `looper-strudel.js` | The Strudel-facing surface: `track(name, cycles)` declarations and the `._wave()` / `._rigscope()` inline widgets. Drives `looper.code.*`; owns no audio. See *Code tracks* below. |
 | `looper-store.js` | Minimal IndexedDB store (`tracks` + `misc`). |
 | `looper-stretch.js` | Lazy loader for **signalsmith-stretch** (WASM + worklet, pitch-preserving time-stretch). |
 | `worklets/looper-recorder.js` | The audio-thread processor: armed real-time capture (posts 128-frame quanta) **and** the always-on ~40 s ring for retro grabs (slice posted only on `{cmd:'grab'}`, so lookback is free until used). |
@@ -126,6 +127,51 @@ capture if the signal fader is up.
 
 **Loaded via `?url&no-inline`** so Vite doesn't inline the worklet as a data URL that `addModule()`
 can't reliably load.
+
+### Code tracks — `track()` from Strudel
+
+`track('a', 4)` in the Strudel editor declares a looper track; the user-facing behaviour (what each
+evaluate does, the widgets) is in
+[`qualia-code-api.md`](qualia-code-api.md#the-rig-looper-from-code--track-_wave-_rigscope). How it's
+built:
+
+- **A code track is an ordinary track with a name.** `track.code` (the name) and `track.codeSig`
+  (`"<cycles>:<take>"` — the declaration the take was captured for) ride the track model, IndexedDB,
+  and the qualem assets. The rig row shows `1·a`. Nothing else about playback differs: phrase lock,
+  the watchdog, nudge, fit modes, mute/volume all apply.
+- **A capture is a synced take with its length fixed up front.** `looperAudio.startRecording` takes
+  `lengthCycles` (OUT = IN + that, whenever stop is called — not "the boundary nearest the stop
+  press") and `minLeadCycles` (a count-in: `recordInCycle()` in `looper-lock.js` skips a downbeat
+  that's too close). `looper.js`'s `codeCapture` runs the state machine — `clock` (wait for a fresh
+  Strudel clock; the declaring evaluate may have only just started it) → `armed` (counting in) →
+  `recording` → `finishing` (OUT + the usual `PAD_SEC` post-roll) → `commitTake` with
+  `immediate: true`, so the loop drops in at its locked phase ~0.5 s after OUT instead of waiting a
+  whole snap unit for the next boundary. A 40 ms main-thread poll of Strudel's cycle clock calls
+  stop ~120 ms before OUT; it also cancels the take if Strudel stops or its cycle counter jumps
+  backwards (restart / sync jump), since the planned cycles no longer mean anything.
+- **One recorder.** `codeBusy()` is true during a manual take, a count-in, a grab, or another
+  capture; `looper-strudel.js` queues captures and feeds them one at a time. While a capture runs
+  the code track is the armed track (the recorder writes to the armed track); when it ends the arm
+  goes back where it was, or to a spare blank lane, so a manual ● can't land on the code take. A
+  manual ■, pause, or rig stop during a capture cancels it (`abortRecording`) rather than cutting a
+  short take. A re-take keeps the old take looping through the count-in and stops it on the IN
+  downbeat; a cancelled re-take brings the old take back.
+- **Declarations are committed per evaluate, not per call.** `track()` only records the declaration;
+  `strudel-hydra.js`'s wrapped `evaluate` brackets every evaluate with `qualia:strudel-evaluate`
+  (before the code runs) and `qualia:strudel-evaluated` (`{ ok }`, after Strudel has set the new
+  pattern). On `ok`, `planActions()` diffs this evaluate's declarations against the last successful
+  one's: capture / play / release. A failed evaluate discards its declarations, so a typo never
+  stops a loop. Strudel's own `[eval] code updated` log is **not** used for this — its logger drops
+  a message identical to the previous one within 1 s, so a quick double Ctrl-Enter would lose the
+  second evaluate.
+- **Widgets** register through the bundle's `registerWidget` / `setWidget` (the hook behind
+  `_scope` / `_pianoroll`; `code-api.js` `defineWidget`). `._wave()` hosts one `looper-render.js`
+  renderer per lane, fed by `looper.code.view/recordView/state`; a 4 Hz tick follows the track list
+  and runs a lane's rAF loop only while it's on screen with something moving. `._rigscope()` reads
+  `looper.getScopeAnalyser('out' | 'in' | 'loops')`. CodeMirror only keeps on-screen lines in the
+  DOM and hands the same element back when a widget scrolls into view, so "detached" doesn't mean
+  "gone": widgets are stamped with an evaluate generation and disposed after a successful evaluate
+  that didn't re-declare them.
 
 ### Panel chrome (the rig window itself)
 
