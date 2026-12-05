@@ -46,6 +46,7 @@ import { makeViz } from './viz-opts.js';
 import { installLooperBindings } from './looper-strudel.js';
 import { makePalette } from './code-palette.js';
 import { makeKit } from './code-kit.js';
+import { makeScales } from './code-scales.js';
 import { createCodeMode } from './code-mode.js';
 import { COLLECTIONS, GENRES, GENRE_DESCS, getActiveCollectionId, setActiveCollectionId } from './samples-manifest.js';
 import {
@@ -265,6 +266,11 @@ export function installCodeApi(deps) {
      *  kit.tour(), kit.ls() cheatsheet, kit.use('v0') to switch the active
      *  collection, kit.voices / genres / collections. Also a bare global `kit`. */
     kit: makeKit({ collections: COLLECTIONS, genres: GENRES, active: getActiveCollectionId, setActive: setActiveCollectionId, genreDescs: GENRE_DESCS }),
+    /** Named modes for .edoscale(): scales.edo31.major → '31:c4:0 5 10 13 18
+     *  23 28', scales.at('mohajira', 'd3') re-roots one, scales.steel.e9 /
+     *  .fret('e9', 3) are pedal steel strings, scales.ls() the cheatsheet.
+     *  Also a bare global `scales`. */
+    scales: makeScales(),
 
     // — quales —
     /** List registered quales as [{id, name}] in dropdown order. */
@@ -908,10 +914,10 @@ export function installCodeApi(deps) {
     if (!(k in existing)) existing[k] = v;
   }
   g.qualia = existing;
-  // viz / palette / kit as bare globals too: `._scope(viz())` reads better in
-  // a pattern than `._scope(qualia.viz())`. Never clobbers a global someone
-  // else owns.
-  for (const k of ['viz', 'palette', 'kit']) {
+  // viz / palette / kit / scales as bare globals too: `._scope(viz())` reads
+  // better in a pattern than `._scope(qualia.viz())`. Never clobbers a global
+  // someone else owns.
+  for (const k of ['viz', 'palette', 'kit', 'scales']) {
     if (g[k] === undefined) g[k] = existing[k];
     else if (g[k] !== existing[k]) console.warn(`[qualia] global "${k}" already defined — use qualia.${k}`);
   }

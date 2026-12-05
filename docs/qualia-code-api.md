@@ -427,6 +427,40 @@ survive mini tokenization — write those as plain single-quoted JS strings:
 House rule holds: a bad spec or an unpitched value warns once in the console
 and passes through unchanged — a live set never throws out of a pattern.
 
+#### Named modes — `scales`
+
+`.edoscale()` wants a mode as raw step numbers, which is easy to mistype
+mid-set. `scales` names them: every value is the plain spec string, and being
+a JS value rather than a quoted literal it also sidesteps the quoting rule
+above. Bare global and `qualia.scales`. Implementation:
+[`src/lib/qualia/code-scales.js`](../src/lib/qualia/code-scales.js) (checked by
+`scripts/check-qualia-scales.mjs`). It is a **starter set, meant to be
+pruned**: edit `SCALE_PRESETS` / `STEEL_TUNINGS` there and the object, the
+cheatsheet and the check follow.
+
+```js
+n("0 1 2 3 4 5 6 7").edoscale(scales.edo31.major)       // '31:c4:0 5 10 13 18 23 28'
+n("0 2 4 6").edoscale(scales.at('mohajira', 'd3'))      // same mode, new root
+n("<[4 5 6] [5 6 7]>").edoscale(scales.steel.e9)        // pedal steel strings
+scales.ls()                                             // cheatsheet in the console
+```
+
+| Tuning | Modes |
+|---|---|
+| `scales.edo31` | `major` · `minor` · `neutral` (neutral third + seventh, rast-like) · `pent` · `minpent` |
+| `scales.edo24` (quarter tones) | `mohajira` (neutral seconds, thirds, sixths, sevenths) · `rast` · `bayati` |
+| `scales.edo19` | `major` · `minor` · `pent` |
+| `scales.edo22` | `major` (sweet 5:4 thirds) · `superpyth` (bright supermajor thirds) · `porcupine` (seven near-equal steps) |
+| `scales.edo5` | `slendro` (five equal steps) |
+
+| Member | Gives |
+|---|---|
+| `scales.<tuning>.<mode>` | the spec on **c4** |
+| `scales.at(name, root)` | the same mode on another root (note name or Hz). `name` is `'edo31.major'`, or the bare mode when only one tuning has it (`'mohajira'`, `'rast'`, `'porcupine'`); an ambiguous or unknown name warns and falls back to 12-tone major |
+| `scales.steel.e9` · `scales.steel.c6` | pedal steel open strings as a 12-tone spec: `n` 0…9 = strings 10…1 (the order the rig's fretboard lanes use) |
+| `scales.steel.fret(tuning, fret)` | the same strings with the bar at a fret; fractions work |
+| `scales.ls(filter?)` · `scales.names()` | console cheatsheet (`scales.ls('31')`, `scales.ls('pent')`) / every name |
+
 ### Patterned knobs — `qualia.cam.walk("<0 1>/4")`
 
 Every **scalar knob** on the `qualia` object (the one-function get/set knobs
