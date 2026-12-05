@@ -182,9 +182,9 @@ function pickN(arr, n) {
 // which supersedes the old qcall(v => …) wrapping for on/off rides.
 const API_NUGGETS = [
   () => `qset("reactivity", sine.range(0.5, 2).segment(8)),  // ride a param from a signal`,
-  () => `qglitch("${pick(GLITCH_POSTS)}", "<off off off ${pick(['on', 'blip', 'flip'])}>"),  // glitch post, one cycle in four`,
-  () => `qualia.cam.walk("<0 1>").slow(8),  // patterned knob — camera-walk drift on/off`,
-  () => `qualia.overlay('${pick(OVERLAYS)}', "<1 0>").slow(4),  // patterned knob — overlay layer on/off`,
+  () => `qglitch("${pick(GLITCH_POSTS)}", "<off off off ${pick(['on', 'blip', 'flip'])}>"),  // glitch post fx`,
+  () => `qualia.cam.walk("<0 1>").slow(8),  // camera-walk drift on/off`,
+  () => `qualia.overlay('${pick(OVERLAYS)}', "<1 0>").slow(4),  // overlay layer on/off`,
 ];
 
 /**
@@ -219,25 +219,24 @@ export function randomPattern(autoModes = {}) {
 
   // Park (comment out) a lane whose auto timer is already running, swapping the
   // "what it does" comment for "why it's off" so the line explains itself.
-  const park = (code, why) => `// ${code},  // parked — ${why} is on; uncomment to drive it from here`;
+  const park = (code, why) => `// ${code},  // parked: ${why} is on`;
   const qualeLane = `quale("<${quale1} ${quale2}>").slow(${qualeCycles})`;
   const phaseLane = `qphase("1").slow(8)`;
   const laneLines = [
     autoModes.cycle ? park(qualeLane, 'auto-cycle')
-                    : `${qualeLane},  // swap quale every ${qualeCycles} cycles`,
+                    : `${qualeLane},  // swap quale fx`,
     autoModes.phase ? park(phaseLane, 'auto-phase')
-                    : `${phaseLane},  // step the quale's phase every 8th cycle`,
+                    : `${phaseLane},  // step the quale fx phase`,
     nugget,
   ].join('\n  ');
 
   return `// @title qualem ${tag}
-// @by voidstar
 setcps(${cps})
 stack(
   s("<bd ~ sd ~>").lpf(sine.range(500, 2000).slow(8)).delay(.2),
   n("<0 4 ${bass3} ${bass4}>/4").scale('${rootNote}1 ${scale}').s("gm_synth_strings_2").lpf(800),
 
-  // silent qualia lanes — visuals driven from the pattern (funcs tab: "qualia")
+  // silent qualia lanes - visual fx
   ${laneLines}
 ).room(0.5)`;
 }
