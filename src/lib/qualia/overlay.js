@@ -1412,6 +1412,7 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
   const CRAWLER_SAMPLE_EVERY = 4;   // frames between feature-grid refreshes (~15 Hz at 60)
   const CRAWLER_HYDRA_ID = 'hydra-canvas';
   const CRAWLER_STRUDEL_ID = 'test-canvas';   // Strudel .pianoroll()/.scope() draw canvas
+  let crawlerRigBands = null;                 // live collection of rigscope() strip canvases
   // Pointer — passive, window-level (the overlay canvases are
   // pointer-events:none). CSS px; converted to canvas px per frame via the
   // stage rect so split-screen + DPR changes stay registered.
@@ -1608,6 +1609,19 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
         const sx = strudel.width / Math.max(1, window.innerWidth), sy = strudel.height / Math.max(1, window.innerHeight);
         g.globalCompositeOperation = 'screen';
         g.drawImage(strudel, r.left * sx, r.top * sy, r.width * sx, r.height * sy, 0, 0, cols, rows);
+      }
+      // rigscope() strips (looper-strudel.js): each is its own canvas over a
+      // horizontal band of the viewport (`_band`: top / height as fractions),
+      // right above Strudel's — so feet grip the rig's trace as well.
+      if (!crawlerRigBands) crawlerRigBands = document.getElementsByClassName('qualia-rigscope-bg');
+      for (let i = 0; i < crawlerRigBands.length; i++) {
+        const cv = crawlerRigBands[i], band = cv._band;
+        if (!band || !cv.width || !cv.height) continue;
+        const r = getStageRect?.() || { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+        const kx = cols / Math.max(1, r.width), ky = rows / Math.max(1, r.height);
+        g.globalCompositeOperation = 'screen';
+        g.drawImage(cv, -r.left * kx, (band.top * window.innerHeight - r.top) * ky,
+          window.innerWidth * kx, band.height * window.innerHeight * ky);
       }
       crawlerGrid.ingest(g.getImageData(0, 0, cols, rows).data);
     } catch {

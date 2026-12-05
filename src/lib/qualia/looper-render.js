@@ -15,11 +15,39 @@
 //
 // Both map a musical position (cycles) → lane + x via the same grid width, so
 // stretching the loop visually stretches the take across more/fewer lanes.
+//
+// Two optional hooks serve the inline Strudel widget (looper-strudel.js), which
+// has no track row around the canvas to say what it's showing: `getLabel()`
+// returns a short caption drawn top-left every frame (track name + state) —
+// or `{ text, big }`, where `big` is drawn large in the middle of the canvas
+// (the count-in number, legible from playing distance) — and `emptyText`
+// replaces the "no loop yet" hint. `normalize` zooms the waveform so the
+// take's loudest peak fills the lane: an instrument-level take peaks well
+// under full scale, which at true scale is a hairline in a thin strip. The
+// rig panel leaves it off (true scale reads as level there).
+//
+// Colours come from the active theme (rig-colors.js): lanes alternate the
+// accent and cyan tokens, the playhead is pink. `getColor()` — the widget's
+// `color` option — overrides the lane colour with one CSS colour. Recording
+// stays red on every theme. A stopped lane repaints on a theme change.
 
-export function createLooperRenderer({ canvas, getView, getRecordView }) {
+import { rigColors } from './rig-colors.js';
+
+// Zoom for a normalized lane: bring `peak` up to full lane height, but no
+// further than MAX_ZOOM — a silent take stays a flat line, not blown-up hiss.
+const MAX_ZOOM = 40;
+export function normalizeZoom(peak, floor = 1 / MAX_ZOOM) {
+  return 1 / Math.max(floor, Math.min(1, peak > 0 ? peak : 0));
+}
+
+export function createLooperRenderer({ canvas, getView, getRecordView, getLabel = null, emptyText = 'no loop yet — click ● to record', normalize = false, getColor = null }) {
   const ctx2d = canvas.getContext('2d');
   let peaks = null, peaksKey = '';
   let rafId = null, dpr = 1;
+  // Live (recording) peak, tracked incrementally over the bins as they arrive.
+  let livePeak = 0, liveSeen = 0;
+  // This frame's colours: C = the theme's, own = the caller's override (or null).
+  let C = rigColors(), own = null;
 
   function resize() {
     dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -47,15 +75,17 @@ export function createLooperRenderer({ canvas, getView, getRecordView }) {
       if (e <= s) { lo = 0; hi = 0; }
       min[i] = lo; max[i] = hi;
     }
-    peaks = { min, max, buffer }; peaksKey = key;
+    let peak = 0;
+    for (let i = 0; i < bins; i++) { if (max[i] > peak) peak = max[i]; if (-min[i] > peak) peak = -min[i]; }
+    peaks = { min, max, buffer, peak }; peaksKey = key;
     return peaks;
   }
 
   function laneBg(L, laneH, W) {
     const y0 = L * laneH;
-    ctx2d.fillStyle = 'rgba(255,255,255,0.035)';
+    ctx2d.fillStyle = C.laneBg;
     ctx2d.fillRect(0, y0 + 1, W, laneH - 2);
-    ctx2d.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx2d.strokeStyle = C.laneMid;
     ctx2d.beginPath(); ctx2d.moveTo(0, y0 + laneH * 0.5); ctx2d.lineTo(W, y0 + laneH * 0.5); ctx2d.stroke();
   }
 
@@ -72,7 +102,25 @@ export function createLooperRenderer({ canvas, getView, getRecordView }) {
     ctx2d.fillStyle = 'rgba(148,163,184,0.55)';
     ctx2d.font = `${12 * dpr}px ui-monospace, monospace`;
     ctx2d.textAlign = 'center'; ctx2d.textBaseline = 'middle';
-    ctx2d.fillText('no loop yet — click ● to record', W / 2, H / 2);
+    ctx2d.fillText(typeof emptyText === 'function' ? emptyText() : emptyText, W / 2, H / 2);
+  }
+
+  function drawLabel(text) {
+    ctx2d.font = `${11 * dpr}px ui-monospace, monospace`;
+    ctx2d.textAlign = 'left'; ctx2d.textBaseline = 'top';
+    const x = 6 * dpr, y = 4 * dpr;
+    const w = ctx2d.measureText(text).width;
+    ctx2d.fillStyle = 'rgba(2,4,12,0.62)';
+    ctx2d.fillRect(x - 3 * dpr, y - 2 * dpr, w + 6 * dpr, 15 * dpr);
+    ctx2d.fillStyle = 'rgba(226,232,240,0.92)';
+    ctx2d.fillText(text, x, y);
+  }
+  function drawBig(text, W, H) {
+    const px = Math.max(14 * dpr, Math.min(H * 0.7, 96 * dpr));
+    ctx2d.font = `600 ${px}px ui-monospace, monospace`;
+    ctx2d.textAlign = 'center'; ctx2d.textBaseline = 'middle';
+    ctx2d.fillStyle = 'rgba(248,113,113,0.9)';
+    ctx2d.fillText(text, W / 2, H / 2);
   }
 
   function drawStatic(view, W, H) {
@@ -82,14 +130,15 @@ export function createLooperRenderer({ canvas, getView, getRecordView }) {
     const laneH = H / lanes;
     const P = ensurePeaks(view.buffer, view.startFrame, view.endFrame);
     const cols = Math.max(1, Math.round(W));
+    const zoom = normalize ? normalizeZoom(P.peak) : 1;
 
     for (let L = 0; L < lanes; L++) {
       const a = Math.min(1, (L * grid) / length);
       const b = Math.min(1, ((L + 1) * grid) / length);
-      const y0 = L * laneH, mid = y0 + laneH * 0.5, amp = laneH * 0.45;
+      const y0 = L * laneH, mid = y0 + laneH * 0.5, amp = laneH * 0.45 * zoom;
       laneBg(L, laneH, W);
       if (b <= a) continue;
-      ctx2d.strokeStyle = (L % 2) ? 'rgba(34,211,238,0.85)' : 'rgba(139,92,246,0.85)';
+      ctx2d.strokeStyle = own || ((L % 2) ? C.laneB : C.laneA);
       ctx2d.beginPath();
       for (let x = 0; x < cols; x++) {
         const frac = a + (b - a) * (x / cols);
@@ -101,7 +150,7 @@ export function createLooperRenderer({ canvas, getView, getRecordView }) {
       ctx2d.stroke();
     }
     if (view.playhead01 != null) {
-      drawHead(Math.max(0, Math.min(length, view.playhead01 * length)), grid, lanes, laneH, W, 'rgba(244,114,182,0.95)');
+      drawHead(Math.max(0, Math.min(length, view.playhead01 * length)), grid, lanes, laneH, W, C.head);
     }
   }
 
@@ -113,6 +162,19 @@ export function createLooperRenderer({ canvas, getView, getRecordView }) {
     const lanes = Math.max(1, Math.ceil((head + 1e-3) / grid));
     const laneH = H / lanes;
     for (let L = 0; L < lanes; L++) laneBg(L, laneH, W);
+    // Normalized: zoom to the loudest peak so far. The floor is higher than
+    // for a finished take (0.1 → at most 10×), so the input's noise floor
+    // before the first note isn't drawn as a full-height band.
+    let zoom = 1;
+    if (normalize) {
+      if (rv.bins < liveSeen) { livePeak = 0; liveSeen = 0; }      // a new take started
+      for (let i = liveSeen; i < rv.bins; i++) {
+        if (rv.max[i] > livePeak) livePeak = rv.max[i];
+        if (-rv.min[i] > livePeak) livePeak = -rv.min[i];
+      }
+      liveSeen = rv.bins;
+      zoom = normalizeZoom(livePeak, 0.1);
+    }
 
     // Draw each peak bin at/after the musical IN at its lane+x.
     for (let i = rv.inBin; i < rv.bins; i++) {
@@ -120,8 +182,8 @@ export function createLooperRenderer({ canvas, getView, getRecordView }) {
       if (cycle < 0 || cycle > lanes * grid) continue;
       const L = Math.min(lanes - 1, Math.floor(cycle / grid));
       const x = Math.round(((cycle - L * grid) / grid) * W) + 0.5;
-      const y0 = L * laneH, mid = y0 + laneH * 0.5, amp = laneH * 0.45;
-      ctx2d.strokeStyle = (L % 2) ? 'rgba(34,211,238,0.7)' : 'rgba(139,92,246,0.7)';
+      const y0 = L * laneH, mid = y0 + laneH * 0.5, amp = laneH * 0.45 * zoom;
+      ctx2d.strokeStyle = own || ((L % 2) ? C.laneBLive : C.laneALive);
       ctx2d.beginPath();
       ctx2d.moveTo(x, mid - rv.max[i] * amp);
       ctx2d.lineTo(x, mid - rv.min[i] * amp);
@@ -134,11 +196,18 @@ export function createLooperRenderer({ canvas, getView, getRecordView }) {
   function draw() {
     const W = canvas.width, H = canvas.height;
     ctx2d.clearRect(0, 0, W, H);
+    C = rigColors();
+    own = getColor ? (getColor() || null) : null;
     const rv = getRecordView?.();
-    if (rv && rv.recording) { drawLive(rv, W, H); return; }
-    const view = getView?.();
-    if (view && view.buffer) { drawStatic(view, W, H); return; }
-    drawEmpty(W, H);
+    const view = (rv && rv.recording) ? null : getView?.();
+    if (rv && rv.recording) drawLive(rv, W, H);
+    else if (view && view.buffer) drawStatic(view, W, H);
+    else drawEmpty(W, H);
+    const label = getLabel?.();
+    if (label && typeof label === 'object') {
+      if (label.big) drawBig(label.big, W, H);
+      if (label.text) drawLabel(label.text);
+    } else if (label) drawLabel(label);
   }
 
   function paintOnce() { try { draw(); } catch (e) { console.warn('[qualia] looper draw failed:', e); } }
@@ -154,6 +223,12 @@ export function createLooperRenderer({ canvas, getView, getRecordView }) {
   const ro = (typeof ResizeObserver !== 'undefined') ? new ResizeObserver(resize) : null;
   ro?.observe(canvas);
   resize();
+  // A lane that isn't animating would keep the old theme's colours.
+  const onTheme = () => { if (rafId == null) paintOnce(); };
+  window.addEventListener('voidstar:themechange', onTheme);
 
-  return { start, stop, invalidate, paintOnce, resize, dispose: () => { stop(); ro?.disconnect(); } };
+  return {
+    start, stop, invalidate, paintOnce, resize,
+    dispose: () => { stop(); ro?.disconnect(); window.removeEventListener('voidstar:themechange', onTheme); },
+  };
 }

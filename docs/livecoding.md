@@ -27,7 +27,12 @@ tabs and header extras hide, the frame goes transparent, the code floats over th
 **fullscreen editor** (⛶ or `⇧X`; `Esc` or `⇧X` exits). Fullscreen pins the panel to the viewport
 edges — geometry only, chrome stays — while clearing the **live topbar band** (`--topbar-h` tracks
 the wrapped height) so the transport menu stays reachable; the bottom runs to the screen edge, and
-**zen (`Z`) hides the HUD and hands fullscreen the true edge-to-edge canvas**. The **pad** slider insets every edge
+**zen (`Z`) hides the HUD and hands fullscreen the true edge-to-edge canvas**. A fullscreen editor is
+the **backdrop** of the workspace, not the front window: it sits at z16, under the camera preview,
+every other floating panel (rig / mix / seq / vox / deck) and the lower HUD, and click-to-front
+doesn't lift it — so going fullscreen never buries a window you have open. The crawler's
+on-top-of-the-code canvas follows the panel's layer, so it still climbs over the code while the
+editor is unfocused (and stays under those windows). The **pad** slider insets every edge
 (persisted, 0–64 px) for screen-protector cutoffs; CSS `max()`es the pad against
 `env(safe-area-inset-*)` so notches still win. Drag/resize suspend while fullscreen and the
 pre-fullscreen geometry returns on exit. Ghost + fullscreen compose: bare code over full-bleed
@@ -56,7 +61,11 @@ Strudel patterns drive the visuals.
 `globalThis.qualia` is the full code-side control surface — quales, params/presets, glitches,
 camera/pose, entanglement, set-level fades (`fadeOut`/`fadeIn`), and the audio engines — plus
 Strudel-registered pattern functions
-(`quale`, `qset`, `qpreset`, `qphase`, `qglitch`, `qtext`, `qcall`, `.qtrig`). Scalar `qualia.*` knobs are
+(`quale`, `qset`, `qpreset`, `qphase`, `qglitch`, `qtext`, `qcall`, `.qtrig`), the looper's
+`track(name, cycles)` (capture a take of the rig from code and loop it), `tape(name, cycles)` (the
+same take played by Strudel as a sample, so `.chop()` / `.room()` / `.delay()` apply) and the inline
+`._wave()` / `._rigscope()` widgets (and `rigscope()`, the rig's scope across the stage like
+Strudel's `.scope()`). Scalar `qualia.*` knobs are
 also **patternable**: handed a pattern (in the editor, any double-quoted string) they return a
 silent control lane — `qualia.cam.walk("<0 1>/4")` inside `stack(...)` rides the pattern. The
 complete reference is [`qualia-code-api.md`](qualia-code-api.md) (module: `code-api.js`, installed

@@ -6,7 +6,7 @@
 // one sized to the editor panel the widgets sit in (code-api.js measures it;
 // height is still window-relative), so
 //
-//   s("bd*4")._scope(viz())              // panel width, 1/7 of the window high
+//   s("bd*4")._scope(viz())              // panel width, 1/10 of the window high
 //   n("0 2 4")._pianoroll(viz('tall'))   // 1/4 high
 //   s("saw")._scope(viz(.1, { thickness: 2, smear: .6 }))
 //
@@ -22,8 +22,8 @@
 
 /** Named heights, as fractions of the window height. `band` is the default. */
 export const HEIGHTS = {
-  thin: 1 / 14,
-  band: 1 / 7,
+  thin: 0.05,
+  band: 0.1,
   tall: 1 / 4,
   third: 1 / 3,
   half: 1 / 2,

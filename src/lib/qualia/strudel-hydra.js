@@ -690,11 +690,28 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
       const orig = ed.evaluate.bind(ed);
       ed.evaluate = function(...args) {
         try { clearHydraOutputs(); } catch {}
+        // Evaluate is starting (before any user code runs). looper-strudel.js
+        // scopes its track() declarations and widget generations to this, and
+        // to the outcome event dispatched below.
+        try { window.dispatchEvent(new Event('qualia:strudel-evaluate')); } catch {}
         // Persist on play so the in-progress edit survives a refresh.
         try { persistCurrent(); } catch {}
         _inEvaluate = true;
         let r;
         try { r = orig(...args); } finally { _inEvaluate = false; }
+        // The outcome, once Strudel has finished. repl.evaluate never rejects:
+        // it records a failure in state.evalError and clears it on a clean
+        // eval. (Strudel's own "[eval] code updated" log can't stand in for
+        // this — its logger drops a message identical to the previous one
+        // within 1 s, so a quick double Ctrl-Enter logs only once.)
+        const settled = (ok) => {
+          try { window.dispatchEvent(new CustomEvent('qualia:strudel-evaluated', { detail: { ok } })); } catch {}
+        };
+        Promise.resolve(r).then(() => {
+          let ok = true;
+          try { ok = !ed.repl?.state?.evalError; } catch {}
+          settled(ok);
+        }, () => settled(false));
         // Re-assert a user-set latency override (if any) after a re-eval
         // rebuilds the scheduler. No-op unless setStrudelLatency was called —
         // by default we leave Strudel's own latency alone (keeps seq aligned).

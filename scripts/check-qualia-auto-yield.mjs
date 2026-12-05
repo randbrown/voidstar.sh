@@ -79,7 +79,10 @@ section('teaching payload survives parking');
   check('one live API nugget remains',
     /^\s*(qset\(|qglitch\(|qualia\.)/m.test(both), both);
   check('parked lines say why they are off',
-    (both.match(/parked — auto-(cycle|phase) is on/g) || []).length === 2, both);
+    (both.match(/parked: auto-(cycle|phase) is on/g) || []).length === 2, both);
+  // House style for the rolled pattern: short comments, plain hyphens.
+  check('no em dash anywhere in a rolled pattern',
+    !/—/.test(both) && !/—/.test(randomPattern()), both);
 }
 
 section('default arg = ungated');

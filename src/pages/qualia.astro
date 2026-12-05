@@ -1418,9 +1418,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
        wrapped height) so fullscreen never buries the transport menu — zen
        (Z) hides the HUD and hands the fullscreen editor the true
        edge-to-edge canvas (the :has() override below). The bottom runs to
-       the screen edge: the panel-card tab chips down there are secondary
-       navigation (z 16, under the panel) — reserving their band left a
-       permanent gap that read as "fullscreen never reaches the bottom". */
+       the screen edge — reserving the lower HUD's band left a permanent gap
+       that read as "fullscreen never reaches the bottom" — and the HUD (card
+       stack + tab bar), like every other floating window, simply sits OVER
+       the fullscreen panel (see its z-index below). */
     #strudel-panel.fs {
       left:   max(var(--strudel-fs-pad, 0px), env(safe-area-inset-left))   !important;
       top:    max(var(--strudel-fs-pad, 0px), env(safe-area-inset-top), var(--topbar-h, 0px)) !important;
@@ -1431,20 +1432,43 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       min-width: 0; min-height: 0;
       transform: none !important;
       border-radius: 0;
-      /* Above the topbar (20) and api-echo (22) — fullscreen means the whole
-         screen, and a topbar overlaying the header would swallow the very
-         clicks (⛶/◌/×) that exit the mode. Still under the recording pill
-         (25, pointer-events:none), zen handle, quick menu and modals.
-         !important like the geometry: click-to-front writes an INLINE
-         z-index (19) on the touched panel. */
-      z-index: 24 !important;
+      /* Fullscreen is the BACKDROP of the workspace, not the front window:
+         z16 puts it under everything that floats — the camera preview (17),
+         the other panels (rig / mix / seq / vox / deck: 18, 19 when touched)
+         and the lower HUD + topbar (20) — so going fullscreen never buries a
+         window you have open. Still above the stage and the fade scrim (15).
+         It needn't beat the topbar: the top edge clears that band above, and
+         zen takes the topbar away. !important like the geometry: click-to-
+         front writes an INLINE z-index (19) on the touched panel, and a
+         click in the code must not lift this over the rig. The crawler's
+         "on top of the editor" canvas follows this panel's computed z
+         (crawler-code.js), so it stays just above the code — and under the
+         other windows — while the editor isn't focused. */
+      z-index: 16 !important;
     }
+    /* Zen only FADES the card stack (inline opacity 0 — page-init setZen), so
+       it stayed hit-testable; over a fullscreen editor that now sits beneath
+       it, the invisible cards would swallow clicks in the code's lower-left
+       corner. Faded out means out of the way. */
+    body:has(#topbar.zen) #panel-stack { pointer-events: none; }
     /* Zen reclaims the top band too: the topbar hides by transform (its
        layout height — and so --topbar-h — never changes), so key off the
        .zen class instead. ⇧X + Z = total immersion. */
     body:has(#topbar.zen) #strudel-panel.fs {
       top: max(var(--strudel-fs-pad, 0px), env(safe-area-inset-top)) !important;
     }
+    /* …which puts the header's right end (⛶ ◌ ×) under #zen-handle — the
+       44px spinner fixed at top-right (right: 1rem) that exits zen. Keep its
+       slot clear: shift the header's right edge in by however much of that
+       slot the panel covers (less as the fullscreen pad pulls the panel's
+       own edge in). × is absolutely pinned to the corner (see "Panel close"
+       below), so it moves by the same amount as the padding that reserves
+       its column. */
+    body:has(#topbar.zen) #strudel-panel.fs {
+      --zen-slot: max(0px, 1rem + 44px - max(var(--strudel-fs-pad, 0px), env(safe-area-inset-right)));
+    }
+    body:has(#topbar.zen) #strudel-panel.fs #strudel-header { padding-right: calc(2.75rem + var(--zen-slot)); }
+    body:has(#topbar.zen) #strudel-panel.fs #btn-strudel-close { right: calc(0.6rem + var(--zen-slot)); }
     /* Fullscreen owns the geometry — drop the resize grips (panel-pos.js
        also refuses their pointerdown; this removes the affordance). */
     #strudel-panel.fs .panel-resize { display: none; }
