@@ -45,6 +45,18 @@ for (const name of defined) {
   if (f) check(`${name}() example calls it`, new RegExp(`(^|[^\\w$.])\\.?${esc(name)}\\(`, 'm').test(f.example || ''));
 }
 
+section('registered pattern values (defineValue) → appear in an entry name + example');
+// Plain globals that are patterns, not functions (aether / nullptr — the
+// stage aliases for `silence`): no call to look for, just the word.
+const values = [...src.matchAll(/^\s*defineValue\('([A-Za-z_$][\w$]*)'/gm)].map(m => m[1]);
+check('found the defineValue() registrations', values.length >= 2, values.join(', '));
+for (const name of values) {
+  const word = new RegExp(`(^|[^\\w$.])${esc(name)}\\b`);
+  const f = funcs.find(e => word.test(e.name));
+  check(`${name} has an entry`, !!f);
+  if (f) check(`${name} appears in its example`, word.test(f.example || ''));
+}
+
 section('top-level qualia.* members → appear in an example');
 const start = src.indexOf('\n  const api = {');
 const end = src.indexOf('\n  };', start);

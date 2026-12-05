@@ -323,6 +323,11 @@ in its own audio context.
 | `._rigscope(viz())` | live oscilloscope of the rig **out**put (live signal + loops — what reaches the speakers) |
 | `._rigscope({ source: 'in' })` / `'loops'` | the raw input / the loop bus alone |
 
+A widget has to hang off a pattern. When it shouldn't sit on a sounding line,
+use **`aether`** or **`nullptr`** — two stage names for Strudel's `silence`
+(the empty pattern: no sound, changes nothing), on their own line or inside
+`stack(...)`: `aether._rigscope(viz())`, `nullptr._wave(viz('tall'))`.
+
 `_rigscope` options: `color` (any CSS colour — `palette.accent` works),
 `thickness` (px, default 2), `scale` (vertical zoom), `smear` (0–0.98 fading
 trail), `align: false` (don't lock to a zero crossing). The trace turns pink
