@@ -1445,6 +1445,18 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     body:has(#topbar.zen) #strudel-panel.fs {
       top: max(var(--strudel-fs-pad, 0px), env(safe-area-inset-top)) !important;
     }
+    /* …which puts the header's right end (⛶ ◌ ×) under #zen-handle — the
+       44px spinner fixed at top-right (right: 1rem) that exits zen. Keep its
+       slot clear: shift the header's right edge in by however much of that
+       slot the panel covers (less as the fullscreen pad pulls the panel's
+       own edge in). × is absolutely pinned to the corner (see "Panel close"
+       below), so it moves by the same amount as the padding that reserves
+       its column. */
+    body:has(#topbar.zen) #strudel-panel.fs {
+      --zen-slot: max(0px, 1rem + 44px - max(var(--strudel-fs-pad, 0px), env(safe-area-inset-right)));
+    }
+    body:has(#topbar.zen) #strudel-panel.fs #strudel-header { padding-right: calc(2.75rem + var(--zen-slot)); }
+    body:has(#topbar.zen) #strudel-panel.fs #btn-strudel-close { right: calc(0.6rem + var(--zen-slot)); }
     /* Fullscreen owns the geometry — drop the resize grips (panel-pos.js
        also refuses their pointerdown; this removes the affordance). */
     #strudel-panel.fs .panel-resize { display: none; }
