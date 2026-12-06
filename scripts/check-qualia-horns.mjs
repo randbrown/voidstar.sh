@@ -6,7 +6,7 @@
 // are built in MediaPipe HandLandmarker geometry: 21 normalized landmarks,
 // wrist 0, fingers MCP→PIP→DIP→TIP.
 
-import { isHornsHand, createHornsDetector } from '../src/lib/qualia/horns.js';
+import { isHornsHand, createHornsDetector, hornsAnchor, findHornsHand } from '../src/lib/qualia/horns.js';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -83,6 +83,18 @@ section('createHornsDetector — hold, debounce, re-arm');
   c.update(horns, 1200); c.update(horns, 1333);
   const again = c.update(horns, 1466);
   check('re-arms after release and fires again', again.fired === true && again.count === 2);
+}
+
+section('hornsAnchor / findHornsHand — where the logo pops out');
+{
+  const h = mkHand({ index: 'ext', pinky: 'ext' });
+  const a = hornsAnchor(h);
+  check('origin = midpoint of index + pinky tips', a && Math.abs(a.x - 0.5) < 1e-9 && Math.abs(a.y - 0.4) < 1e-9, JSON.stringify(a));
+  check('wrist rides along for the heading (fingertips above it)', a && a.wx === 0.5 && a.wy === 0.9 && a.y < a.wy);
+  check('malformed hand → null', hornsAnchor(null) === null && hornsAnchor([]) === null && hornsAnchor(h.slice(0, 10)) === null);
+  const fist = mkHand();
+  check('findHornsHand picks the horns hand', findHornsHand([fist, h]) === h);
+  check('findHornsHand: none / junk → null', findHornsHand([fist]) === null && findHornsHand(null) === null);
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');

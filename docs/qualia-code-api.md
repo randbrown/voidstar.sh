@@ -339,7 +339,11 @@ panel's own lanes and scopes, which stay true-scale.
 `_rigscope` options: `color` (any CSS colour — `palette.accent` works),
 `thickness` (px, default 2), `scale` (extra vertical zoom on top), `auto:
 false` (true scale, no auto-zoom), `smear` (0–0.98 fading trail), `align:
-false` (don't lock to a zero crossing). The trace turns pink on clipping. Widgets idle when scrolled out of view or when the panel is
+false` (don't lock to a zero crossing; `align: 'first'` = the plain first
+rising crossing). By default each frame locks onto the zero crossing whose
+trace best matches the previous frame's, so a harmonically rich note (two
+rising crossings per period) holds still instead of flickering between two
+alignments, which reads as two superimposed lines at display rate. The trace turns pink on clipping. Widgets idle when scrolled out of view or when the panel is
 hidden, and are disposed when their line leaves the code.
 
 **Colours follow the theme.** With no `color`, everything here wears the
@@ -366,17 +370,27 @@ drawn full-width behind the code, over the visuals.
 rigscope()                                        // its own line: rig output, lower half of the stage
 rigscope({ source: 'in', pos: .25, scale: .15 })  // a second one: the raw input, up top
 s("bd*4").rigscope({ smear: .8, thickness: 5 })   // or chained, like .scope()
+rigscope('br')                                    // a small one parked in the bottom-right corner
+rigscope('tl', { source: 'in', size: .2 })        // place + options
+rigscope({ x: .5, pos: .1, size: .4, scale: .05 })  // anywhere: centre x / pos, width, half-height
 ```
 
 | option | |
 |---|---|
 | `pos` | the trace's centre line: 0 = top of the window, 1 = bottom (default `.75`, as `.scope()`) |
-| `scale` | how far it reaches above and below `pos`, as a fraction of the window height (default `.25`; 0.02–0.5) |
+| `scale` | how far it reaches above and below `pos`, as a fraction of the window height (default `.25`; `.08` when placed; 0.02–0.5) |
+| `place` | park a smaller strip instead of the full-width band: `'tl' 'tr' 'bl' 'br'` (corners), `'top' 'bottom'` (edge strips across the width), `'left' 'right' 'center'`. Also the first argument as a string: `rigscope('br')`. Aliases like `'bottom-right'` work |
+| `size` | a placed strip's width, as a fraction of the window width (default `.3`) |
+| `x` | a placed strip's horizontal centre (0 = left, 1 = right); `x` or `size` alone also makes a placed strip |
+| `margin` | inset from the window edge for `place` (default `.02`) |
 | `source`, `color`, `thickness` (default 3), `smear`, `align`, `auto` | as `._rigscope()` |
 
 It is a declaration, like `track()`: the strips on stage are the ones the last
 successful evaluate called for (up to 8), a failed evaluate changes nothing,
-and — like `.scope()` — they clear when Strudel stops. It needs no pattern to
+and — like `.scope()` — they clear when Strudel stops. Calling it (or
+`track()`, `tape()`, `._rigscope()`) also presses the rig's ▶ if the live
+signal is stopped, so the scope isn't a flat line; `qualia.rig.autoplay(false)`
+turns that off. It needs no pattern to
 hang on (as a bare call it returns `aether`), and it adds nothing to the
 sound. Each strip is its own canvas layered right above Strudel's draw canvas
 rather than painted into it (`.scope()` and `.pianoroll()` each wipe that
@@ -765,12 +779,15 @@ qualia.pose.reset()                // every pose setting back to its default —
                                    // lite, dark stage off
 
 qualia.horns.enabled(true)         // metal horns 🤘 detection (hands run in their own worker)
-qualia.horns.config({ sound: 'voidstar', logoMs: 3000, eyesMs: 3000 })
+qualia.horns.config({ sound: 'voidstar', logoMs: 3000, eyesMs: 3000, logoAt: 'hand' })
                                    // reaction: one-shot sound name ('' = silent; the
                                    // default 'voidstar' is bundled — others load first)
                                    // + void* logo / nightcall red-eyes flash lengths
                                    // (0 = skip that flash; eyes flash even with the
-                                   // nightcall toggle off, and never disturb it)
+                                   // nightcall toggle off, and never disturb it).
+                                   // logoAt 'hand' (default): the logo pops out of the
+                                   // throwing hand and glides away from the arm, growing
+                                   // and fading; 'mark': flash at the logo's placement
 qualia.horns.active()              // horns held right now? (pattern conditionals)
 qualia.horns.count()               // fires this session; each fire also dispatches
                                    // a `qualia:horns` window event
@@ -849,6 +866,9 @@ qualia.rig.play(); qualia.rig.stop(); qualia.rig.playing()
                                    // signal transport (header ▶) — play opens
                                    // the input capture + sends the live signal
                                    // to the mix; stop releases the device
+qualia.rig.autoplay(false)         // don't auto-start the signal when an evaluate
+                                   // calls track()/tape()/rigscope()/._rigscope()
+                                   // (default true — it only ever starts it)
 qualia.rig.stopAll()               // the header ■ — whole-rig stop: signal +
                                    // all loops + the freeze stack (+ closes a
                                    // running take)

@@ -1611,7 +1611,7 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
         g.drawImage(strudel, r.left * sx, r.top * sy, r.width * sx, r.height * sy, 0, 0, cols, rows);
       }
       // rigscope() strips (looper-strudel.js): each is its own canvas over a
-      // horizontal band of the viewport (`_band`: top / height as fractions),
+      // box of the viewport (`_band`: left / top / width / height as fractions),
       // right above Strudel's — so feet grip the rig's trace as well.
       if (!crawlerRigBands) crawlerRigBands = document.getElementsByClassName('qualia-rigscope-bg');
       for (let i = 0; i < crawlerRigBands.length; i++) {
@@ -1620,8 +1620,9 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
         const r = getStageRect?.() || { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
         const kx = cols / Math.max(1, r.width), ky = rows / Math.max(1, r.height);
         g.globalCompositeOperation = 'screen';
-        g.drawImage(cv, -r.left * kx, (band.top * window.innerHeight - r.top) * ky,
-          window.innerWidth * kx, band.height * window.innerHeight * ky);
+        const bl = band.left || 0, bw = band.width ?? 1;   // placed strips (rigscope('br')) cover part of the width
+        g.drawImage(cv, (bl * window.innerWidth - r.left) * kx, (band.top * window.innerHeight - r.top) * ky,
+          bw * window.innerWidth * kx, band.height * window.innerHeight * ky);
       }
       crawlerGrid.ingest(g.getImageData(0, 0, cols, rows).data);
     } catch {

@@ -51,6 +51,28 @@ export function isHornsHand(lm) {
 }
 
 /**
+ * Where the 🤘 is and which way it points, for the logo pop-out: the origin
+ * is the midpoint of the two raised fingertips (index + pinky), the heading
+ * runs wrist → origin — out along the forearm, away from the body. Raw
+ * landmark space (normalized camera coords); the caller maps both points to
+ * the screen (mirror / rotation / pose scale) and takes the heading there.
+ * → { x, y, wx, wy } (origin + wrist), or null for a malformed hand.
+ */
+export function hornsAnchor(lm) {
+  if (!Array.isArray(lm) || lm.length < 21) return null;
+  const a = lm[INDEX_TIP], b = lm[PINKY_TIP], w = lm[WRIST];
+  if (![a, b, w].every((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y))) return null;
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, wx: w.x, wy: w.y };
+}
+
+/** The first hand in a detection result that's throwing horns, or null. */
+export function findHornsHand(hands) {
+  if (!Array.isArray(hands)) return null;
+  for (const lm of hands) if (isHornsHand(lm)) return lm;
+  return null;
+}
+
+/**
  * Debounced horns detector. Feed it every hand-detection result (an array
  * of per-hand landmark arrays — empty is fine) with its timestamp; it
  * returns { fired, active, count }. `fired` is true exactly once per

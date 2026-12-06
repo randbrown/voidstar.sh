@@ -206,6 +206,35 @@ export function risingCrossing(buf, limit, zero = 128) {
 }
 
 /**
+ * The trigger the scopes actually use: among the rising zero crossings in
+ * [1, limit), the one whose next `span` samples look most like the trace
+ * drawn last frame (`prev`). A rich tone (pedal steel, a driven amp) crosses
+ * zero upward more than once per period, so "first crossing" hops between
+ * two or three phase alignments from frame to frame; at display rate the eye
+ * fuses those into two or three superimposed traces (a screenshot only ever
+ * catches one). Matching the previous frame locks onto the same alignment,
+ * the way a scope's holdoff does. No `prev` (first frame) → the first
+ * crossing. 0 if there is no crossing at all.
+ */
+export function matchCrossing(buf, limit, span, prev, zero = 0, maxCandidates = 24) {
+  if (!prev || prev.length < span) return risingCrossing(buf, limit, zero);
+  const stride = Math.max(1, span >> 7);       // ~128 points per comparison
+  let best = 0, bestErr = Infinity, seen = 0;
+  for (let i = 1; i < limit && seen < maxCandidates; i++) {
+    if (!(buf[i - 1] < zero && buf[i] >= zero)) continue;
+    seen++;
+    let err = 0;
+    for (let j = 0; j < span; j += stride) {
+      const d = buf[i + j] - prev[j];
+      err += d * d;
+      if (err >= bestErr) break;
+    }
+    if (err < bestErr) { bestErr = err; best = i; }
+  }
+  return best;
+}
+
+/**
  * The scope's auto-zoom: a peak follower with an instant attack and a slow
  * release, so the trace fills the strip whether the rig is whispering or
  * loud, without pumping on every note. → the new follower value.
@@ -236,6 +265,61 @@ export function scopeBand(pos, scale) {
   return { pos: p, scale: k, top: p - k, height: 2 * k };
 }
 export const MAX_BG_SCOPES = 8;
+
+/** Named placements for a background rigscope(): corners, edges, centre. */
+export const SCOPE_PLACES = ['tl', 'tr', 'bl', 'br', 'top', 'bottom', 'left', 'right', 'center'];
+const PLACE_ALIASES = {
+  'top-left': 'tl', 'top-right': 'tr', 'bottom-left': 'bl', 'bottom-right': 'br',
+  topleft: 'tl', topright: 'tr', bottomleft: 'bl', bottomright: 'br',
+  lt: 'tl', rt: 'tr', lb: 'bl', rb: 'br', centre: 'center', middle: 'center', mid: 'center',
+};
+/** 'br', 'bottom-right', 'BR' … → a SCOPE_PLACES entry, or '' if it isn't one. */
+export function normalizePlace(v) {
+  if (typeof v !== 'string') return '';
+  const k = v.trim().toLowerCase();
+  const p = PLACE_ALIASES[k] || k;
+  return SCOPE_PLACES.includes(p) ? p : '';
+}
+
+/**
+ * The box a background rigscope() strip covers, as fractions of the window:
+ * { left, top, width, height, pos, scale, place }.
+ *
+ * With no placement options it is scopeBand() across the full width — the
+ * original rigscope(). `place` ('tl' 'tr' 'bl' 'br' 'top' 'bottom' 'left'
+ * 'right' 'center') parks a smaller strip instead: `size` is its width
+ * (default .3 of the window; edge strips 'top'/'bottom' span the width),
+ * `scale` its half-height (default .08 when placed), `margin` the inset from
+ * the window edge (default .02). `x` (horizontal centre) and `pos` (vertical
+ * centre) override where the place would put it, and either one alone also
+ * switches to a placed strip. The box is kept inside the window.
+ */
+export function scopeRect(o = {}) {
+  const num = (v, d, lo, hi) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
+  const has = (k) => o[k] !== undefined && o[k] !== null && Number.isFinite(Number(o[k]));
+  const place = normalizePlace(o.place);
+  if (!place && !has('x') && !has('size')) {
+    const b = scopeBand(o.pos, o.scale);
+    return { ...b, left: 0, width: 1, place: '' };
+  }
+  const m = num(o.margin, 0.02, 0, 0.2);
+  const k = num(o.scale, 0.08, 0.02, 0.5);
+  const h = 2 * k;
+  const edge = place === 'top' || place === 'bottom';
+  const w = edge && !has('size') ? 1 - 2 * m : num(o.size, 0.3, 0.05, 1);
+  // Default centres per place (x across, y down), before the overrides.
+  let cx = 0.5, cy = 0.5;
+  if (place === 'tl' || place === 'bl' || place === 'left')  cx = m + w / 2;
+  if (place === 'tr' || place === 'br' || place === 'right') cx = 1 - m - w / 2;
+  if (place === 'tl' || place === 'tr' || place === 'top')    cy = m + k;
+  if (place === 'bl' || place === 'br' || place === 'bottom') cy = 1 - m - k;
+  if (!place && !has('pos')) cy = 0.75;      // x / size alone: .scope()'s default line
+  if (has('x'))   cx = num(o.x, cx, 0, 1);
+  if (has('pos')) cy = num(o.pos, cy, 0, 1);
+  const left = Math.max(0, Math.min(1 - w, cx - w / 2));
+  const top  = Math.max(0, Math.min(1 - h, cy - k));
+  return { left, top, width: w, height: h, pos: top + k, scale: k, place };
+}
 
 // ── install ────────────────────────────────────────────────────────────────
 
@@ -375,6 +459,23 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     pump();
   }
 
+  // ── auto-start the rig signal ──
+  // Code that reads or records the rig — track(), tape(), ._rigscope(),
+  // rigscope() — is pointless while the live signal is stopped (a flat scope,
+  // a silent take), so a successful evaluate that calls any of them presses
+  // the rig's ▶ for you, same as the header button (which also lifts a fader
+  // parked at 0). Only ever STARTS it: a stopped signal is the only state it
+  // changes; mute is left alone, and nothing here stops it. The evaluate is a
+  // user gesture, so the input capture is allowed to open. Off with
+  // qualia.rig.autoplay(false).
+  let wantSignal = false;
+  let autoSignal = true;
+  function ensureSignal() {
+    if (!autoSignal || typeof looper.playSignal !== 'function') return;
+    try { if (!looper.isSignalOn?.()) looper.playSignal(); }
+    catch (err) { console.warn('[qualia] rig signal auto-start failed:', err); }
+  }
+
   // Widget generations. `gen` advances when an evaluate starts and every
   // widget call stamps its entry with it, so after a SUCCESSFUL evaluate the
   // entries still on an older generation belong to lines that are gone and
@@ -410,11 +511,14 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
   if (typeof globalThis.addEventListener === 'function') {
     // Anything declared outside an evaluate (the console) doesn't leak into
     // the next one.
-    globalThis.addEventListener('qualia:strudel-evaluate', () => { pending = new Map(); gen++; });
+    globalThis.addEventListener('qualia:strudel-evaluate', () => { pending = new Map(); gen++; wantSignal = false; });
     globalThis.addEventListener('qualia:strudel-evaluated', (e) => {
       const decls = pending;
       pending = new Map();
+      const want = wantSignal;
+      wantSignal = false;
       if (!e.detail?.ok) return;
+      if (want) ensureSignal();
       try { commit(decls); } catch (err) { console.warn('[qualia] track() commit failed:', err); }
       try { pruneWidgets(); } catch {}
     });
@@ -442,6 +546,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     const d = normalizeDecl(name, cycles, opts);
     if (d.error) { console.warn(`[qualia] ${d.error}`); return g.silence; }
     pending.set(d.name, mergeDecl(pending.get(d.name), d, 'rig'));
+    wantSignal = true;
     // A silent lane, so track() sits in a stack() and takes widgets.
     const lane = g.pure(d.name).onTrigger(noop, true);
     return named(d.name, (state) => lane.query(state));
@@ -455,6 +560,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     const d = normalizeDecl(name, cycles, opts);
     if (d.error) { console.warn(`[qualia] ${d.error.replace(/^track\(/, 'tape(')}`); return g.silence; }
     pending.set(d.name, mergeDecl(pending.get(d.name), d, 'tape'));
+    wantSignal = true;
     wanted.add(d.name);
     const have = smp.get(d.name);
     if (have) preload(have);
@@ -525,7 +631,9 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       thickness: clampNum(o.thickness, thickness, 0.5, 12),
       gain,
       smear: clampNum(o.smear, 0, 0, 0.98),
-      align: o.align === undefined ? true : !!o.align,
+      // true (default) → lock to last frame's alignment (matchCrossing);
+      // 'first' → the plain first rising crossing; false → free-running.
+      align: o.align === undefined ? true : (unpattern(o.align) === 'first' ? 'first' : !!o.align),
       auto: o.auto === undefined ? true : !!o.auto,
     };
   };
@@ -655,7 +763,12 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     // Draw half the window, starting on a rising crossing found in the other
     // half, so a steady note stands still.
     const span = n >> 1;
-    const from = cfg.align ? risingCrossing(buf, n - span, 0) : 0;
+    const from = cfg.align === 'first' ? risingCrossing(buf, n - span, 0)
+      : cfg.align ? matchCrossing(buf, n - span, span, sc.prev, 0) : 0;
+    if (cfg.align) {
+      if (!sc.prev || sc.prev.length !== span) sc.prev = new Float32Array(span);
+      sc.prev.set(buf.subarray(from, from + span));
+    }
     let peak = 0;
     for (let i = 0; i < span; i++) { const v = buf[from + i]; const a = v < 0 ? -v : v; if (a > peak) peak = a; }
     // Auto-zoom (cfg.auto, on by default): instrument level sits far below
@@ -705,6 +818,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       scopes.set(id, sc);
     }
     sc.cfg = scopeConfig(o, { thickness: 2, gain: clampNum(o.scale, 1, 0.05, 20) });
+    wantSignal = true;
     const { pixelRatio } = sc.cfg;
     const cw = Math.round(width * pixelRatio), ch = Math.round(height * pixelRatio);
     if (sc.canvas.width !== cw || sc.canvas.height !== ch) { sc.canvas.width = cw; sc.canvas.height = ch; }
@@ -729,8 +843,10 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     const { canvas, band, cfg } = sc;
     canvas.style.top = `${band.top * 100}%`;
     canvas.style.height = `${band.height * 100}%`;
+    canvas.style.left = `${band.left * 100}%`;
+    canvas.style.width = `${band.width * 100}%`;
     canvas._band = band;         // the crawler reads this to map the strip onto its grid (overlay.js)
-    const w = Math.max(1, Math.round((globalThis.innerWidth || 1) * cfg.pixelRatio));
+    const w = Math.max(1, Math.round((globalThis.innerWidth || 1) * band.width * cfg.pixelRatio));
     const h = Math.max(1, Math.round((globalThis.innerHeight || 1) * band.height * cfg.pixelRatio));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   }
@@ -741,7 +857,7 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       if (!sc) {
         const canvas = document.createElement('canvas');
         canvas.className = 'qualia-rigscope-bg';
-        canvas.style.cssText = 'position:fixed;left:0;width:100%;display:block;pointer-events:none;z-index:5;background:transparent';
+        canvas.style.cssText = 'position:fixed;left:0;width:100%;display:block;pointer-events:none;z-index:5;background:transparent';   // left/width/top/height: placeBg
         // After the previous strip (later calls paint over earlier ones),
         // the first one right after Strudel's canvas.
         const prev = i > 0 ? bg[i - 1].canvas : document.getElementById('test-canvas');
@@ -782,25 +898,45 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       try { setBg(list); } catch (err) { console.warn('[qualia] rigscope() failed:', err); }
     });
   }
-  function declareBg(options) {
+  // rigscope(opts), rigscope('br'), rigscope('br', opts) — a bare place
+  // string is shorthand for { place }. ("br" in double quotes reaches us as
+  // a mini-notation Pattern; unpattern() reads it back.)
+  function bgOptions(a, b) {
+    const obj = (v) => (v && typeof v === 'object' && typeof v.queryArc !== 'function') ? v : null;
+    const lead = unpattern(a);
+    if (typeof lead === 'string') return { ...(obj(b) || {}), place: lead };
+    return obj(a) || {};
+  }
+  function declareBg(a, b) {
     if (bgPending.length >= MAX_BG_SCOPES) return;
-    const o = (options && typeof options === 'object' && typeof options.queryArc !== 'function') ? options : {};
+    const o = bgOptions(a, b);
+    const place = unpattern(o.place);
+    if (place !== undefined && !normalizePlace(place)) {
+      console.warn(`[qualia] rigscope(): unknown place ${JSON.stringify(place)} — use one of ${SCOPE_PLACES.join(' ')}`);
+    }
     bgPending.push({
       cfg: scopeConfig(o, { thickness: 3, gain: 1 }),
-      band: scopeBand(unpattern(o.pos), unpattern(o.scale)),
+      band: scopeRect({
+        place, pos: unpattern(o.pos), scale: unpattern(o.scale),
+        x: unpattern(o.x), size: unpattern(o.size), margin: unpattern(o.margin),
+      }),
     });
+    wantSignal = true;
   }
   // As its own line — rigscope() — or chained like .scope(): s("bd*4").rigscope().
-  defineFn('rigscope', (options) => { declareBg(options); return g.silence; });
+  defineFn('rigscope', (a, b) => { declareBg(a, b); return g.silence; });
   const proto = g.Pattern?.prototype;
   if (proto && (!proto.rigscope || proto.rigscope.__qualiaBinding)) {
-    proto.rigscope = function (options) { declareBg(options); return this; };
+    proto.rigscope = function (a, b) { declareBg(a, b); return this; };
     proto.rigscope.__qualiaBinding = true;
   } else if (proto) {
     console.warn('[qualia] strudel binding ".rigscope()" skipped — Pattern.rigscope already defined');
   }
 
   return {
+    /** Auto-start the rig signal when code reads/records it (default on). */
+    getAutoSignal: () => autoSignal,
+    setAutoSignal: (on) => { autoSignal = !!on; },
     /** Names declared by the last successful evaluate. */
     declared: () => [...committed.keys()],
     /** Delete every named track the current code doesn't declare (and that
