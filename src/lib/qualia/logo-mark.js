@@ -604,6 +604,12 @@ export function createLogoMark({ getStageRect, onConfigChange, getSceneLayers, p
   let cssRect = { x: 0, y: 0, w: 0, h: 0 };   // CSS px, stage-relative
   let dragging = false;
 
+  // ── Pop-out burst — a transient flight that overrides placement: the mark
+  // springs up small at an origin (the horns 🤘 hand) and glides outward
+  // along a heading (away from the arm), growing to full size, then fades.
+  // Stage-relative CSS px; null while idle. See popAt().
+  let burst = null;   // { x, y, dx, dy, travel, t0, ms, k, fade }
+
   // ── DVD-drift state — mark centre in stage-fraction coords + unit heading.
   let driftX = 0.5, driftY = 0.5, driftVX = 0.62, driftVY = 0.78;
   let driftInit = false;
@@ -1215,6 +1221,7 @@ export function createLogoMark({ getStageRect, onConfigChange, getSceneLayers, p
   function layout(force = false) {
     if (!canvas) return;
     const stage = getStageRect?.() || { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    if (burst) { layoutBurst(stage); return; }
     const drifting = driftActive() && driftInit;
     const posKey = drifting
       ? `drift|${driftX.toFixed(4)}|${driftY.toFixed(4)}|${cfg.size}|${cfg.centerSize}`
@@ -1256,6 +1263,62 @@ export function createLogoMark({ getStageRect, onConfigChange, getSceneLayers, p
     if (canvas.width !== bpx || canvas.height !== bpx) {
       canvas.width = bpx; canvas.height = bpx;
     }
+  }
+
+  // Burst placement: the backing buffer stays at the full mark size (no GL
+  // realloc per frame); only the CSS box shrinks, so the pop-in scale is a
+  // free compositor resample. lastPosKey is cleared so the normal layout
+  // re-anchors the moment the burst ends.
+  function layoutBurst(stage) {
+    const s = markSize();
+    const b = burst;
+    const t = Math.max(0, Math.min(1, (performance.now() - b.t0) / b.ms));
+    const easeOut = 1 - Math.pow(1 - t, 3);
+    // Pop: 0.25 → ~1.06 → 1 over the first 30 %, a small overshoot so it
+    // reads as springing out of the hand rather than fading in.
+    const u = Math.min(1, t / 0.3);
+    const pop = 0.25 + 0.75 * (1 + 2.2 * Math.pow(u - 1, 3) + 1.2 * Math.pow(u - 1, 2));
+    b.k = Math.max(0.2, pop);
+    // Fade: in over the first 8 %, out over the last 30 % (into uOpacity).
+    b.fade = Math.min(1, t / 0.08) * Math.min(1, (1 - t) / 0.3);
+    const cw = s * b.k;
+    const cx = b.x + b.dx * b.travel * easeOut;
+    const cy = b.y + b.dy * b.travel * easeOut;
+    // Kept on stage (the whole box, so the glow never clips at an edge).
+    const x = Math.max(0, Math.min(stage.width  - cw, cx - cw / 2));
+    const y = Math.max(0, Math.min(stage.height - cw, cy - cw / 2));
+    cssRect = { x, y, w: cw, h: cw };
+    canvas.style.left   = `${stage.left + x}px`;
+    canvas.style.top    = `${stage.top + y}px`;
+    canvas.style.width  = `${cw}px`;
+    canvas.style.height = `${cw}px`;
+    lastPosKey = '';
+    const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+    const bpx = Math.min(Math.round(s * dpr), BACKING_CAP);
+    if (canvas.width !== bpx || canvas.height !== bpx) { canvas.width = bpx; canvas.height = bpx; }
+  }
+
+  /**
+   * Pop the mark out at a point and send it gliding along a heading — the
+   * horns 🤘 reaction (page-init.js) launches it from the throwing hand,
+   * heading away from the forearm. Overrides placement + drift; after `ms`
+   * it holds its last, faded-out frame until the page hides the mark
+   * (setEnabled(false)) or cancelPop() sends it home.
+   * @param {{x:number, y:number, dx?:number, dy?:number, ms?:number, travel?:number}} o
+   *   x, y   origin, stage-relative CSS px
+   *   dx, dy heading (normalised here; 0,0 → straight up)
+   *   ms     flight length (default 3000)
+   *   travel distance covered, CSS px (default 0.9 × the mark size)
+   */
+  function popAt(o) {
+    if (!o || !Number.isFinite(o.x) || !Number.isFinite(o.y)) return;
+    let dx = Number(o.dx) || 0, dy = Number(o.dy) || 0;
+    const n = Math.hypot(dx, dy);
+    if (n < 1e-6) { dx = 0; dy = -1; } else { dx /= n; dy /= n; }
+    const ms = Math.max(200, Number(o.ms) || 3000);
+    const travel = Number.isFinite(o.travel) ? Math.max(0, o.travel) : markSize() * 0.9;
+    burst = { x: o.x, y: o.y, dx, dy, travel, t0: performance.now(), ms, k: 0.25, fade: 0 };
+    if (enabled) layout(true);
   }
 
   // ── Drag-to-place ─────────────────────────────────────────────────────────
@@ -1355,7 +1418,11 @@ export function createLogoMark({ getStageRect, onConfigChange, getSceneLayers, p
     // at the new spot. Speed is stage-widths/sec on BOTH axes (constant
     // pixel velocity, like the original screensaver), bouncing with the
     // mark's own half-size as the margin. Paused mid-drag.
-    if (driftActive() && !dragging) {
+    // A finished flight holds its last (fully faded) frame rather than
+    // snapping home: the page hides the mark on the same beat, and a frame
+    // of the full-bright mark at its corner in between would read as a glitch.
+    // setEnabled(false) / cancelPop() end it.
+    if (driftActive() && !dragging && !burst) {
       const stage = getStageRect?.() || { width: window.innerWidth, height: window.innerHeight };
       if (!driftInit) {
         driftInit = true;
@@ -1455,7 +1522,7 @@ export function createLogoMark({ getStageRect, onConfigChange, getSceneLayers, p
     gl.uniform1f(U('uOrbitAmount'),     ORBIT);
     gl.uniform1i(U('uPalette'),         Math.max(0, PALETTES.indexOf(cfg.palette)));
     gl.uniform1f(U('uGlowAmt'),         cfg.glow);
-    gl.uniform1f(U('uOpacity'),         cfg.opacity);
+    gl.uniform1f(U('uOpacity'),         cfg.opacity * (burst ? burst.fade : 1));
     gl.uniform1f(U('uSpectrumAmt'),     cfg.spectrum);
     gl.uniform2f(U('uCaption'),         CAPTION_Y0, captionBandH);
     gl.uniform2f(U('uLogoHalf'),        logoHalfPX, logoHalfPY);
@@ -1496,6 +1563,7 @@ export function createLogoMark({ getStageRect, onConfigChange, getSceneLayers, p
 
   function setEnabled(on) {
     on = !!on;
+    if (!on) burst = null;        // a pop-out never outlives the mark
     if (on === enabled) return;
     if (on && !build()) return;   // GL unavailable → stay off
     enabled = on;
@@ -1562,6 +1630,11 @@ export function createLogoMark({ getStageRect, onConfigChange, getSceneLayers, p
     setSuppressed,
     setConfig,
     getConfig: () => ({ ...cfg }),
+    popAt,
+    /** Cancel a pop-out flight (the mark snaps back to its anchor). */
+    cancelPop: () => { if (burst) { burst = null; if (enabled) layout(true); } },
+    /** Mid pop-out flight? */
+    isPopping: () => !!burst,
     /** The mark canvas (null until first enable) — for cam-walk layering. */
     getCanvas: () => canvas,
     /** The scanner-HUD canvas while detector mode is live (else null) — for
@@ -1569,7 +1642,7 @@ export function createLogoMark({ getStageRect, onConfigChange, getSceneLayers, p
     getHudCanvas: () => (detectorHeld && hudCanvas && enabled && !suppressed ? hudCanvas : null),
     /** True when the mark should ride the cam walk (large centered mode).
      *  A drifting mark never walks — the two motions fight each other. */
-    walksWithCam: () => enabled && !suppressed && cfg.position === 'center' && cfg.walk !== false && !driftActive(),
+    walksWithCam: () => enabled && !suppressed && !burst && cfg.position === 'center' && cfg.walk !== false && !driftActive(),
     /** Stage-relative CSS-px rect, for the recorder composite. */
     getStageRelRect: () => (enabled && built && !suppressed ? { ...cssRect } : null),
   };

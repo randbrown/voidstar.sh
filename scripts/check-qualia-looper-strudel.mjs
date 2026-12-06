@@ -5,6 +5,7 @@
 import {
   unpattern, normalizeDecl, mergeDecl, planActions, stateLabel, countInNumber, risingCrossing,
   soundName, tapeOffset, followPeak, scopeZoom, scopeBand,
+  matchCrossing, scopeRect, normalizePlace, SCOPE_PLACES,
 } from '../src/lib/qualia/looper-strudel.js';
 import { normalizeZoom } from '../src/lib/qualia/looper-render.js';
 import { buildRigColors, rigColors, FALLBACK_RIG_COLORS } from '../src/lib/qualia/rig-colors.js';
@@ -139,6 +140,35 @@ check('respects the search limit', risingCrossing(wave, 2) === 0);
 const fwave = Float32Array.from(wave, (b) => (b - 128) / 128);
 check('same crossing on float data (zero = 0)', risingCrossing(fwave, 32, 0) === x);
 
+// A tone with a strong 2nd harmonic crosses zero upward TWICE per period:
+// first-crossing trigger hops between those two alignments frame to frame
+// (two superimposed traces on screen); matchCrossing stays on one.
+const P = 100, N = 2048, SPAN = 1024;
+const rich = (off) => Float32Array.from({ length: N }, (_, i) => {
+  const t = (i + off) / P * 2 * Math.PI;
+  return Math.sin(t) + 0.9 * Math.sin(2 * t + 0.7);
+});
+const ups = (b) => { const o = []; for (let i = 1; i < N - SPAN; i++) if (b[i - 1] < 0 && b[i] >= 0) o.push(i); return o; };
+check('fixture: two rising crossings per period', ups(rich(0)).filter((i) => i < P).length === 2, JSON.stringify(ups(rich(0)).slice(0, 4)));
+// Frame A aligned on the "big" crossing; next frame the buffer has moved on
+// so the FIRST crossing in it is the other one.
+const fa = rich(0), aFrom = matchCrossing(fa, N - SPAN, SPAN, null, 0);
+check('no previous frame → first crossing', aFrom === risingCrossing(fa, N - SPAN, 0));
+const prevA = fa.slice(aFrom, aFrom + SPAN);
+let hops = 0, steady = 0;
+for (let off = 7; off < 400; off += 37) {
+  const fb = rich(off);
+  const first = risingCrossing(fb, N - SPAN, 0);
+  const m = matchCrossing(fb, N - SPAN, SPAN, prevA, 0);
+  const phase = (i) => ((i + off) % P + P) % P;
+  const d = Math.abs(phase(m) - aFrom % P);
+  if (phase(first) !== aFrom % P) hops++;
+  if (d <= 1 || d >= P - 1) steady++;
+}
+check('first-crossing trigger hops alignment on a rich tone', hops > 0, `hops ${hops}`);
+check('matchCrossing keeps the same alignment every frame', steady === 11, `steady ${steady}/11`);
+check('matchCrossing: no crossing → 0', matchCrossing(new Float32Array(N), N - SPAN, SPAN, prevA, 0) === 0);
+
 section('zoom — waveforms fill their strip');
 const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
 check('lane: a take peaking at 0.1 is drawn 10× (fills the lane)', near(normalizeZoom(0.1), 10));
@@ -157,6 +187,24 @@ check('defaults: centre .75, reach .25 → the lower half', eq(scopeBand(), { po
 check('pos / scale place the strip', eq(scopeBand(0.25, 0.125), { pos: 0.25, scale: 0.125, top: 0.125, height: 0.25 }));
 check('clamped: pos 0..1, scale .02...5', scopeBand(7, 9).pos === 1 && scopeBand(7, 9).scale === 0.5 && scopeBand(-1, 0).pos === 0 && scopeBand(-1, 0).scale === 0.02);
 check('junk falls back to the defaults', eq(scopeBand('x', NaN), scopeBand()));
+
+section('rigscope() placement (place / x / size / margin)');
+const close = (a, b) => Object.keys(b).every((k) => typeof b[k] === 'number' ? Math.abs(a[k] - b[k]) < 1e-9 : a[k] === b[k]);
+check('no placement → full-width band, as before', eq(scopeRect({}), { ...scopeBand(), left: 0, width: 1, place: '' }));
+check('pos / scale alone stay full width', scopeRect({ pos: 0.25, scale: 0.1 }).width === 1 && close(scopeRect({ pos: 0.25, scale: 0.1 }), { top: 0.15, height: 0.2 }));
+const br = scopeRect({ place: 'br' });
+check("'br': .3 wide, .16 tall, inset .02 from the bottom-right", close(br, { left: 0.68, top: 0.82, width: 0.3, height: 0.16, place: 'br' }), JSON.stringify(br));
+check("'tl' mirrors it", close(scopeRect({ place: 'tl' }), { left: 0.02, top: 0.02, width: 0.3, height: 0.16 }));
+check("'center' is centred", close(scopeRect({ place: 'center' }), { left: 0.35, top: 0.42, width: 0.3, height: 0.16 }));
+check("'bottom' spans the width inside the margins", close(scopeRect({ place: 'bottom' }), { left: 0.02, width: 0.96, top: 0.82 }));
+check("'right' sits mid-height on the right", close(scopeRect({ place: 'right' }), { left: 0.68, top: 0.42 }));
+check('size / scale / margin resize it', close(scopeRect({ place: 'br', size: 0.2, scale: 0.05, margin: 0 }), { left: 0.8, top: 0.9, width: 0.2, height: 0.1 }));
+check('pos overrides the place\'s height', close(scopeRect({ place: 'br', pos: 0.5 }), { top: 0.42, left: 0.68 }));
+check('x alone → a placed strip centred on x', close(scopeRect({ x: 0.25 }), { left: 0.1, width: 0.3, top: 0.67 }));
+check('kept inside the window', (() => { const r = scopeRect({ x: 1, pos: 1, size: 0.5, scale: 0.2 }); return close(r, { left: 0.5, top: 0.6 }); })());
+check('aliases: bottom-right / BR / rb', ['bottom-right', 'BR', 'rb'].every((p) => normalizePlace(p) === 'br'));
+check('unknown place → full-width default', normalizePlace('nowhere') === '' && scopeRect({ place: 'nowhere' }).width === 1);
+check('every SCOPE_PLACES entry places a strip', SCOPE_PLACES.every((p) => scopeRect({ place: p }).place === p));
 
 section('theme colours for the rig canvases');
 const rc = buildRigColors({ accent: [1, 2, 3], cyan: [4, 5, 6], pink: [7, 8, 9], amber: [10, 11, 12], text: [13, 14, 15] });

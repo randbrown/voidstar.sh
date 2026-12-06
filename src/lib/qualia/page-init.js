@@ -7,7 +7,7 @@ import { createCore }    from './core.js';
 import { initEntangleUI } from './entangle-ui.js';
 import { createAudio }   from './audio.js';
 import { createPose }    from './pose.js';
-import { createHornsDetector } from './horns.js';
+import { createHornsDetector, findHornsHand, hornsAnchor } from './horns.js';
 import { createOverlay } from './overlay.js';
 import { createCamWalk, CAM_WALK_DEFAULTS } from './cam-walk.js';
 import { createLogoMark, LOGO_MARK_DEFAULTS } from './logo-mark.js';
@@ -64,7 +64,7 @@ import {
   includedStepIndices as phaseIncludedIndices,
   stepLabel as phaseStepLabel,
 } from './phase-pool.js';
-import { bindVideoElement, getRotation, setRotation, cycleRotation, getMirror, setMirror, toggleMirror, setActiveCamera } from './video.js';
+import { lmToCanvas, bindVideoElement, getRotation, setRotation, cycleRotation, getMirror, setMirror, toggleMirror, setActiveCamera } from './video.js';
 import nullQuale       from './fx/null.js';
 import chladni         from './fx/chladni.js';
 import singularityLens from './fx/singularity-lens.js';
@@ -315,7 +315,9 @@ export function initQualiaPage() {
   // pose-menu toggles. `sound` names a registered Strudel sound to one-shot
   // on detection ('' = silent); `logoMs` is the void* logo flash length
   // (0 = no flash).
-  const HORNS_DEFAULTS = { sound: 'voidstar', logoMs: 3000, eyesMs: 3000 };
+  // logoAt: 'hand' pops the logo out of the throwing hand and glides it away
+  // from the arm; 'mark' flashes it at its usual placement (the old look).
+  const HORNS_DEFAULTS = { sound: 'voidstar', logoMs: 3000, eyesMs: 3000, logoAt: 'hand' };
   // Hard-kick gates (detector far below) — up here so settings can persist it.
   const hardKickConfig = { ...HARD_KICK_DEFAULTS };
   function patchHardKickConfig(c) {
@@ -4152,6 +4154,7 @@ export function initQualiaPage() {
   }
   function setLogoOn(on) {
     logoOn = !!on;
+    logoMark.cancelPop();   // the performer's own logo sits at its placement, not mid horns-flight
     logoMark.setEnabled(logoOn);
     // GL context unavailable → the layer refuses to enable; reflect reality.
     logoOn = logoMark.isEnabled();
@@ -4238,12 +4241,33 @@ export function initQualiaPage() {
       return r;
     };
   }
-  function hornsFire() {
+  // The throwing hand → a pop-out launch in stage CSS px: origin at the
+  // raised fingertips, heading wrist → fingertips as drawn on screen (so
+  // mirror / rotation / pose scale are all accounted for, exactly as the
+  // skeleton and finger overlays place them). null → no usable hand.
+  function hornsLaunch(hands) {
+    const a = hornsAnchor(findHornsHand(hands));
+    if (!a) return null;
+    const st = getStageRect();
+    const pf = core.field?.pose || {};
+    const ps = pf.poseScale || 1, ox = pf.poseOffsetX || 0, oy = pf.poseOffsetY || 0;
+    const map = (x, y) => lmToCanvas(0.5 + (x - 0.5) * ps + ox, 0.5 + (y - 0.5) * ps + oy, st.width, st.height);
+    const [x, y] = map(a.x, a.y);
+    const [wx, wy] = map(a.wx, a.wy);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { x, y, dx: x - wx, dy: y - wy };
+  }
+  function hornsFire(hands) {
     // Logo flash — straight through logoMark rather than setLogoOn so the
     // transient never touches persisted settings or the topbar button, and
-    // can't fight a performer who already has the logo up.
+    // can't fight a performer who already has the logo up. With logoAt
+    // 'hand' (default) it pops out of the throwing hand and glides away from
+    // the arm; a manual fire() (no hand) flashes at the usual placement.
     const ms = Math.max(0, +hornsConfig.logoMs || 0);
     if (ms > 0 && !logoOn) {
+      const launch = hornsConfig.logoAt !== 'mark' ? hornsLaunch(hands) : null;
+      if (launch) logoMark.popAt({ ...launch, ms });
+      else logoMark.cancelPop();
       logoMark.setEnabled(true);
       clearTimeout(hornsLogoTimer);
       hornsLogoTimer = setTimeout(() => { if (!logoOn) logoMark.setEnabled(false); }, ms);
@@ -4283,7 +4307,7 @@ export function initQualiaPage() {
   }
   pose.onHands((hands, t) => {
     if (!hornsOn) return;
-    if (hornsDetector.update(hands, t).fired) hornsFire();
+    if (hornsDetector.update(hands, t).fired) hornsFire(hands);
   });
   // Hand-model arming — the single choke point ORing its two consumers:
   // the horns 🤘 toggle and any active quale declaring `wantsHands` (e.g.
@@ -9507,7 +9531,8 @@ export function initQualiaPage() {
       },
       getHornsCount: () => hornsDetector.count(),
       isHornsActive: () => hornsDetector.active(),
-      fireHorns: () => hornsFire(),
+      // A manual fire still pops from the hand when one is in view throwing horns.
+      fireHorns: () => hornsFire(core.field?.pose?.hands?.landmarks),
       setAudioMode: (m) => setAudioMode(m).catch(err => console.warn('[qualia] code api setAudioMode:', err)),
       getAudioMode: () => audioMode,
       setAudioTunables: (t) => {

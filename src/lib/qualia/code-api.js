@@ -721,6 +721,13 @@ export function installCodeApi(deps) {
       stop:    () => safe(() => looper.stopSignal()),
       stopAll: () => safe(() => looper.stopRig()),
       playing: () => !!safe(() => looper.isSignalOn(), false),
+      /** Auto-start the signal when an evaluate calls track(), tape(),
+       *  ._rigscope() or rigscope() and it's stopped (default true). Only ever
+       *  starts it; autoplay(false) leaves the transport to you. */
+      autoplay: gsBool(() => _autoSignalPref, (on) => {
+        _autoSignalPref = !!on;
+        _looperBindings?.setAutoSignal?.(_autoSignalPref);
+      }),
       /** Toggle a pedalboard stage: earth/metal/comp/spring/delay/reverb/eq/geq/peq/
        *  cab/amp/hpf, or a noise gate — gate (strip-wide), earthGate/metalGate
        *  (per-pedal; each only runs while its drive is engaged). `boost` is the
@@ -953,6 +960,7 @@ let _bindPollT = null;
 // Handle from installLooperBindings (track() + the looper widgets), once the
 // Strudel globals exist — qualia.looper.capture() goes through its queue.
 let _looperBindings = null;
+let _autoSignalPref = true;   // qualia.rig.autoplay — survives the bindings installing late
 
 function atAudibleTime(args, fn) {
   const hap = args[0];
@@ -1043,6 +1051,7 @@ function tryRegisterStrudelBindings(api, hooks) {
   // live in looper-strudel.js.)
   try {
     _looperBindings = installLooperBindings({ g, looper: hooks.looper, defineFn, defineWidget });
+    _looperBindings?.setAutoSignal?.(_autoSignalPref);
   } catch (e) {
     console.warn('[qualia] looper strudel bindings skipped:', e);
   }
