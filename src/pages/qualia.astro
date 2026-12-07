@@ -2238,6 +2238,9 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       -webkit-appearance: none; margin: 0;
     }
     .seq-num-wide { width: 6ch; }
+    /* Pedal-sense pilot fields: five-digit Hz, signed two-digit dB. */
+    #rig-sense-freq { width: 8ch; }
+    #rig-sense-level { width: 6ch; }
     .seq-num:focus { border-color: var(--accent); color: var(--accent); }
     /* Kit picker — matches the .seq-num field aesthetic but sizes to its
        label text rather than a fixed char width. */
@@ -2534,7 +2537,12 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     .rig-scope-gain-wrap { display: inline-flex; align-items: center; gap: 0.2rem; }
     .rig-scope-gain-lab { color: var(--muted); font-size: 0.66rem; opacity: 0.7; }
     .rig-scope-gain { width: 60px; }
-    #btn-rig-channels { padding: 0.1rem 0.5rem; font-size: 0.66rem; line-height: 1; min-width: 4ch; }
+    #btn-rig-channels, #btn-rig-sense, #btn-rig-sense-cal { padding: 0.1rem 0.5rem; font-size: 0.66rem; line-height: 1; min-width: 4ch; white-space: nowrap; }
+    /* The input box carries the pedal-sense rows — wide enough that they sit
+       on one line each, and wrapping rather than spilling if it's squeezed. */
+    #rig-strip-util-body #rig-util-input { flex: 1 1 190px; }
+    #rig-util-input .rig-ctl { flex-wrap: wrap; }
+    #rig-sense-info { min-width: 0; overflow-wrap: anywhere; }
     #btn-rig-buffer { padding: 0.1rem 0.5rem; font-size: 0.66rem; line-height: 1; }
     #btn-rig-buffer.active {
       color: var(--cyan); border-color: var(--cyan);
@@ -5135,6 +5143,25 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
           <input type="number" id="rig-iface-dbu" class="seq-num seq-num-wide" min="-20" max="30" step="0.5" value="12" aria-label="Interface input level in dBu at 0 dBFS" />
           <span class="rig-ctl-label">dBu</span>
         </div>
+        <div class="rig-ctl" id="rig-sense" title="Pedal sense: use a real volume pedal as the strip's post-drive volume pedal. A quiet pilot tone leaves the chosen interface OUTPUT, runs through the pedal, and comes back on the chosen INPUT; its level sets the 'volume pedal' stage. Patch: output → pedal in, pedal out → input. Plug the instrument straight into its own input (set chan to that input only). Floor the pedal and press cal once.">
+          <span class="rig-ctl-label">pedal</span>
+          <button class="ctrl-btn" id="btn-rig-sense">sense off</button>
+          <button class="ctrl-btn" id="btn-rig-sense-cal" title="Floor the pedal (full volume), then press — stores that level as 100%">cal</button>
+        </div>
+        <div class="rig-ctl">
+          <span class="rig-ctl-label">out</span>
+          <input type="number" id="rig-sense-out" class="seq-num" min="1" max="32" step="1" value="3" aria-label="Pilot tone output channel" />
+          <span class="rig-ctl-label">in</span>
+          <input type="number" id="rig-sense-in" class="seq-num" min="1" max="32" step="1" value="2" aria-label="Pilot tone return input channel" />
+        </div>
+        <div class="rig-ctl" title="Pilot tone frequency and level. If you can hear the tone, move it out of hearing (18000–19000 Hz) and/or turn it down (−40 dB still tracks fine). Changing either needs a fresh cal.">
+          <span class="rig-ctl-label">tone</span>
+          <input type="number" id="rig-sense-freq" class="seq-num seq-num-wide" min="200" max="21000" step="100" value="2000" aria-label="Pilot tone frequency in Hz" />
+          <span class="rig-ctl-label">Hz</span>
+          <input type="number" id="rig-sense-level" class="seq-num" min="-60" max="-6" step="1" value="-24" aria-label="Pilot tone level in dBFS" />
+          <span class="rig-ctl-label">dB</span>
+        </div>
+        <div class="rig-ctl"><span class="rig-ctl-label" id="rig-sense-info" style="opacity:0.8;white-space:pre-wrap;font-variant-numeric:tabular-nums"></span></div>
       </div>
     </div>
   </section>

@@ -58,6 +58,7 @@ const RIG_MUTE_KEY   = `${NS}.rigMuted`;  // rig master mute (signal + loops)
 const RIG_LEVEL_KEY  = `${NS}.rigLevel`;  // rig master output level
 const RIG_LIMITER_KEY = `${NS}.rigLimiter`; // rig master brickwall limiter (signal + loops)
 const CHANNELS_KEY   = `${NS}.channels`;   // input: 'mono' | 'stereo' | 'left' | 'right'
+const SENSE_KEY      = `${NS}.pedalSense`;   // pedal sense (pilot tone through a real volume pedal) — hardware, like the interface level
 const IFACEDBU_KEY   = `${NS}.interfaceDbu`; // interface instrument-input level (dBu @ 0 dBFS) for NAM input calibration
 // Input channel modes, in click-cycle order. 'left'/'right' take one channel
 // of a stereo interface (labelled ch 1 / ch 2) so a 2-input device can split
@@ -423,6 +424,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
   const sigStateBtn = document.getElementById('rig-sig-state');
   const btnChannels = document.getElementById('btn-rig-channels');
   const ifaceDbuEl  = document.getElementById('rig-iface-dbu');
+  const senseBtn = document.getElementById('btn-rig-sense'), senseCalBtn = document.getElementById('btn-rig-sense-cal');
+  const senseOutEl = document.getElementById('rig-sense-out'), senseInEl = document.getElementById('rig-sense-in');
+  const senseInfoEl = document.getElementById('rig-sense-info');
+  const senseFreqEl = document.getElementById('rig-sense-freq'), senseLevelEl = document.getElementById('rig-sense-level');
   const scopeCanvas = document.getElementById('rig-scope');
   const scopeOutCanvas = document.getElementById('rig-scope-out');
   const scopesWrap  = document.getElementById('rig-scopes');
@@ -580,6 +585,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   looperAudio.primeSignal(model.signalLevel, model.signalMuted);   // value-only; capture opens on a gesture
   looperAudio.setChannels(model.channels);                         // value-only until capture opens
   looperAudio.setInterfaceLevel(model.interfaceDbu);               // NAM input calibration reference
+  try { looperAudio.setPedalSense(JSON.parse(lsGet(SENSE_KEY, 'null')) || {}); } catch {}   // value-only until capture opens
   looperAudio.setStripConfig(model.strip);                         // applied when capture opens
 
   // Per-track renderers + DOM handles, keyed by track id.
@@ -1655,6 +1661,38 @@ export function createLooper({ audio, syncStrudel } = {}) {
     refreshIfaceDbu();
     if (ampLoadedModel) setLoaderMsg('amp', ampSummary(ampLoadedName, ampLoadedModel), false);
   }
+  // Pedal sense — see looper-audio.js. The audio side owns the config; this
+  // persists it and shows what's coming back so patching is debuggable.
+  function setPedalSense(cfg) {
+    const s = looperAudio.setPedalSense(cfg);
+    lsSet(SENSE_KEY, JSON.stringify({ on: s.on, out: s.out, in: s.in, freq: s.freq, level: s.level, ref: s.ref }));
+    refreshPedalSense();
+  }
+  function refreshPedalSense() {
+    const s = looperAudio.getPedalSense?.();
+    if (!s || !senseBtn) return;
+    senseBtn.classList.toggle('active', s.on);
+    senseBtn.textContent = s.on ? 'sense on' : 'sense off';
+    if (senseOutEl && document.activeElement !== senseOutEl) senseOutEl.value = String(s.out);
+    if (senseInEl && document.activeElement !== senseInEl) senseInEl.value = String(s.in);
+    if (senseFreqEl && document.activeElement !== senseFreqEl) senseFreqEl.value = String(s.freq);
+    if (senseLevelEl && document.activeElement !== senseLevelEl) senseLevelEl.value = String(s.level);
+    if (!senseInfoEl) return;
+    let t = '';
+    if (s.on) {
+      // Fixed-width fields on a line of their own (the element is
+      // white-space: pre-wrap), so the readout doesn't re-wrap as the digits
+      // change; anything wordy goes on the line below.
+      if (s.running) {
+        const ret = s.returnDb == null ? '  — ' : String(Math.round(s.returnDb)).padStart(4);
+        const pos = s.pos == null ? '  —' : String(Math.round(s.pos * 100)).padStart(3);
+        t = `return ${ret} dB · pedal ${pos}%`;
+      }
+      const tail = [s.maxOut ? `${s.maxOut} outs` : '', s.note].filter(Boolean).join(' · ');
+      if (tail) t += (t ? '\n' : '') + tail;
+    }
+    if (senseInfoEl.textContent !== t) senseInfoEl.textContent = t;
+  }
   function refreshIfaceDbu() {
     if (ifaceDbuEl && document.activeElement !== ifaceDbuEl) ifaceDbuEl.value = String(model.interfaceDbu);
   }
@@ -2430,7 +2468,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     if (model.stripOpen && !_latTimer) {
       updateLatencyReadout();
       _latTimer = setInterval(updateLatencyReadout, 1000);
-      _ampInTimer = setInterval(updateAmpInput, 100);
+      _ampInTimer = setInterval(() => { updateAmpInput(); refreshPedalSense(); }, 100);
     } else if (!model.stripOpen && _latTimer) {
       clearInterval(_latTimer); _latTimer = null;
       clearInterval(_ampInTimer); _ampInTimer = null;
@@ -5578,6 +5616,19 @@ export function createLooper({ audio, syncStrudel } = {}) {
     ifaceDbuEl.addEventListener('change', () => setInterfaceDbu(ifaceDbuEl.value));
     // Typing in the field must not reach the page's global key shortcuts.
     ifaceDbuEl.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') ifaceDbuEl.blur(); });
+  }
+  if (senseBtn) senseBtn.addEventListener('click', () => setPedalSense({ on: !looperAudio.getPedalSense().on }));
+  if (senseCalBtn) senseCalBtn.addEventListener('click', () => {
+    const s = looperAudio.getPedalSense();
+    if (!s.on) { showRigToast('pedal sense is off — press "sense off" to turn it on, then cal'); return; }
+    if (!s.running) { showRigToast(`pedal sense: ${s.note || 'not running'}`); return; }
+    if (looperAudio.calibratePedalSense()) setPedalSense({});   // persist the new ref
+    else showRigToast('pedal sense: no pilot tone is coming back — check the patch and the out / in numbers');
+  });
+  for (const [el, key] of [[senseOutEl, 'out'], [senseInEl, 'in'], [senseFreqEl, 'freq'], [senseLevelEl, 'level']]) {
+    if (!el) continue;
+    el.addEventListener('change', () => setPedalSense({ [key]: el.value }));
+    el.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') el.blur(); });
   }
   if (btnMini)   btnMini.addEventListener('click', () => { toggleMini(); });
   if (btnGhost)  btnGhost.addEventListener('click', () => { toggleGhost(); });

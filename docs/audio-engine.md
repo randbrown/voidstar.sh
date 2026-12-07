@@ -181,6 +181,24 @@ in → trim → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) �
   swell rides the level of the already-driven tone instead of changing how hard the drives are
   hit. MIDI **CC11** (expression) drives it; squared taper; 1 = unity. No toggle — leave it at 1
   when there's no expression pedal.
+- **Pedal sense** (utility → input → `pedal`; `looper-audio.js`, prototype) — drives `vol` from a
+  **real analog volume pedal** with no MIDI: a quiet pilot sine (2 kHz, −24 dBFS) leaves a spare
+  interface **output**, runs through the pedal, and returns on a spare **input**; its level *is*
+  the pedal's gain. Detector: band-pass @ pilot → rectify → 2 × 80 Hz low-pass → ÷ `ref` → clamp
+  0…1 → `strip.setVolControl(node)`, which feeds `volGain.gain` at audio rate (same idea as the
+  gate sidechains; ~3 ms to follow a step, no JS in the loop). The instrument plugs straight into
+  its own input (set `chan` to that input only), so the drives see full level and the pedal keeps
+  its own taper. `cal` stores the detector level with the pedal floored as `ref`; until then the
+  control is **not attached**, so an unpatched setup can't silence the rig — but once calibrated,
+  a pulled pilot cable reads as pedal-off. Needs the browser to expose the spare output: the
+  context's destination is opened to `maxChannelCount` and the pilot goes to one merger input
+  (the status line shows how many outs the browser sees, the returning pilot level and pedal %).
+  Hardware config, persisted as `voidstar.qualia.looper.pedalSense`, outside tones and qualems.
+  The pilot's frequency and level are settable (`tone` row; an 18–20 kHz pilot is inaudible and
+  tracks the same). While sense runs the pilot is **notched out** (Q 12) of the rig input ahead of
+  the strip, and — via `audio.setPilotNotch(hz)` — of the page's mic capture (reactivity analyser,
+  monitor, scope) and the recording mix's raw mic tap; the notches park as 0 dB peaking bands when
+  sense is off. The vocoder's own capture is not notched.
 
 - **Earth** = one asymmetric-tanh `WaveShaper` (JFET-voiced) + DC block + tone LPF. The bias is
   fixed in the tanh's own domain, so the asymmetry is mild and constant (rails ≈ 1 : 1.8) at every
