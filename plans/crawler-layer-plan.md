@@ -71,6 +71,9 @@ the neighbour steps"); Merxon22, *Recreating Rain World's 2D procedural animatio
 - Targets: pointer (passive `pointermove` on window, mapped through the stage rect), the most
   visible wrist of person 0 via `lmToCanvas` (EMA + 1.5 s linger — never snap on a dropout), or
   autonomous wander. `auto` prefers a pointer that moved in the last 3 s, then pose, then wander.
+  (Later tweak: in `auto` the pose only claims the creature on a *gesture* — wrist travels
+  ≥12% of the short side — and holds 2.5 s after the last one. Merely being tracked pinned it to
+  the performer's skeleton all set long. `follow: 'pose'` still chases unconditionally.)
 - Audio: beat pulse quickens steps and bounces the body, bass crouches it, highs make the legs
   tremble — all through the layer's `reactivity`, all eased.
 

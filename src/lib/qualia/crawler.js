@@ -35,7 +35,7 @@ export const CRAWLER_QUANTIZE = ['off', 'highs', 'mids', 'beat'];
 export const CRAWLER_MAX = 4;
 
 export const CRAWLER_DEFAULTS = {
-  follow:     'auto',   // auto = pointer if it moved recently → pose → code (editor unfocused) → logo → wander
+  follow:     'auto',   // auto = pointer if it moved recently → pose on a gesture → code (editor unfocused) → logo → wander
   count:      '1',      // '1'..'4' crawlers, or 'pose' = one per tracked person
   legs:       7,        // 4..8 — odd counts add a trailing unpaired leg
   size:       1.25,     // body scale (reach = 72 px × size × dpr)

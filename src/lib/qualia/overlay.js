@@ -1385,7 +1385,8 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
   //   logo    → all climb the logo mark (page hands us its rect via
   //             setCrawlerSources); feet latch onto its perimeter
   //   wander  → roam
-  //   auto    → pointer (i = 0, moved in the last 3 s) → person i → code
+  //   auto    → pointer (i = 0, moved in the last 3 s) → person i (wrist
+  //             GESTURED in the last 2.5 s, not merely tracked) → code
   //             (editor open + unfocused) → logo (when the mark is up) → wander
   //
   // Code footholds (cfg.code): while the editor is open and NOT focused, the
@@ -1446,7 +1447,14 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
   // Per-creature pose target — EMA smoothed, held 1.5 s after a dropout so
   // the chase never snaps.
   const poseTgts = [];
-  for (let i = 0; i < CRAWLER_MAX; i++) poseTgts.push({ x: 0, y: 0, seen: -1e9, has: false });
+  for (let i = 0; i < CRAWLER_MAX; i++) poseTgts.push({ x: 0, y: 0, seen: -1e9, has: false, ax: 0, ay: 0, gest: -1e9 });
+  // auto only hands a creature to its person on a GESTURE — a performer at the
+  // desk is tracked the whole set, and "tracked" alone pinned the crawler to
+  // the skeleton (only a moving mouse pried it off). A gesture = the smoothed
+  // wrist leaving a reference point by GESTURE_FRAC of the short side; typing /
+  // nodding jitter stays inside it. The claim then lingers GESTURE_HOLD_MS
+  // after the last gesture. follow: 'pose' ignores this and always chases.
+  const GESTURE_FRAC = 0.12, GESTURE_HOLD_MS = 2500;
   const crawlerRnd = () => Math.random();
   const crawlerInput = {
     W: 0, H: 0, tx: 0, ty: 0, hasTarget: false, reach: 72, speed: 1, stride: 0.42,
@@ -1669,10 +1677,12 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
       if (!lm && hd && hd.visibility > 0.35) lm = hd;
       if (lm) {
         const [x, y] = lmToCanvas(lm.x, lm.y, W, H);
-        if (!tgt.has) { tgt.x = x; tgt.y = y; }
+        if (!tgt.has) { tgt.x = x; tgt.y = y; tgt.ax = x; tgt.ay = y; }
         const k = 1 - Math.exp(-(field.dt || 0.016) * 9);
         tgt.x += (x - tgt.x) * k; tgt.y += (y - tgt.y) * k;
         tgt.seen = now; tgt.has = true;
+        const g = GESTURE_FRAC * Math.min(W, H);
+        if (Math.hypot(tgt.x - tgt.ax, tgt.y - tgt.ay) > g) { tgt.ax = tgt.x; tgt.ay = tgt.y; tgt.gest = now; }
       }
     }
     const live = tgt.has && (now - tgt.seen) < 1500;
@@ -1690,7 +1700,8 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
     const poseLive = updatePoseTarget(i, field, now);
     const mode = cfg.follow;
     const usePtr  = ptrLive  && (mode === 'pointer' || mode === 'auto');
-    const usePose = !usePtr && poseLive && (mode === 'pose' || mode === 'auto');
+    const usePose = !usePtr && poseLive
+      && (mode === 'pose' || (mode === 'auto' && (now - poseTgts[i].gest) < GESTURE_HOLD_MS));
     const useCode = !usePtr && !usePose && codeUp && (mode === 'code' || mode === 'auto');
     const useLogo = !usePtr && !usePose && !useCode && logoUp && (mode === 'logo' || mode === 'auto');
     crawlerInput.gripRect = logoUp ? logoRectPx : null;
