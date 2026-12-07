@@ -9836,6 +9836,7 @@ export function initQualiaPage() {
       case 1:  looper.setStripParam?.('delay', 'mix', norm);  break;  // CC1 — delay mix
       case 2:  looper.setStripParam?.('reverb', 'mix', norm); break;  // CC2 — reverb mix
       case 7:  looper.setRigLevel?.(norm);                    break;  // CC7 (volume) — rig master
+      case 11: looper.setStripParam?.('vol', 'level', norm);  break;  // CC11 (expression) — post-drive volume pedal
     }
   }
   function bindMidiInputs(handler) {

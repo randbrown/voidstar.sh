@@ -111,7 +111,7 @@ const AMPTONE_KEY    = `${NS}.ampTones`;    // per-amp remembered tone slice: { 
 const TONE_STAGES    = ['amp', 'eq', 'cab'];
 const INPUT_DEFAULT  = 0.7;
 // The boost pedals, in chain order — each its own stage, independent of solo.
-const BOOST_VOICES   = ['boostMid', 'boostBloom', 'boostEp', 'boostSat'];                // double-click-reset target for the input fader
+const BOOST_VOICES   = ['boostSat', 'boostMid', 'boostBloom', 'boostEp'];                // double-click-reset target for the input fader
 
 // Channel strip UI schema — stages + params, listed in audio-chain order (the
 // audio side lives in rig-strip.js; STRIP_DEFAULTS supplies initial values).
@@ -126,6 +126,13 @@ const BOOST_VOICES   = ['boostMid', 'boostBloom', 'boostEp', 'boostSat'];       
 //            only run while it's engaged), so that's where they live.
 // `chip` is the short label used in a collapsed section's header toggle row.
 const STRIP_SCHEMA = [
+  // trim — input gain, the very front of the strip. The drives' level
+  // matching and the gate thresholds assume a reference playing level, so a
+  // source that arrives low (a volume pedal ahead of the interface, parked at
+  // half) is made up here, once, instead of on every stage's own knob.
+  { id: 'trim',   name: 'input trim', group: 'util', toggle: false, params: [
+    { id: 'gain', label: 'gain', min: -12, max: 24, step: 0.5, fmt: v => `${v > 0 ? '+' : ''}${(+v).toFixed(1)}dB` },
+  ] },
   // geq — GE-7-voiced 7-band graphic EQ (front of chain: shapes the raw
   // instrument before comp + drives).
   { id: 'geq',    name: 'geq',    group: 'util', toggle: true,  params: [
@@ -151,7 +158,7 @@ const STRIP_SCHEMA = [
     { id: 'range',  label: 'rng',  min: 0, max: 1, step: 0.01, fmt: v => (v >= 0.999 ? 'all' : `${Math.round(80 * Math.pow(30, v))}Hz`) },
     { id: 'tone',   label: 'tone', min: 0, max: 1, step: 0.01, fmt: v => `${(250 * Math.pow(24, v) / 1000).toFixed(1)}k` },
   ] },
-  { id: 'comp',   name: 'comp',   group: 'util', toggle: true,  params: [{ id: 'threshold', label: 'thr', min: -60, max: 0, step: 1, fmt: v => `${v|0}dB` }, { id: 'ratio', label: 'rat', min: 1, max: 20, step: 0.5, fmt: v => `${(+v).toFixed(1)}:1` }, { id: 'attack', label: 'atk', min: 0, max: 0.1, step: 0.001, fmt: v => `${Math.round(v*1000)}ms` }, { id: 'release', label: 'rel', min: 0.01, max: 1, step: 0.01, fmt: v => `${Math.round(v*1000)}ms` }] },
+  { id: 'comp',   name: 'comp',   group: 'util', toggle: true,  params: [{ id: 'threshold', label: 'thr', min: -60, max: 0, step: 1, fmt: v => `${v|0}dB` }, { id: 'ratio', label: 'rat', min: 1, max: 20, step: 0.5, fmt: v => `${(+v).toFixed(1)}:1` }, { id: 'attack', label: 'atk', min: 0, max: 0.1, step: 0.001, fmt: v => `${Math.round(v*1000)}ms` }, { id: 'release', label: 'rel', min: 0.01, max: 1, step: 0.01, fmt: v => `${Math.round(v*1000)}ms` }, { id: 'makeup', label: 'mkup', min: 0, max: 18, step: 0.5, fmt: v => `+${(+v).toFixed(1)}dB` }] },
   { id: 'earth',  name: 'earth',  group: 'main', cluster: 'drive', toggle: true, sub: ['earthGate'], params: [
     { id: 'drive', label: 'gain', min: 0, max: 1, step: 0.01 },
     { id: 'tone', label: 'tone', min: 0, max: 1, step: 0.01 },
@@ -178,13 +185,25 @@ const STRIP_SCHEMA = [
     { id: 'thresh',  label: 'thr', min: 0, max: 1, step: 0.01 },
     { id: 'release', label: 'rel', min: 0, max: 1, step: 0.01 },
   ] },
-  // boost — the SOLO switch: lifts the strip output by `lift` dB and adds
-  // `delay` to the delay mix while on. The four boost pedals after it (mid ·
-  // bloom · ep · sat, pre-amp, in that chain order — rig-strip.js) are each
-  // their own stage and chip, independent of solo, so any combination works.
+  // vol — virtual volume pedal, AFTER the drives and before the boosts / amp
+  // (the analog steel-board spot: guitar → drives → volume → fx → amp). Meant
+  // for an expression pedal over MIDI (CC11); the slider mirrors it.
+  { id: 'vol',    name: 'volume pedal', group: 'util', toggle: false, params: [
+    { id: 'level', label: 'vol', min: 0, max: 1, step: 0.01 },
+  ] },
+  // boost — the SOLO switch: lifts the dry level by `lift` dB ahead of the
+  // time fx and adds `delay` to the delay send while on. The four boost
+  // pedals after it (sat · mid · bloom · ep, pre-amp, in that chain order —
+  // rig-strip.js) are each their own stage and chip, independent of solo, so
+  // any combination works.
   { id: 'boost',  name: 'solo', chip: 'solo', group: 'main', cluster: 'drive', toggle: true, params: [
     { id: 'lift',  label: 'lift', min: 0, max: 6, step: 0.5, fmt: v => `+${(+v).toFixed(1)}dB` },
     { id: 'delay', label: 'dly+', min: 0, max: 0.5, step: 0.01 },
+  ] },
+  { id: 'boostSat', name: 'saturate', chip: 'sat', group: 'main', cluster: 'drive', toggle: true, params: [
+    { id: 'amount', label: 'amt', min: 0, max: 1, step: 0.01 },
+    { id: 'mix',    label: 'mix', min: 0, max: 1, step: 0.01 },
+    { id: 'level',  label: 'lvl', min: 0, max: 1, step: 0.01 },
   ] },
   { id: 'boostMid', name: 'mid push', chip: 'mid', group: 'main', cluster: 'drive', toggle: true, params: [
     { id: 'drive', label: 'drv',  min: 0, max: 1, step: 0.01 },
@@ -199,11 +218,6 @@ const STRIP_SCHEMA = [
     { id: 'gain',   label: 'gain', min: 0, max: 1, step: 0.01, fmt: v => `+${Math.round(v * 20)}dB` },
     { id: 'bass',   label: 'bass', min: 0, max: 1, step: 0.01 },
     { id: 'bright', label: 'brt',  min: 0, max: 1, step: 0.01 },
-  ] },
-  { id: 'boostSat', name: 'saturate', chip: 'sat', group: 'main', cluster: 'drive', toggle: true, params: [
-    { id: 'amount', label: 'amt', min: 0, max: 1, step: 0.01 },
-    { id: 'mix',    label: 'mix', min: 0, max: 1, step: 0.01 },
-    { id: 'level',  label: 'lvl', min: 0, max: 1, step: 0.01 },
   ] },
   // spring — the pre-amp tank (a Twin's own reverb sits in front of its power
   // section). Audio position is between the drives and the amp; on screen it
@@ -2190,7 +2204,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // its box and only run while it's engaged) — they don't earn top-level pills.
   const HEAD_TOGGLE_STAGES = {
     strip: ['earth', 'metal', 'amp', 'cab', 'delay', 'reverb'],
-    drive: ['octave', 'earth', 'metal', 'boost', 'boostMid', 'boostBloom', 'boostEp', 'boostSat'],
+    drive: ['octave', 'earth', 'metal', 'boost', 'boostSat', 'boostMid', 'boostBloom', 'boostEp'],
     tone:  ['amp', 'eq', 'cab'],
     space: ['spring', 'delay', 'reverb'],
     util:  ['geq', 'comp', 'hpf', 'gate', 'peq'],
@@ -2400,12 +2414,26 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // Refresh once a second while the strip subpanel is open (outputLatency and
   // the capture state drift as devices settle / open / close).
   let _latTimer = null;
+  // Amp input meter — peak-hold (1.5 s) readout in the amp stage's header.
+  let ampInEl = null, _ampInTimer = null, _ampInHold = -120, _ampInHoldAt = 0;
+  function updateAmpInput() {
+    if (!ampInEl) return;
+    const db = looperAudio.getAmpInputPeakDb?.();
+    if (db == null) { if (ampInEl.textContent) ampInEl.textContent = ''; _ampInHold = -120; return; }
+    const now = performance.now();
+    if (db >= _ampInHold || now - _ampInHoldAt > 1500) { _ampInHold = db; _ampInHoldAt = now; }
+    const v = _ampInHold;
+    ampInEl.textContent = v < -60 ? 'in —' : `in ${v > 0 ? '+' : ''}${v.toFixed(0)} dB`;
+    ampInEl.style.color = v > 0 ? '#ff5a5a' : v > -6 ? '#e8b34a' : '';
+  }
   function refreshLatencyLoop() {
     if (model.stripOpen && !_latTimer) {
       updateLatencyReadout();
       _latTimer = setInterval(updateLatencyReadout, 1000);
+      _ampInTimer = setInterval(updateAmpInput, 100);
     } else if (!model.stripOpen && _latTimer) {
       clearInterval(_latTimer); _latTimer = null;
+      clearInterval(_ampInTimer); _ampInTimer = null;
     }
   }
   function refreshStripStages() {
@@ -2466,10 +2494,18 @@ export function createLooper({ audio, syncStrudel } = {}) {
       tg.addEventListener('click', () => stripToggle(stage.id, !model.strip[stage.id].on));
       if (chev) head.append(chev, tg, nameEl); else head.append(tg, nameEl);
     } else {
-      box.classList.add('on');   // non-toggle stages (pan) are always active
+      box.classList.add('on');   // non-toggle stages (trim, vol, pan) are always active
       if (chev) head.append(chev, nameEl); else head.append(nameEl);
     }
 
+    // Amp: a live peak readout of what reaches the capture (after gain × cal).
+    if (stage.id === 'amp') {
+      ampInEl = document.createElement('span');
+      ampInEl.className = 'rig-amp-in';
+      ampInEl.style.cssText = 'margin-left:auto;font-size:0.6rem;opacity:0.75;font-variant-numeric:tabular-nums;';
+      ampInEl.title = 'Peak level reaching the amp capture (after gain and calibration). Captures are trained up to 0 dBFS — past that the model is guessing, not behaving like the amp. Back off the boosts or the amp gain if this sits in the red.';
+      head.append(ampInEl);
+    }
     box.append(head);
     if (stage.params) {
       for (const p of stage.params) box.append(buildCtl(stage.id, p));
@@ -5713,7 +5749,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     // Live limiter gain reduction (dB) — feeds the mixer's rig GR meter.
     getRigReductionDb: () => looperAudio.getRigReductionDb?.() ?? 0,
     onMixChange,
-    dispose: () => { hideCtxMenu(); stopScope(); if (_latTimer) { clearInterval(_latTimer); _latTimer = null; } looperAudio.dispose(); for (const r of renderers.values()) r.dispose(); renderers.clear(); },
+    dispose: () => { hideCtxMenu(); stopScope(); if (_latTimer) { clearInterval(_latTimer); _latTimer = null; clearInterval(_ampInTimer); _ampInTimer = null; } looperAudio.dispose(); for (const r of renderers.values()) r.dispose(); renderers.clear(); },
 
     // ── Hotkey / MIDI helpers ──────────────────────────────────────────────
     toggleStripStage(stageId) {
