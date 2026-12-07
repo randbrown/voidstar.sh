@@ -2534,7 +2534,12 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     .rig-scope-gain-wrap { display: inline-flex; align-items: center; gap: 0.2rem; }
     .rig-scope-gain-lab { color: var(--muted); font-size: 0.66rem; opacity: 0.7; }
     .rig-scope-gain { width: 60px; }
-    #btn-rig-channels { padding: 0.1rem 0.5rem; font-size: 0.66rem; line-height: 1; min-width: 4ch; }
+    #btn-rig-channels, #btn-rig-sense, #btn-rig-sense-cal { padding: 0.1rem 0.5rem; font-size: 0.66rem; line-height: 1; min-width: 4ch; white-space: nowrap; }
+    /* The input box carries the pedal-sense rows — wide enough that they sit
+       on one line each, and wrapping rather than spilling if it's squeezed. */
+    #rig-strip-util-body #rig-util-input { flex: 1 1 190px; }
+    #rig-util-input .rig-ctl { flex-wrap: wrap; }
+    #rig-sense-info { min-width: 0; overflow-wrap: anywhere; }
     #btn-rig-buffer { padding: 0.1rem 0.5rem; font-size: 0.66rem; line-height: 1; }
     #btn-rig-buffer.active {
       color: var(--cyan); border-color: var(--cyan);
