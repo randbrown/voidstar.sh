@@ -5135,6 +5135,16 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
           <input type="number" id="rig-iface-dbu" class="seq-num seq-num-wide" min="-20" max="30" step="0.5" value="12" aria-label="Interface input level in dBu at 0 dBFS" />
           <span class="rig-ctl-label">dBu</span>
         </div>
+        <div class="rig-ctl" id="rig-sense" title="Pedal sense: use a real volume pedal as the strip's post-drive volume pedal. A quiet pilot tone leaves the chosen interface OUTPUT, runs through the pedal, and comes back on the chosen INPUT; its level sets the 'volume pedal' stage. Patch: output → pedal in, pedal out → input. Plug the instrument straight into its own input (set chan to that input only). Floor the pedal and press cal once.">
+          <span class="rig-ctl-label">pedal</span>
+          <button class="ctrl-btn" id="btn-rig-sense">sense</button>
+          <span class="rig-ctl-label">out</span>
+          <input type="number" id="rig-sense-out" class="seq-num" min="1" max="32" step="1" value="3" aria-label="Pilot tone output channel" />
+          <span class="rig-ctl-label">in</span>
+          <input type="number" id="rig-sense-in" class="seq-num" min="1" max="32" step="1" value="2" aria-label="Pilot tone return input channel" />
+          <button class="ctrl-btn" id="btn-rig-sense-cal" title="Floor the pedal (full volume), then press — stores that level as 100%">cal</button>
+        </div>
+        <div class="rig-ctl"><span class="rig-ctl-label" id="rig-sense-info" style="opacity:0.8;white-space:normal"></span></div>
       </div>
     </div>
   </section>

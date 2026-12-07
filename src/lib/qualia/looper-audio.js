@@ -412,6 +412,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (_cabBuffer) strip.setCabBuffer(_cabBuffer);
     if (_ampModel) strip.setAmpModel(_ampModel).catch((e) => console.warn('[qualia] amp reload failed:', e));
     inputNode.connect(strip.input);
+    buildSense();   // pedal sense rides the capture (needs the input stream + the strip)
 
     // Rig signal monitor: strip → sigGain (volume × mute) → speakers, plus a
     // post-fader analyser adopted into audio.js as 'rig' so the processed signal
@@ -547,6 +548,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     try { sigAnalyser?.disconnect(); } catch {}
     try { captureAnalyser?.disconnect(); } catch {}
     try { tunerAnalyser?.disconnect(); } catch {}
+    teardownSense();
     try { strip?.dispose(); } catch {}
     strip = null;
     if (stream && streamOwned) { try { stream.getTracks().forEach(t => t.stop()); } catch {} }
@@ -555,6 +557,123 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     stream = null; streamOwned = false;
     _inputSampleRate = 0;
     notifyLive();
+  }
+
+  // ── pedal sense: a real volume pedal driving the strip's virtual one ───────
+  // A steel player's volume pedal belongs AFTER the drives, but a pedal in
+  // front of the interface is before everything. So instead of passing the
+  // guitar through it, pass a PILOT TONE through it: a quiet sine leaves a
+  // spare interface output, goes through the pedal, and comes back on a spare
+  // input; its level IS the pedal's gain, and that drives the strip's `vol`
+  // VCA (post-drives). The guitar goes straight into the interface at full
+  // level, and the pedal keeps its own feel and taper exactly.
+  //
+  //   osc → pilot level → output N ──(cable)→ pedal →(cable)── input M
+  //   input M → band-pass @ pilot → rectify → 2× LPF → ÷ ref → clamp 0…1 → vol.gain
+  //
+  // All native nodes, audio-rate, no JS in the loop. The detector's two 80 Hz
+  // low-passes settle in ~5 ms. `ref` is the detector level with the pedal
+  // floored (the "cal" button); until it's set the control is NOT attached, so
+  // an unpatched or uncalibrated setup can never silence the rig. Hardware
+  // config, so it lives outside the strip config (like the interface level).
+  const SENSE_DEFAULTS = { on: false, out: 3, in: 2, freq: 2000, level: -24, ref: 0 };
+  let _sense = { ...SENSE_DEFAULTS };
+  let senseNodes = null, _senseNote = '';
+  const SENSE_RECT = new Float32Array([1, 0, 1]);    // |x|
+  const SENSE_CLAMP = new Float32Array([0, 0, 1]);   // clamp to 0…1
+  function teardownSense() {
+    try { strip?.setVolControl?.(null); } catch {}
+    if (!senseNodes) return;
+    try { senseNodes.osc.stop(); } catch {}
+    for (const n of Object.values(senseNodes)) { try { n.disconnect(); } catch {} }
+    senseNodes = null;
+  }
+  function buildSense() {
+    teardownSense();
+    _senseNote = '';
+    if (!_sense.on) return;
+    if (!ctx || !srcNode || !strip) { _senseNote = 'starts with the rig signal'; return; }
+    const maxOut = ctx.destination.maxChannelCount || 2;
+    const inCh = stream?.getAudioTracks?.()[0]?.getSettings?.().channelCount || srcNode.channelCount || 2;
+    if (_sense.out > maxOut) { _senseNote = `browser sees ${maxOut} outputs — output ${_sense.out} unavailable`; return; }
+    if (_sense.in > inCh) { _senseNote = `browser sees ${inCh} input${inCh === 1 ? '' : 's'} — input ${_sense.in} unavailable`; return; }
+    try {
+      // Open every output the device has, so the pilot can sit on a spare one
+      // (stereo sources still land on 1/2 — the standard up-mix leaves the
+      // rest silent).
+      if (_sense.out > 2 && ctx.destination.channelCount !== maxOut) {
+        ctx.destination.channelCountMode = 'explicit';
+        ctx.destination.channelCount = maxOut;
+      }
+      const nOut = Math.max(2, ctx.destination.channelCount);
+      const osc = ctx.createOscillator(); osc.type = 'sine'; osc.frequency.value = _sense.freq;
+      const oscGain = ctx.createGain(); oscGain.gain.value = Math.pow(10, _sense.level / 20);
+      const merger = ctx.createChannelMerger(nOut);
+      osc.connect(oscGain); oscGain.connect(merger, 0, _sense.out - 1); merger.connect(ctx.destination);
+      const split = ctx.createChannelSplitter(Math.max(2, inCh));
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = _sense.freq; bp.Q.value = 6;
+      const rect = ctx.createWaveShaper(); rect.curve = SENSE_RECT;
+      const lp1 = ctx.createBiquadFilter(); lp1.type = 'lowpass'; lp1.frequency.value = 80; lp1.Q.value = 0.707;
+      const lp2 = ctx.createBiquadFilter(); lp2.type = 'lowpass'; lp2.frequency.value = 80; lp2.Q.value = 0.707;
+      const tap = ctx.createAnalyser(); tap.fftSize = 256;
+      const scale = ctx.createGain(); scale.gain.value = _sense.ref > 0 ? 1 / _sense.ref : 0;
+      const clampNode = ctx.createWaveShaper(); clampNode.curve = SENSE_CLAMP;
+      srcNode.connect(split); split.connect(bp, _sense.in - 1);
+      bp.connect(rect); rect.connect(lp1); lp1.connect(lp2);
+      lp2.connect(tap); lp2.connect(scale); scale.connect(clampNode);
+      senseNodes = { osc, oscGain, merger, split, bp, rect, lp1, lp2, tap, scale, clampNode };
+      osc.start();
+      if (_sense.ref > 0) strip.setVolControl(clampNode);
+      else _senseNote = 'floor the pedal, then press cal';
+      // The sense input must not also be the instrument input.
+      const rigHears = _channels === 'mono' || _channels === 'stereo' || (_channels === 'left' && _sense.in === 1) || (_channels === 'right' && _sense.in === 2);
+      if (rigHears) _senseNote = `rig input includes input ${_sense.in} — set chan to the instrument's input only`;
+    } catch (e) {
+      teardownSense();
+      _senseNote = `failed — ${e?.message || e}`;
+    }
+  }
+  const _senseBuf = new Float32Array(256);
+  function senseLevel() {   // detector level (mean |pilot|), 0 when not running
+    if (!senseNodes) return 0;
+    senseNodes.tap.getFloatTimeDomainData(_senseBuf);
+    let m = 0; for (let i = 0; i < _senseBuf.length; i++) m += _senseBuf[i];
+    return Math.max(0, m / _senseBuf.length);
+  }
+  function setPedalSense(cfg) {
+    const c = { ..._sense, ...(cfg || {}) };
+    const int = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+    _sense = {
+      on: !!c.on,
+      out: int(c.out, 1, 32, SENSE_DEFAULTS.out),
+      in: int(c.in, 1, 32, SENSE_DEFAULTS.in),
+      freq: int(c.freq, 200, 8000, SENSE_DEFAULTS.freq),
+      level: Math.max(-60, Math.min(-6, Number.isFinite(+c.level) ? +c.level : SENSE_DEFAULTS.level)),
+      ref: Number.isFinite(+c.ref) && +c.ref > 0 ? +c.ref : 0,
+    };
+    buildSense();
+    return getPedalSense();
+  }
+  /** Take the current pilot level as "pedal floored". False if no pilot is arriving. */
+  function calibratePedalSense() {
+    const lvl = senseLevel();
+    if (!senseNodes || lvl < 1e-4) return false;   // nothing coming back (≈ −76 dBFS)
+    _sense.ref = lvl;
+    buildSense();
+    return true;
+  }
+  function getPedalSense() {
+    const lvl = senseLevel();
+    return {
+      ..._sense,
+      running: !!senseNodes,
+      driving: !!senseNodes && _sense.ref > 0,
+      maxOut: ctx?.destination?.maxChannelCount || 0,
+      // pilot coming back, as the sine's peak in dBFS (mean |x| × π/2)
+      returnDb: lvl > 1e-6 ? 20 * Math.log10(lvl * Math.PI / 2) : null,
+      pos: senseNodes && _sense.ref > 0 ? Math.min(1, lvl / _sense.ref) : null,
+      note: _senseNote,
+    };
   }
 
   // ── rig master output ──────────────────────────────────────────────────────
@@ -1824,6 +1943,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     // Live pre/post-peq analyser taps for the peq editor's spectrum overlay.
     // Re-query per frame — the strip (and its taps) are rebuilt on capture open.
     getPeqAnalysers: () => strip?.getPeqAnalysers?.() || null,
+    setPedalSense, calibratePedalSense, getPedalSense,
     // Peak (dBFS) reaching the amp capture, or null when no amp is live.
     getAmpInputPeakDb: () => strip?.getAmpInputPeakDb?.() ?? null,
     // Cab / IR loader: decode raw file bytes with the looper's ctx and apply to

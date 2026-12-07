@@ -912,9 +912,24 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   function applyTrim() {
     inTrim.gain.setTargetAtTime(Math.pow(10, clamp(state.trim.gain, -12, 24) / 20), ctx.currentTime, 0.01);
   }
+  // An external control SIGNAL can take the pedal over (pedal sense — see
+  // looper-audio.js): an audio-rate 0…1 gain fed straight into the VCA's gain
+  // param, like the gate sidechains. While one is attached the `level` knob /
+  // CC11 are parked (the param's own value sits at 0 and the signal supplies
+  // the gain).
+  let volControl = null;
   function applyVol() {
+    if (volControl) return;
     const v = clamp(state.vol.level, 0, 1);
     volGain.gain.setTargetAtTime(v * v, ctx.currentTime, 0.01);   // squared ≈ audio taper
+  }
+  function setVolControl(node) {
+    if (volControl) { try { volControl.disconnect(volGain.gain); } catch {} }
+    volControl = node || null;
+    const t = ctx.currentTime;
+    volGain.gain.cancelScheduledValues(t);
+    if (volControl) { volGain.gain.setValueAtTime(0, t); volControl.connect(volGain.gain); }
+    else applyVol();
   }
   function applyEarth() {
     const d = state.earth, t = ctx.currentTime;
@@ -1375,5 +1390,5 @@ export function createRigStrip(ctx, cfg, opts = {}) {
 
   function getPeqAnalysers() { return { pre: peqPreTap, post: peqPostTap }; }
 
-  return { input, output, setParam, setEnabled, setConfig, getConfig, getLatencySeconds, getPeqAnalysers, getAmpInputPeakDb, setCabBuffer, setAmpModel, setInterfaceLevel, dispose };
+  return { input, output, setParam, setEnabled, setConfig, getConfig, getLatencySeconds, getPeqAnalysers, getAmpInputPeakDb, setVolControl, setCabBuffer, setAmpModel, setInterfaceLevel, dispose };
 }
