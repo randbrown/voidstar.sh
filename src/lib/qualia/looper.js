@@ -1680,10 +1680,16 @@ export function createLooper({ audio, syncStrudel } = {}) {
     if (!senseInfoEl) return;
     let t = '';
     if (s.on) {
-      const ret = s.returnDb == null ? 'no pilot returning' : `return ${s.returnDb.toFixed(0)} dBFS`;
-      t = s.note ? (s.running ? `${ret} · ${s.note}` : s.note)
-        : `${ret} · pedal ${s.pos == null ? '—' : Math.round(s.pos * 100) + '%'}`;
-      if (s.maxOut) t += ` · ${s.maxOut} outs`;
+      // Fixed-width fields on a line of their own (the element is
+      // white-space: pre-wrap), so the readout doesn't re-wrap as the digits
+      // change; anything wordy goes on the line below.
+      if (s.running) {
+        const ret = s.returnDb == null ? '  — ' : String(Math.round(s.returnDb)).padStart(4);
+        const pos = s.pos == null ? '  —' : String(Math.round(s.pos * 100)).padStart(3);
+        t = `return ${ret} dB · pedal ${pos}%`;
+      }
+      const tail = [s.maxOut ? `${s.maxOut} outs` : '', s.note].filter(Boolean).join(' · ');
+      if (tail) t += (t ? '\n' : '') + tail;
     }
     if (senseInfoEl.textContent !== t) senseInfoEl.textContent = t;
   }
