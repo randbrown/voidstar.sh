@@ -427,6 +427,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   const senseBtn = document.getElementById('btn-rig-sense'), senseCalBtn = document.getElementById('btn-rig-sense-cal');
   const senseOutEl = document.getElementById('rig-sense-out'), senseInEl = document.getElementById('rig-sense-in');
   const senseInfoEl = document.getElementById('rig-sense-info');
+  const senseFreqEl = document.getElementById('rig-sense-freq'), senseLevelEl = document.getElementById('rig-sense-level');
   const scopeCanvas = document.getElementById('rig-scope');
   const scopeOutCanvas = document.getElementById('rig-scope-out');
   const scopesWrap  = document.getElementById('rig-scopes');
@@ -1674,6 +1675,8 @@ export function createLooper({ audio, syncStrudel } = {}) {
     senseBtn.textContent = s.on ? 'sense on' : 'sense off';
     if (senseOutEl && document.activeElement !== senseOutEl) senseOutEl.value = String(s.out);
     if (senseInEl && document.activeElement !== senseInEl) senseInEl.value = String(s.in);
+    if (senseFreqEl && document.activeElement !== senseFreqEl) senseFreqEl.value = String(s.freq);
+    if (senseLevelEl && document.activeElement !== senseLevelEl) senseLevelEl.value = String(s.level);
     if (!senseInfoEl) return;
     let t = '';
     if (s.on) {
@@ -5616,7 +5619,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     if (looperAudio.calibratePedalSense()) setPedalSense({});   // persist the new ref
     else showRigToast('pedal sense: no pilot tone is coming back — check the patch and the out / in numbers');
   });
-  for (const [el, key] of [[senseOutEl, 'out'], [senseInEl, 'in']]) {
+  for (const [el, key] of [[senseOutEl, 'out'], [senseInEl, 'in'], [senseFreqEl, 'freq'], [senseLevelEl, 'level']]) {
     if (!el) continue;
     el.addEventListener('change', () => setPedalSense({ [key]: el.value }));
     el.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') el.blur(); });

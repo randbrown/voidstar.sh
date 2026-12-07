@@ -585,6 +585,11 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     try { strip?.setVolControl?.(null); } catch {}
     if (!senseNodes) return;
     try { senseNodes.osc.stop(); } catch {}
+    // Take the pilot notch back out of the instrument path first.
+    if (senseNodes.notch && inputNode && strip) {
+      try { inputNode.disconnect(senseNodes.notch); } catch {}
+      try { inputNode.connect(strip.input); } catch {}
+    }
     for (const n of Object.values(senseNodes)) { try { n.disconnect(); } catch {} }
     senseNodes = null;
   }
@@ -621,7 +626,15 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       srcNode.connect(split); split.connect(bp, _sense.in - 1);
       bp.connect(rect); rect.connect(lp1); lp1.connect(lp2);
       lp2.connect(tap); lp2.connect(scale); scale.connect(clampNode);
-      senseNodes = { osc, oscGain, merger, split, bp, rect, lp1, lp2, tap, scale, clampNode };
+      // Pilot that leaks into the instrument channel (preamp / converter
+      // crosstalk, a shared ground) gets the full gain of the drives and the
+      // amp, so a deep notch at the pilot frequency sits on the rig input
+      // while sense runs. Narrow (Q 12): inaudible on the instrument, and out
+      // of the audio band entirely with a pilot up at 18–19 kHz.
+      const notch = ctx.createBiquadFilter(); notch.type = 'notch'; notch.frequency.value = _sense.freq; notch.Q.value = 12;
+      try { inputNode.disconnect(strip.input); } catch {}
+      inputNode.connect(notch); notch.connect(strip.input);
+      senseNodes = { osc, oscGain, merger, split, bp, rect, lp1, lp2, tap, scale, clampNode, notch };
       osc.start();
       if (_sense.ref > 0) strip.setVolControl(clampNode);
       else _senseNote = 'floor the pedal, then press cal';
@@ -643,11 +656,15 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   function setPedalSense(cfg) {
     const c = { ..._sense, ...(cfg || {}) };
     const int = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+    // A different tone or level makes the stored "pedal floored" level
+    // meaningless — drop it so the control detaches until the next cal.
+    if (Number(c.freq) !== _sense.freq || Number(c.level) !== _sense.level) c.ref = 0;
+    const fMax = Math.floor(((ctx?.sampleRate) || 44100) * 0.45);
     _sense = {
       on: !!c.on,
       out: int(c.out, 1, 32, SENSE_DEFAULTS.out),
       in: int(c.in, 1, 32, SENSE_DEFAULTS.in),
-      freq: int(c.freq, 200, 8000, SENSE_DEFAULTS.freq),
+      freq: int(c.freq, 200, fMax, SENSE_DEFAULTS.freq),
       level: Math.max(-60, Math.min(-6, Number.isFinite(+c.level) ? +c.level : SENSE_DEFAULTS.level)),
       ref: Number.isFinite(+c.ref) && +c.ref > 0 ? +c.ref : 0,
     };

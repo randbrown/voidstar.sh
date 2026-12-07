@@ -5151,6 +5151,13 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
           <span class="rig-ctl-label">in</span>
           <input type="number" id="rig-sense-in" class="seq-num" min="1" max="32" step="1" value="2" aria-label="Pilot tone return input channel" />
         </div>
+        <div class="rig-ctl" title="Pilot tone frequency and level. If you can hear the tone, move it out of hearing (18000–19000 Hz) and/or turn it down (−40 dB still tracks fine). Changing either needs a fresh cal.">
+          <span class="rig-ctl-label">tone</span>
+          <input type="number" id="rig-sense-freq" class="seq-num seq-num-wide" min="200" max="21000" step="100" value="2000" aria-label="Pilot tone frequency in Hz" />
+          <span class="rig-ctl-label">Hz</span>
+          <input type="number" id="rig-sense-level" class="seq-num" min="-60" max="-6" step="1" value="-24" aria-label="Pilot tone level in dBFS" />
+          <span class="rig-ctl-label">dB</span>
+        </div>
         <div class="rig-ctl"><span class="rig-ctl-label" id="rig-sense-info" style="opacity:0.8;white-space:normal"></span></div>
       </div>
     </div>
