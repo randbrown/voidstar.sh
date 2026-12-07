@@ -77,8 +77,9 @@ Companion reading: [`../docs/architecture.md`](../docs/architecture.md) (perf bu
    silent-decay state. *The WASM/SIMD lever is now built* — `wasm/nam-wavenet.c` runs the NAM
    WaveNet backend at ~15% of a core where scalar JS needed ~100%; the LSTM path could move onto
    the same kernel style if it ever needs the headroom.
-2. **Waveshaper curve churn on knob drags** — rig Earth/Metal and vocoder gate/de-ess rebuild
-   1–2K-float arrays on every slider tick. Quantize/cache by amount, rebuild on epsilon change.
+2. **Waveshaper curve churn on knob drags** — vocoder gate/de-ess rebuild 1–2K-float arrays on
+   every slider tick. Quantize/cache by amount, rebuild on epsilon change. (*Rig Earth/Metal done:*
+   one fixed curve each, drive lives in the pre-gain.)
 3. ✅ **`pinkNoiseBuffer` generated 2× per vocoder build** — *done:* memoized per (ctx, seconds).
 4. ✅ **`pitch.js` allocates a `Float32Array` per call**, called per frame — *done:* hoisted to a
    reused module scratch (guard cells zeroed to preserve fresh-alloc semantics).

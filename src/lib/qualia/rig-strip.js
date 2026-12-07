@@ -3,9 +3,18 @@
 // Tone's wrapped context can't host the recorder worklet, and these nodes don't
 // need it). Fixed-order series chain, laid out like a physical pedalboard:
 //
-//   in → GEQ(7-band) → octave → comp → earth → earth gate → metal → metal gate
-//      → solo boost → spring (conv., pre-amp) → amp → EQ(lo/mid/hi) → cab → HPF → gate
-//      → delay (p-pong) → reverb (conv.) → PEQ(8-band) → pan → out
+//   in → trim → GEQ(7-band) → octave → comp → earth → earth gate → metal → metal gate
+//      → vol (virtual volume pedal) → boosts (sat → mid → bloom → ep)
+//      → spring (conv., pre-amp) → amp → EQ(lo/mid/hi) → cab → HPF → gate
+//      → solo lift → delay (p-pong) → reverb (conv.) → PEQ(8-band) → pan → out
+//
+// Gain staging, front to back: `trim` sets the level everything else assumes
+// (the drives' makeup and the gate thresholds are calibrated to a reference
+// level, so a quiet source — a volume pedal parked at half — is made up HERE,
+// once). Earth and Metal are level-matched to bypass at the reference level
+// for every drive setting; the comp's makeup is an explicit knob; the boosts
+// are the stages that deliberately add level, ordered so the clean boost (ep)
+// is the last thing in front of the amp.
 //
 // Two reverbs, two jobs. `spring` sits in FRONT of the amp, where a Twin's own
 // tank lives (its return mixes back in ahead of the power section), so the
@@ -111,6 +120,12 @@ export function sanitizePeqBands(bands) {
 }
 
 export const STRIP_DEFAULTS = {   // listed in chain order
+  // Input trim (dB) — the strip's front door. Everything downstream is
+  // calibrated to a reference playing level, so a source that arrives low
+  // (volume pedal in front of the interface, quiet pickups) is brought up
+  // here rather than by overdriving each stage's own knob. The gate sidechain
+  // listens AFTER it, so thresholds track the trimmed level too.
+  trim:   { gain: 0 },
   geq:    { on: false, b100: 0, b200: 0, b400: 0, b800: 0, b1600: 0, b3200: 0, b6400: 0, level: 0 },
   // Polyphonic octave (worklets/octave.js, OC-5 Poly / POG-style filter
   // bank): after the GEQ, before the comp + drives, so the sub voice goes
@@ -119,28 +134,46 @@ export const STRIP_DEFAULTS = {   // listed in chain order
   // unity), `range` the highest note that still gets octaved (80 Hz…2.4 kHz,
   // 1 = everything), `tone` a low-pass on the sub voices (250 Hz…6 kHz).
   octave: { on: false, direct: 1, sub1: 0.7, sub2: 0, up: 0, range: 1, tone: 0.5 },
-  comp:   { on: false, threshold: -18, ratio: 3, attack: 0.003, release: 0.25 },
-  earth:  { on: false, drive: 0.35, tone: 0.6, level: 1.0 },
+  // `makeup` (dB) is the comp's ONLY makeup: the browser compressor's hidden
+  // auto-makeup (which moved with threshold/ratio — +6 dB at these defaults,
+  // +12 dB at −30 / 4:1) is cancelled, so how hard the comp pushes the drives
+  // and the amp is a knob you can see. 6 ≈ what the defaults used to add.
+  comp:   { on: false, threshold: -18, ratio: 3, attack: 0.003, release: 0.25, makeup: 6 },
+  // `level` 0.5 = unity with bypass at the reference level, at ANY drive
+  // setting (the makeup follows the drive knob); 1 = +6 dB.
+  earth:  { on: false, drive: 0.35, tone: 0.6, level: 0.5 },
   // Earth's own gate — low-gain JFET stage, so a low threshold and a slow
   // release: it only has to catch a modest hiss floor, and Earth is the drive
   // you play touch-dynamically (bloom + sustain must survive the gate).
   earthGate: { on: false, thresh: 0.10, release: 0.50 },
-  metal:  { on: false, drive: 0.35, low: 0, mid: 0, midFreq: 600, high: 0, level: 1.0 },
+  metal:  { on: false, drive: 0.35, low: 0, mid: 0, midFreq: 600, high: 0, level: 0.5 },
   // Metal's own gate — two cascaded clippers behind up to +24 dB of pre-gain,
   // so the noise floor is far higher: a higher threshold and a fast release,
   // which is also what the genre wants (tight, chugging cutoff).
   metalGate: { on: false, thresh: 0.28, release: 0.18 },
+  // Virtual volume pedal — AFTER the drives, before the boosts/spring/amp:
+  // where a steel player's volume pedal sits on an analog board (guitar →
+  // drives → volume → fx → amp), so a swell rides the level of the already
+  // driven tone instead of changing how hard the drives are hit. Driven from
+  // an expression pedal over MIDI (CC11); 1 = unity, squared taper.
+  vol:    { level: 1 },
   // Boost pedals — four pre-amp boosts after the drives (and their gates),
   // before the spring + amp, so they hit the NAM capture harder and the amp's
   // own breakup does the work. Each is its OWN pedal (own toggle, runs
-  // whenever it's on), stacked in chain order mid → bloom → ep → sat, so any
-  // combination works with or without solo. (The `boost` prefix on their ids
+  // whenever it's on), stacked in chain order sat → mid → bloom → ep, so any
+  // combination works with or without solo. Sat leads because it's a
+  // leveller (its knee flattens whatever arrives): ahead of the others it
+  // thickens the note, behind them it would take back the push they add —
+  // and the clean boost (ep) lands last, right in front of the amp. (The `boost` prefix on their ids
   // is historical — they used to be solo voices — and kept so saved state,
   // MIDI and the tether map unchanged.)
-  // `boost.on` is the SOLO switch (one key / pad): it lifts the strip output
-  // by `lift` dB and adds `delay` to the delay mix (an effective offset — the
-  // delay's own `mix` is never rewritten, so a solo can't leak into saved
-  // tones). It no longer engages any boost pedal.
+  // `boost.on` is the SOLO switch (one key / pad): it lifts the dry signal
+  // by `lift` dB just ahead of the time fx and adds `delay` to the delay SEND
+  // (an effective offset — the delay's own `mix` is never rewritten, so a
+  // solo can't leak into saved tones). Both act on what goes INTO the delay
+  // and reverb, so tails already ringing keep their level when solo toggles,
+  // and the last solo note's echoes ring out after it's switched off. It
+  // engages no boost pedal.
   boost:      { on: false, lift: 1.5, delay: 0.1 },
   // Tube Screamer-style mid push: a 720 Hz-high-passed clipped leg summed with
   // the clean signal (the TS808 topology), then a tone low-pass.
@@ -180,18 +213,77 @@ export const STRIP_DEFAULTS = {   // listed in chain order
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
 
-// ── Earth/Metal output trims ──────────────────────────────────────────────
-// Both drives run hot: heavy pre-gain pushes a unity-peak-normalised waveshaper,
-// so saturation inflates loudness while `level` adds no compensating makeup.
-// Measured AC-RMS gain at noon (drive 0.5, level 0.5, ref -12 dBFS sine) vs the
-// dry/bypass path: Earth ~+18.7 dB, Metal ~+9.0 dB. (Earth's asymmetric JFET
-// curve also injects a large DC offset, excluded here as inaudible.) These
-// post-shaper trims pull noon back to ~unity — so the modelled drives match the
-// reference hardware (a Sarno Earth sits at unity at noon) instead of jumping in
-// level when engaged; the `level` knob then rides ~unity..+6 dB. Tune by ear if a
-// given rig's input level differs.
-const EARTH_OUT_TRIM = 0.12;   // -18.4 dB
-const METAL_OUT_TRIM = 0.35;   // -9.1 dB
+// ── Earth/Metal level matching ────────────────────────────────────────────
+// A drive's output level depends on how far into the knee the signal sits, so
+// a fixed output trim is only right at one drive setting (the old constants
+// were measured at noon: Earth then ran −15 dB at drive 0 and +18 dB at full).
+// Instead the makeup FOLLOWS the drive knob: the stage's static transfer is
+// evaluated on a reference sine (−12 dBFS peak) and the output is scaled so
+// that reference comes out at bypass level. `level` then rides on top
+// (0.5 = unity, 1 = +6 dB). Quieter notes still come up and louder ones
+// still squash — that's the drive compressing, as it should.
+const REF_PEAK = Math.pow(10, -12 / 20);
+function refGain(fn) {
+  const N = 256; let m = 0, e = 0;
+  const y = new Float64Array(N);
+  for (let i = 0; i < N; i++) { y[i] = fn(REF_PEAK * Math.sin((2 * Math.PI * i) / N)); m += y[i]; }
+  m /= N;
+  for (let i = 0; i < N; i++) e += (y[i] - m) * (y[i] - m);
+  return Math.sqrt(e / N) / (REF_PEAK / Math.SQRT2) || 1;
+}
+// Both drives use ONE fixed curve each, spanning ±DRIVE_SPAN of post-gain
+// signal (a WaveShaper clamps its input to ±1, so the pre-gain is divided by
+// the span); tanh is flat by the span's edge, so the clamp is inaudible. All
+// of the drive lives in the pre-gain — no curve rebuild per knob tick.
+const DRIVE_SPAN = 6;
+// Earth: asymmetric JFET-style soft clip. The bias is fixed in the tanh's OWN
+// domain, so the asymmetry stays mild and constant (rails ≈ 1 : 1.8, even
+// harmonics) at every drive setting. (It used to be fixed in the input
+// domain, which grew to ≈ 1 : 22 at full drive — near half-wave rectification
+// plus a DC step on every pick attack.)
+const EARTH_BIAS = 0.3;
+const EARTH_OFF = Math.tanh(EARTH_BIAS);
+const earthFn = (u) => Math.tanh(u + EARTH_BIAS) - EARTH_OFF;
+const earthGainFor = (drive) => (1 + drive * 8) * (1 + drive * 12);   // ×1 … ×117 (+41 dB)
+// Metal: two cascaded symmetric clippers. Total small-signal gain runs
+// +12 dB (drive 0: edge-of-breakup crunch that cleans up with touch) to
+// +55 dB (full: the saturation wall). (It used to run +42 … +100 dB, so the
+// knob only changed how loud the noise floor was — the note was a square at
+// every setting.)
+const metalGainsFor = (drive) => [Math.pow(10, (8 + 25 * drive) / 20), Math.pow(10, (4 + 18 * drive) / 20)];
+const DRIVE_TANH_CURVE = (fn) => {
+  const n = 4096, c = new Float32Array(n);
+  for (let i = 0; i < n; i++) c[i] = fn(((i / (n - 1)) * 2 - 1) * DRIVE_SPAN);
+  return c;
+};
+const EARTH_CURVE = DRIVE_TANH_CURVE(earthFn);
+const METAL_CURVE = DRIVE_TANH_CURVE(Math.tanh);
+
+// ── Comp auto-makeup ──────────────────────────────────────────────────────
+// Chromium's DynamicsCompressor applies makeup gain on its own:
+// (1 / curve(0 dBFS)) ^ 0.6, where `curve` is its static compression curve
+// (linear below threshold, an exponential soft knee, then the ratio line).
+// It isn't exposed or defeatable, so this reproduces that curve to cancel it
+// — leaving `comp.makeup` as the only makeup in the stage.
+function compAutoMakeup(thresholdDb, kneeDb, ratio) {
+  const lin = (db) => Math.pow(10, db / 20), toDb = (v) => 20 * Math.log10(Math.max(v, 1e-9));
+  const linThr = lin(thresholdDb), kneeEndDb = thresholdDb + kneeDb, kneeEnd = lin(kneeEndDb);
+  const knee = (x, k) => (x < linThr ? x : linThr + (1 - Math.exp(-k * (x - linThr))) / k);
+  const slopeAt = (x, k) => {
+    if (x < linThr) return 1;
+    const x2 = x * 1.001;
+    return (toDb(knee(x2, k)) - toDb(knee(x, k))) / (toDb(x2) - toDb(x));
+  };
+  const want = 1 / Math.max(1, ratio);
+  let lo = 0.1, hi = 10000, k = 5;
+  for (let i = 0; i < 15; i++) {
+    if (slopeAt(kneeEnd, k) < want) hi = k; else lo = k;
+    k = Math.sqrt(lo * hi);
+  }
+  const yKneeEndDb = toDb(knee(kneeEnd, k));
+  const full = 1 < kneeEnd ? knee(1, k) : lin(yKneeEndDb + want * (0 - kneeEndDb));
+  return Math.pow(1 / full, 0.6);
+}
 // Mid push output trim — the clipped leg is far hotter than the clean one at
 // any drive, so `level` at noon is pulled back to ~unity (see the measurement
 // note in docs/audio-engine.md; tune by ear like the drives).
@@ -317,35 +409,6 @@ function makeDriveCurve(amount) {
   return c;
 }
 
-// Earth Drive-voiced curve: lower gain, ASYMMETRIC soft clip (a DC bias before
-// the tanh adds the even harmonics of a JFET stage), so it stays transparent
-// and touch-dynamic rather than fuzzy.
-function makeEarthCurve(amount) {
-  const n = 2048, c = new Float32Array(n);
-  const g = 1 + clamp(amount, 0, 1) * 12;
-  const bias = 0.12;
-  const off = Math.tanh(g * bias);
-  const norm = Math.tanh(g * (1 + bias)) - off || 1;
-  for (let i = 0; i < n; i++) {
-    const x = (i / (n - 1)) * 2 - 1;
-    c[i] = (Math.tanh(g * (x + bias)) - off) / norm;
-  }
-  return c;
-}
-
-// Metal Zone-voiced curve: high gain, harder (near-square) symmetric clip; two
-// of these cascade for the MT-2's saturation wall.
-function makeMetalCurve(amount) {
-  const n = 2048, c = new Float32Array(n);
-  const g = 2 + clamp(amount, 0, 1) * 30;
-  const norm = Math.tanh(g) || 1;
-  for (let i = 0; i < n; i++) {
-    const x = (i / (n - 1)) * 2 - 1;
-    c[i] = Math.tanh(g * x) / norm;
-  }
-  return c;
-}
-
 // ── Solo boost curves ─────────────────────────────────────────────────────
 // A WaveShaper clamps its input to [-1, 1], and a clean boost has to pass up to
 // +20 dB without hard-clipping at 0 dBFS. So the boost shapers run in a scaled
@@ -408,6 +471,8 @@ export function createRigStrip(ctx, cfg, opts = {}) {
 
   const input  = ctx.createGain();
   const output = ctx.createGain();
+  // Input trim — first node after the input; the gate sidechain taps it.
+  const inTrim = ctx.createGain();
 
   // HPF — post-cab: attenuates cab woof / low buildup before the time fx.
   const hpf = ctx.createBiquadFilter();
@@ -440,11 +505,21 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   // curve, which needs no anti-aliasing anyway).
   const earthPre   = ctx.createGain();
   const earthShaper = ctx.createWaveShaper();
+  // DC block straight after the shaper (a real pedal is AC-coupled between
+  // stages): the asymmetric clip's signal-dependent offset otherwise rides
+  // into Metal, the boosts and the amp as a subsonic lurch on every attack.
+  // 25 Hz while Earth is on, parked at 2 Hz (inaudible) when it's off.
+  const earthDc = ctx.createBiquadFilter(); earthDc.type = 'highpass'; earthDc.Q.value = 0.707; earthDc.frequency.value = 2;
   const earthTone  = ctx.createBiquadFilter(); earthTone.type = 'lowpass'; earthTone.Q.value = 0.707;
   const earthPost  = ctx.createGain();
 
   // Metal Zone — cascaded waveshapers (hard symmetric clip) + 3-band parametric
   // EQ (the MT-2's active EQ with sweepable mid) + level.
+  // Pre-clip low cut: full-range bass into a hard clipper is what makes
+  // low strings flub and intermodulate. 110 Hz, gentle (Q 0.5), only while
+  // Metal is on (parked at 2 Hz otherwise); the post-clip `low` shelf puts
+  // weight back AFTER the distortion, where it stays tight.
+  const metalHp = ctx.createBiquadFilter(); metalHp.type = 'highpass'; metalHp.Q.value = 0.5; metalHp.frequency.value = 2;
   const metalPre    = ctx.createGain();
   const metalShaper1 = ctx.createWaveShaper();
   const metalStage  = ctx.createGain();
@@ -515,6 +590,11 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   // dip around the rewire (see routeComp).
   const compIn = ctx.createGain();
   const comp = ctx.createDynamicsCompressor();
+  const compMakeup = ctx.createGain();   // explicit makeup ÷ the node's hidden auto-makeup
+  // Virtual volume pedal (post-drives, pre-boosts) and the solo lift (dry
+  // level just ahead of the time fx).
+  const volGain  = ctx.createGain();
+  const soloLift = ctx.createGain();
 
   // EQ: low shelf · mid peak · high shelf — BETWEEN amp and cab, an FX-loop
   // tone stack on the amp'd signal. The "hi" shelf corners at 3.2 kHz, the
@@ -593,6 +673,12 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   const ampWet = ctx.createGain();
   const ampSum = ctx.createGain();
   let neural = null, ampLoaded = false;
+  // Model-input tap: what actually reaches the capture, after `gain` × cal.
+  // Captures are trained on signals up to 0 dBFS, so past that the model is
+  // extrapolating — the UI shows this peak so stacked boosts can't push it
+  // there invisibly. A pure sink; costs nothing until read.
+  const ampInTap = ctx.createAnalyser(); ampInTap.fftSize = 2048;
+  const ampInBuf = new Float32Array(ampInTap.fftSize);
   let ampNormTrim = 1;                 // linear gain from the loaded capture's
                                        // declared loudness; 1 when it declares none
   let ampInputDbu = null;              // the capture's declared input level (dBu
@@ -622,6 +708,7 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   // Stereo ping-pong delay insert: in → delayL → [L], delayL → delayR → [R],
   // delayR → feedback → delayL; merged wet sums with the dry pass-through.
   const delayIn   = ctx.createGain();
+  const delaySend = ctx.createGain();   // mix lives on the SEND, so repeats already in the line ring out
   const delayDry  = ctx.createGain();
   const delaySum  = ctx.createGain();
   const delayL    = ctx.createDelay(5.0);
@@ -642,23 +729,26 @@ export function createRigStrip(ctx, cfg, opts = {}) {
 
   // ── wire the graph ──
   // Front-of-chain graphic EQ: input → 7 peaking bands → level trim.
-  let geqTail = input;
+  input.connect(inTrim);
+  let geqTail = inTrim;
   for (const n of geqFilters) { geqTail.connect(n); geqTail = n; }
   geqTail.connect(geqLevel);
   // Octave: geqLevel → octave → compIn (or straight through without the worklet).
   if (octave) { geqLevel.connect(octave); octave.connect(compIn); }
   else geqLevel.connect(compIn);
   // Comp fork: compIn → (comp | direct) → earthPre; routeComp() owns the fork.
-  comp.connect(earthPre);
-  // Earth stage: earthPre → shaper → tone LPF → earthPost
+  comp.connect(compMakeup); compMakeup.connect(earthPre);
+  // Earth stage: earthPre → shaper → DC block → tone LPF → earthPost
   earthPre.connect(earthShaper);
-  earthShaper.connect(earthTone);
+  earthShaper.connect(earthDc);
+  earthDc.connect(earthTone);
   earthTone.connect(earthPost);
   // Earth's gate VCA sits between the two drives, so Metal's pre-gain never
   // sees Earth's hiss.
   earthPost.connect(earthGate.vca);
   // Metal stage: earth gate → metalPre → shaper1 → stage gain → shaper2 → 3-band EQ → metalPost
-  earthGate.vca.connect(metalPre);
+  earthGate.vca.connect(metalHp);
+  metalHp.connect(metalPre);
   metalPre.connect(metalShaper1);
   metalShaper1.connect(metalStage);
   metalStage.connect(metalShaper2);
@@ -669,8 +759,13 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   // Metal's gate VCA closes out the drive block, then the spring tank feeds
   // the amp — the drives hit the spring (as on a real board into a Twin).
   metalPost.connect(metalGate.vca);
-  // Solo boost block: metal gate → mid → bloom → ep → sat → spring.
-  metalGate.vca.connect(midIn);
+  // Volume pedal, then the boost block: metal gate → vol → sat → mid → bloom → ep → spring.
+  metalGate.vca.connect(volGain);
+  volGain.connect(satIn);
+  satIn.connect(satDryPre); satDryPre.connect(satDryShaper); satDryShaper.connect(satDry); satDry.connect(satSum);
+  satIn.connect(satPre); satPre.connect(satShaper); satShaper.connect(satWet); satWet.connect(satSum);
+  satSum.connect(satPost);
+  satPost.connect(midIn);
   midIn.connect(midCleanPre); midCleanPre.connect(midCleanShaper); midCleanShaper.connect(midClean); midClean.connect(midSum);
   midIn.connect(midHp); midHp.connect(midPre); midPre.connect(midShaper);
   midShaper.connect(midDrv); midDrv.connect(midSum);
@@ -679,11 +774,7 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   bloomPre.connect(bloomShaper); bloomShaper.connect(bloomPost); bloomPost.connect(bloomLp);
   bloomLp.connect(epLow); epLow.connect(epHigh); epHigh.connect(epPre);
   epPre.connect(epShaper); epShaper.connect(epPost);
-  epPost.connect(satIn);
-  satIn.connect(satDryPre); satDryPre.connect(satDryShaper); satDryShaper.connect(satDry); satDry.connect(satSum);
-  satIn.connect(satPre); satPre.connect(satShaper); satShaper.connect(satWet); satWet.connect(satSum);
-  satSum.connect(satPost);
-  satPost.connect(springIn);
+  epPost.connect(springIn);
   springIn.connect(springDry); springDry.connect(springSum);
   springIn.connect(springDwell);
   springDwell.connect(springDrive);
@@ -695,7 +786,7 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   ampIn.connect(ampDry); ampDry.connect(ampSum);
   // Drive only feeds the wet (model) path — the dry blend stays unity so `mix`
   // crossfades cleanly and bypass is exactly the input.
-  if (neural) { ampIn.connect(ampDrive); ampDrive.connect(neural); neural.connect(ampWet); ampWet.connect(ampSum); }
+  if (neural) { ampIn.connect(ampDrive); ampDrive.connect(ampInTap); ampDrive.connect(neural); neural.connect(ampWet); ampWet.connect(ampSum); }
   // Tone-stack EQ between amp and cab.
   ampSum.connect(eqLow);
   eqLow.connect(eqMid);
@@ -710,11 +801,12 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   // VCA at unity), so bypass never re-wires the graph.
   cabSum.connect(hpf);
   hpf.connect(stripGate.vca);
-  stripGate.vca.connect(delayIn);
-  input.connect(gateKeyHpf);
+  stripGate.vca.connect(soloLift);
+  soloLift.connect(delayIn);
+  inTrim.connect(gateKeyHpf);
   gateKeyHpf.connect(gateRect);
   delayIn.connect(delayDry); delayDry.connect(delaySum);
-  delayIn.connect(delayL);
+  delayIn.connect(delaySend); delaySend.connect(delayL);
   delayL.connect(merger, 0, 0);
   delayL.connect(delayR);
   delayR.connect(merger, 0, 1);
@@ -817,14 +909,21 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   function applyHpf() {
     hpf.frequency.setTargetAtTime(state.hpf.on ? clamp(state.hpf.freq, 20, 1000) : 10, ctx.currentTime, 0.01);
   }
+  function applyTrim() {
+    inTrim.gain.setTargetAtTime(Math.pow(10, clamp(state.trim.gain, -12, 24) / 20), ctx.currentTime, 0.01);
+  }
+  function applyVol() {
+    const v = clamp(state.vol.level, 0, 1);
+    volGain.gain.setTargetAtTime(v * v, ctx.currentTime, 0.01);   // squared ≈ audio taper
+  }
   function applyEarth() {
-    const d = state.earth;
+    const d = state.earth, t = ctx.currentTime;
     applyEarthGate();   // the pedal's gate is only live while the pedal is on
     setOversample(earthShaper, d.on ? '4x' : 'none');
+    earthDc.frequency.setTargetAtTime(d.on ? 25 : 2, t, 0.01);
     if (!d.on) {
-      // curve = null is the spec's true bypass. IDENTITY_CURVE clamps its input
-      // to [-1,1], so an "off" drive would still hard-clip hot signals at
-      // 0 dBFS (the pre-drive geq/level stages can exceed unity).
+      // curve = null is the spec's true bypass (a curve would clamp a hot
+      // input at the edge of its span).
       earthShaper.curve = null;
       earthPre.gain.value = 1; earthPost.gain.value = 1;
       earthTone.frequency.value = 20000;
@@ -832,36 +931,36 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     }
     const drive = clamp(d.drive, 0, 1), level = clamp(d.level, 0, 1), tone = clamp(d.tone, 0, 1);
     // Earth Drive — asymmetric JFET soft clip, transparent and touch-dynamic.
-    earthPre.gain.value = 1 + drive * 8;
-    earthShaper.curve = makeEarthCurve(drive);
+    const G = earthGainFor(drive);
+    if (earthShaper.curve !== EARTH_CURVE) earthShaper.curve = EARTH_CURVE;
+    earthPre.gain.value = G / DRIVE_SPAN;
     earthTone.frequency.value = 1200 * Math.pow(2, tone * 3.2);   // ~1.2k..11k
-    earthPost.gain.value = level * EARTH_OUT_TRIM;   // makeup, calibrated to ~unity at noon
+    earthPost.gain.value = (level * 2) / refGain((x) => earthFn(G * x));   // unity at the reference level
   }
   function applyMetal() {
-    const d = state.metal;
+    const d = state.metal, t = ctx.currentTime;
     applyMetalGate();   // ditto — see applyEarth
     setOversample(metalShaper1, d.on ? '4x' : 'none');
     setOversample(metalShaper2, d.on ? '4x' : 'none');
+    metalHp.frequency.setTargetAtTime(d.on ? 110 : 2, t, 0.01);
     mLow.gain.value = 0; mMid.gain.value = 0; mHigh.gain.value = 0;
     if (!d.on) {
-      // curve = null (true bypass) — see applyEarth; IDENTITY_CURVE clamps at
-      // 0 dBFS and would clip a hot input through an "off" stage.
       metalShaper1.curve = null; metalShaper2.curve = null;
       metalPre.gain.value = 1; metalStage.gain.value = 1; metalPost.gain.value = 1;
       return;
     }
     const drive = clamp(d.drive, 0, 1), level = clamp(d.level, 0, 1);
-    // Metal Zone — cascaded high-gain clipping + active 3-band EQ with a
-    // sweepable parametric mid (the heart of the MT-2's voice).
-    metalPre.gain.value = 1 + drive * 16;
-    metalShaper1.curve = makeMetalCurve(0.55 + drive * 0.45);
-    metalStage.gain.value = 1 + drive * 6;
-    metalShaper2.curve = makeMetalCurve(0.6 + drive * 0.4);
+    // Metal Zone — cascaded clipping + active 3-band EQ with a sweepable
+    // parametric mid (the heart of the MT-2's voice).
+    const [g1, g2] = metalGainsFor(drive);
+    if (metalShaper1.curve !== METAL_CURVE) { metalShaper1.curve = METAL_CURVE; metalShaper2.curve = METAL_CURVE; }
+    metalPre.gain.value = g1 / DRIVE_SPAN;
+    metalStage.gain.value = g2 / DRIVE_SPAN;
     mLow.gain.value  = clamp(d.low, -15, 15);
     mMid.frequency.value = clamp(d.midFreq, 200, 5000);
     mMid.gain.value  = clamp(d.mid, -15, 15);
     mHigh.gain.value = clamp(d.high, -15, 15);
-    metalPost.gain.value = level * METAL_OUT_TRIM;   // makeup, calibrated to ~unity at noon
+    metalPost.gain.value = (level * 2) / refGain((x) => Math.tanh(g2 * Math.tanh(g1 * x)));   // unity at the reference level
   }
   // Boost pedals. Each is live whenever its own toggle is on (independent of
   // the solo switch). Gains glide (~10 ms) so a stomp doesn't click; the
@@ -941,10 +1040,10 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     glide(satDry.gain, H * (1 - mix));
     glide(satPost.gain, clamp(d.level, 0, 1) * 2);
   }
-  // The solo switch: lifts the strip output and nudges delay (the boost
-  // pedals are independent of it).
+  // The solo switch: lifts the dry level into the time fx and nudges the
+  // delay send (the boost pedals are independent of it).
   function applyBoost() {
-    glide(output.gain, state.boost.on ? dbToGain(clamp(state.boost.lift, 0, 6)) : 1);
+    glide(soloLift.gain, state.boost.on ? dbToGain(clamp(state.boost.lift, 0, 6)) : 1);
     applyDelay();
   }
 
@@ -986,6 +1085,8 @@ export function createRigStrip(ctx, cfg, opts = {}) {
       comp.release.setTargetAtTime(clamp(state.comp.release, 0, 1), t, 0.01);
       comp.knee.value = 6;
     }
+    const auto = compAutoMakeup(clamp(state.comp.threshold, -60, 0), 6, clamp(state.comp.ratio, 1, 20));
+    compMakeup.gain.setTargetAtTime(dbToGain(clamp(state.comp.makeup, 0, 18)) / auto, t, 0.01);
     routeComp(!!state.comp.on);
   }
   function applyEq() {
@@ -1053,8 +1154,11 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     delayFb.gain.value = on ? clamp(state.delay.feedback, 0, 0.95) : 0;
     // A solo adds its `delay` offset on top of the performer's mix — applied
     // here, never written back, so saved tones keep the un-soloed mix.
+    // It rides the SEND (what goes into the line), with the return left open,
+    // so leaving a solo doesn't cut the echoes of its last note.
     const solo = state.boost.on ? clamp(state.boost.delay, 0, 0.5) : 0;
-    delayWet.gain.value = on ? clamp(clamp(state.delay.mix, 0, 1) + solo, 0, 1) : 0;
+    delaySend.gain.setTargetAtTime(on ? clamp(clamp(state.delay.mix, 0, 1) + solo, 0, 1) : 0, ctx.currentTime, 0.01);
+    delayWet.gain.value = on ? 1 : 0;
   }
   // A bypassed convolver still convolves (at zero wet gain) — a multi-second
   // IR is real CPU for nothing, so the buffer is dropped shortly after bypass
@@ -1178,9 +1282,9 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     panner.pan.setTargetAtTime(clamp(state.pan.pan, -1, 1), ctx.currentTime, 0.01);
   }
   // applyEarth/applyMetal each re-run their own pedal gate.
-  function applyAll() { applyGeq(); applyOctave(); applyComp(); applyEarth(); applyMetal(); applyBoost(); applyBoostMid(); applyBoostBloom(); applyBoostEp(); applyBoostSat(); applySpring(); applyAmp(); applyEq(); applyCab(); applyHpf(); applyGate(); applyDelay(); applyReverb(); applyPeq(); applyPan(); }
+  function applyAll() { applyTrim(); applyVol(); applyGeq(); applyOctave(); applyComp(); applyEarth(); applyMetal(); applyBoost(); applyBoostMid(); applyBoostBloom(); applyBoostEp(); applyBoostSat(); applySpring(); applyAmp(); applyEq(); applyCab(); applyHpf(); applyGate(); applyDelay(); applyReverb(); applyPeq(); applyPan(); }
 
-  const APPLY = { octave: applyOctave, hpf: applyHpf, gate: applyGate, earth: applyEarth, metal: applyMetal,
+  const APPLY = { trim: applyTrim, vol: applyVol, octave: applyOctave, hpf: applyHpf, gate: applyGate, earth: applyEarth, metal: applyMetal,
     earthGate: applyEarthGate, metalGate: applyMetalGate,
     boost: applyBoost, boostMid: applyBoostMid, boostBloom: applyBoostBloom, boostEp: applyBoostEp, boostSat: applyBoostSat,
     comp: applyComp, eq: applyEq, geq: applyGeq, peq: applyPeq, spring: applySpring, amp: applyAmp, cab: applyCab, delay: applyDelay, reverb: applyReverb, pan: applyPan };
@@ -1228,10 +1332,20 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     return s;
   }
 
+  // Peak (dBFS) currently reaching the capture — null when no amp is live.
+  function getAmpInputPeakDb() {
+    if (!(state.amp.on && ampLoaded && neural)) return null;
+    ampInTap.getFloatTimeDomainData(ampInBuf);
+    let pk = 0;
+    for (let i = 0; i < ampInBuf.length; i++) { const v = Math.abs(ampInBuf[i]); if (v > pk) pk = v; }
+    return pk > 1e-6 ? 20 * Math.log10(pk) : -120;
+  }
+
   function dispose() {
-    for (const n of [input, ...geqFilters, geqLevel, compIn, comp,
-                     earthPre, earthShaper, earthTone, earthPost,
-                     metalPre, metalShaper1, metalStage, metalShaper2,
+    for (const n of [input, inTrim, ...geqFilters, geqLevel, compIn, comp, compMakeup,
+                     earthPre, earthShaper, earthDc, earthTone, earthPost,
+                     volGain, soloLift, delaySend, ampInTap,
+                     metalHp, metalPre, metalShaper1, metalStage, metalShaper2,
                      mLow, mMid, mHigh, metalPost,
                      midIn, midClean, midCleanPre, midCleanShaper, midHp, midPre, midShaper, midDrv, midSum, midTone, midPost,
                      bloomHp, bloomBody, bloomPre, bloomShaper, bloomPost, bloomLp,
@@ -1261,5 +1375,5 @@ export function createRigStrip(ctx, cfg, opts = {}) {
 
   function getPeqAnalysers() { return { pre: peqPreTap, post: peqPostTap }; }
 
-  return { input, output, setParam, setEnabled, setConfig, getConfig, getLatencySeconds, getPeqAnalysers, setCabBuffer, setAmpModel, setInterfaceLevel, dispose };
+  return { input, output, setParam, setEnabled, setConfig, getConfig, getLatencySeconds, getPeqAnalysers, getAmpInputPeakDb, setCabBuffer, setAmpModel, setInterfaceLevel, dispose };
 }

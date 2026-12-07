@@ -149,13 +149,48 @@ hard-bypasses (rewired around, under a ~6 ms gain dip): a "transparent" `Dynamic
 still delays the signal by its ~6 ms lookahead, and this is the live monitoring path.
 
 ```
-in → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth gate → Metal(drive) → metal gate
-   → boosts(mid → bloom → ep → sat) → spring(IR, pre-amp) → neural amp → EQ(lo/mid/hi) → cab(IR) → HPF → gate
-   → ping-pong delay → reverb → PEQ(8-band parametric) → pan → output
+in → trim → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth gate → Metal(drive) → metal gate
+   → vol(virtual volume pedal) → boosts(sat → mid → bloom → ep) → spring(IR, pre-amp) → neural amp
+   → EQ(lo/mid/hi) → cab(IR) → HPF → gate → solo lift → ping-pong delay → reverb
+   → PEQ(8-band parametric) → pan → output
 ```
 
-- **Earth** = one asymmetric-tanh `WaveShaper` (JFET-voiced) + tone LPF. **Metal** = two cascaded
-  shapers + 3-band parametric EQ. **Cab** + **reverb** are `ConvolverNode`s (reverb IR is generated
+- **Gain staging** — one rule per zone, so level changes are always a knob you can see:
+  - **`trim`** (−12…+24 dB, utility) is the front door. The drives' level matching and the gate
+    thresholds assume a reference playing level (≈ −12 dBFS peaks), so a source that arrives low —
+    e.g. a volume pedal ahead of the interface parked at half — is made up **here, once**. The gate
+    sidechain taps *after* the trim, so thresholds follow it.
+  - **Earth and Metal are level-matched to bypass** at the reference level for *every* drive
+    setting: `refGain()` evaluates the stage's static transfer on a −12 dBFS sine and the output is
+    scaled to match (`level` 0.5 = unity, 1 = +6 dB). Quiet notes still come up and loud ones
+    squash — that's the drive compressing. Measured at −12 dBFS: Earth +0.1 dB across the whole
+    knob (it used to run −15 dB at drive 0 to +18 dB at full behind a fixed trim).
+  - **Comp `makeup`** (0…+18 dB, default 6) is the comp's only makeup. Chromium's
+    `DynamicsCompressor` applies a hidden auto-makeup, `(1/curve(0 dBFS))^0.6`, that moves with
+    threshold/ratio (+6 dB at the defaults, +12 dB at −30/4:1); `compAutoMakeup()` reproduces that
+    curve and cancels it (measured: 0.0 dB below threshold with `makeup` 0).
+  - **The boosts are the stages that add level on purpose**, ordered **sat → mid → bloom → ep** so
+    the clean boost is the last thing in front of the amp. Sat is a leveller; behind the others it
+    took back the push they added (EP full → amp: +17 dB alone, +12 dB with sat 0.4 after it).
+  - **Amp input meter** — the amp stage header shows the peak reaching the capture (after
+    `gain` × cal, `strip.getAmpInputPeakDb()`), amber above −6, red above 0 dBFS. Captures are
+    trained on signals up to 0 dBFS; stacked boosts can deliver +10 dBFS and more, where the model
+    is extrapolating.
+- **`vol`** — a virtual volume pedal **after the drives**, before the boosts/spring/amp: the spot
+  a steel player's volume pedal has on an analog board (guitar → drives → volume → fx → amp), so a
+  swell rides the level of the already-driven tone instead of changing how hard the drives are
+  hit. MIDI **CC11** (expression) drives it; squared taper; 1 = unity. No toggle — leave it at 1
+  when there's no expression pedal.
+
+- **Earth** = one asymmetric-tanh `WaveShaper` (JFET-voiced) + DC block + tone LPF. The bias is
+  fixed in the tanh's own domain, so the asymmetry is mild and constant (rails ≈ 1 : 1.8) at every
+  drive setting, and a 25 Hz high-pass straight after the shaper (AC coupling, parked at 2 Hz when
+  off) keeps the signal-dependent offset out of Metal, the boosts and the amp. **Metal** = a
+  110 Hz pre-clip low cut (parked when off) → two cascaded shapers → 3-band parametric EQ; total
+  small-signal gain runs **+12 dB (drive 0) … +55 dB (full)**, so the knob goes from
+  edge-of-breakup to the wall (it used to span +42…+100 dB — a square wave at every setting).
+  Both drives use one fixed curve each spanning ±6 of post-gain signal, with all the drive in the
+  pre-gain — no curve rebuild per knob tick. **Cab** + **reverb** are `ConvolverNode`s (reverb IR is generated
   decaying noise, rebuilt on decay change). **Delay** is a true ping-pong. The two time fx run
   **in series** — the delay's output (dry + repeats) feeds the reverb, so echoes get reverberated
   and share the dry signal's room. **Comp** sits up front as an instrument compressor (clarity /
@@ -189,14 +224,17 @@ in → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth 
   capture** harder and the boosted voice is the amp's own breakup (a boost after the amp would
   only be louder, which the rig fader already does). Each is its **own pedal** — own stage box
   and chip in the drive zone, own tether pad, all off by default — stacked in series in the
-  order below, and **independent of solo**, so any combination works. The ids keep a `boost`
+  order **sat → mid → bloom → ep**, and **independent of solo**, so any combination works. The ids keep a `boost`
   prefix from when they were solo voices, so saved state, MIDI and the tether map unchanged.
   On first load after the split, a saved strip config keeps only the voices that were
   actually sounding (enabled *and* solo on), so nothing comes back louder.
   `boost.on` is the **solo switch** (`` ` `` key, MIDI note 80, the tether's ★ solo pad): it
-  lifts the strip output by `lift` dB (0–6, default 1.5) and adds `delay` (0–0.5, default
-  0.1) to the delay mix as an effective offset in `applyDelay` — the delay's own `mix` is
-  never rewritten, so a solo can't leak into saved tones. It engages no boost pedal.
+  lifts the dry signal by `lift` dB (0–6, default 1.5) just ahead of the time fx and adds
+  `delay` (0–0.5, default 0.1) to the delay **send** as an effective offset in `applyDelay` —
+  the delay's own `mix` is never rewritten, so a solo can't leak into saved tones. Both act on
+  what goes *into* the delay/reverb (the delay's mix lives on its send, return left open), so
+  tails already ringing keep their level when solo toggles and a solo's last echoes ring out
+  after it's switched off. It engages no boost pedal.
   - **`boostMid`** — Tube Screamer-style mid push: the TS808 topology, clean leg + a
     first-order 720 Hz high-passed leg into a symmetric diode clip, summed, then a tone LPF.
     The high-pass is an `IIRFilterNode` because a 2nd-order biquad's ~180° phase below the
@@ -287,9 +325,8 @@ in → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth 
 - `createRigStrip(ctx, cfg)` → `{ input, output, setParam, setEnabled, setConfig, getConfig,
   setCabBuffer, setAmpModel, dispose }`. `looper-audio.js` instantiates it and hangs the rig master
   limiter/level/mute *outside* the strip.
-- **Watch out:** drive knobs rebuild 2048-float waveshaper curves on every change (GC churn — see
-  backlog), output-trim constants assume a reference input level, and `dispose()` hand-lists ~55
-  nodes (drift risk). The drive shapers use `oversample:'4x'` **only while enabled** — the rig's
+- **Watch out:** the drives' level matching assumes the reference input level (set `trim` so
+  normal playing peaks near −12 dBFS), and `dispose()` hand-lists ~60 nodes (drift risk). The drive shapers use `oversample:'4x'` **only while enabled** — the rig's
   heaviest native cost, and the resamplers add ~4 ms of group delay per shaper (why bypass drops
   to `'none'`).
 - **Latency:** the strip exports `stageLatencySeconds(stage)` and instances expose
