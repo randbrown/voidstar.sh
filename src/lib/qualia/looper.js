@@ -1671,6 +1671,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     const s = looperAudio.getPedalSense?.();
     if (!s || !senseBtn) return;
     senseBtn.classList.toggle('active', s.on);
+    senseBtn.textContent = s.on ? 'sense on' : 'sense off';
     if (senseOutEl && document.activeElement !== senseOutEl) senseOutEl.value = String(s.out);
     if (senseInEl && document.activeElement !== senseInEl) senseInEl.value = String(s.in);
     if (!senseInfoEl) return;
@@ -5609,6 +5610,9 @@ export function createLooper({ audio, syncStrudel } = {}) {
   }
   if (senseBtn) senseBtn.addEventListener('click', () => setPedalSense({ on: !looperAudio.getPedalSense().on }));
   if (senseCalBtn) senseCalBtn.addEventListener('click', () => {
+    const s = looperAudio.getPedalSense();
+    if (!s.on) { showRigToast('pedal sense is off — press "sense off" to turn it on, then cal'); return; }
+    if (!s.running) { showRigToast(`pedal sense: ${s.note || 'not running'}`); return; }
     if (looperAudio.calibratePedalSense()) setPedalSense({});   // persist the new ref
     else showRigToast('pedal sense: no pilot tone is coming back — check the patch and the out / in numbers');
   });
