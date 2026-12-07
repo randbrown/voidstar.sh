@@ -194,6 +194,11 @@ in → trim → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) �
   context's destination is opened to `maxChannelCount` and the pilot goes to one merger input
   (the status line shows how many outs the browser sees, the returning pilot level and pedal %).
   Hardware config, persisted as `voidstar.qualia.looper.pedalSense`, outside tones and qualems.
+  The pilot's frequency and level are settable (`tone` row; an 18–20 kHz pilot is inaudible and
+  tracks the same). While sense runs the pilot is **notched out** (Q 12) of the rig input ahead of
+  the strip, and — via `audio.setPilotNotch(hz)` — of the page's mic capture (reactivity analyser,
+  monitor, scope) and the recording mix's raw mic tap; the notches park as 0 dB peaking bands when
+  sense is off. The vocoder's own capture is not notched.
 
 - **Earth** = one asymmetric-tanh `WaveShaper` (JFET-voiced) + DC block + tone LPF. The bias is
   fixed in the tanh's own domain, so the asymmetry is mild and constant (rails ≈ 1 : 1.8) at every

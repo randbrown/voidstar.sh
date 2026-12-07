@@ -414,8 +414,16 @@ export function createAudio() {
           continue;
         }
         const gain = recMixCtx.createGain();
-        mixSrc.connect(gain).connect(recMixDest);
-        recMixTaps.set(id, { tapDest, mixSrc, gain, analyser: tappedAnalyser });
+        // The raw mic stream skips the mic graph (and its pilot notch), so it
+        // gets its own here — recordings shouldn't carry the pilot either.
+        let notch = null;
+        if (src.stream) {
+          notch = recMixCtx.createBiquadFilter(); tunePilotNotch(notch);
+          mixSrc.connect(notch).connect(gain).connect(recMixDest);
+        } else {
+          mixSrc.connect(gain).connect(recMixDest);
+        }
+        recMixTaps.set(id, { tapDest, mixSrc, gain, notch, analyser: tappedAnalyser });
       } catch (err) {
         console.warn(`[audio] recordable-mix: could not tap source ${id}:`, err);
       }
@@ -430,6 +438,7 @@ export function createAudio() {
     const tap = recMixTaps.get(id);
     if (!tap) return;
     try { tap.gain.disconnect(); } catch {}
+    try { tap.notch?.disconnect(); } catch {}
     try { tap.mixSrc.disconnect(); } catch {}
     // For analyser-tap sources, also drop the analyser→tapDest edge so a
     // strudel pattern that keeps playing after the recording stops doesn't
@@ -557,12 +566,18 @@ export function createAudio() {
     analyser.fftSize = 1024;
     analyser.smoothingTimeConstant = 0.40;
     const micSource = ctx.createMediaStreamSource(stream);
+    // Pilot notch — first thing after the capture, so a pedal-sense pilot
+    // tone on one of the interface's inputs never reaches the reactivity
+    // analyser, the monitor or the scope (see setPilotNotch).
+    const pilotNotch = ctx.createBiquadFilter();
+    tunePilotNotch(pilotNotch);
     // Pre gain — drives the mic into everything downstream (reactivity
     // analyser, speaker monitor, and — mirrored in applyInputToMix — the
     // recording).
     const preGain = ctx.createGain();
     preGain.gain.value = inputGain;
-    micSource.connect(preGain);
+    micSource.connect(pilotNotch);
+    pilotNotch.connect(preGain);
     const monitorGain = ctx.createGain();
     monitorGain.gain.value = effInput();
     monitorGain.__qualiaBypassMute = true;   // never silenced by the Strudel mute gate
@@ -582,8 +597,8 @@ export function createAudio() {
     const scopeAnalyser = ctx.createAnalyser();
     scopeAnalyser.fftSize = 1024;
     scopeAnalyser.smoothingTimeConstant = 0.40;
-    micSource.connect(scopeAnalyser);
-    const src = { ctx, analyser, ownsCtx: true, stream, micSource, preGain, monitorGain, inputLimiter, scopeAnalyser };
+    pilotNotch.connect(scopeAnalyser);
+    const src = { ctx, analyser, ownsCtx: true, stream, micSource, pilotNotch, preGain, monitorGain, inputLimiter, scopeAnalyser };
     configureSource(src);
     sources.set('mic', src);
 
@@ -606,6 +621,27 @@ export function createAudio() {
     await removeSource('mic');
     micId = null;
     notify();
+  }
+
+  // ── pilot notch ──────────────────────────────────────────────────────────
+  // Pedal sense (looper-audio.js) runs a pilot tone through a real volume
+  // pedal and back into an interface input. The mic capture is usually the
+  // same interface, so that tone would otherwise sit in the reactivity
+  // analysis, the monitor and recordings. The rig tells us the frequency; a
+  // notch is tuned to it while sense runs, and parked as a 0 dB peaking
+  // band — an exact pass-through — when it doesn't.
+  let pilotNotchHz = 0;
+  function tunePilotNotch(node) {
+    if (!node) return;
+    try {
+      if (pilotNotchHz > 0) { node.type = 'notch'; node.frequency.value = Math.min(pilotNotchHz, node.context.sampleRate * 0.49); node.Q.value = 12; }
+      else { node.type = 'peaking'; node.gain.value = 0; }
+    } catch {}
+  }
+  function setPilotNotch(hz) {
+    pilotNotchHz = Number(hz) > 0 ? Number(hz) : 0;
+    tunePilotNotch(sources.get('mic')?.pilotNotch);
+    for (const tap of recMixTaps.values()) tunePilotNotch(tap.notch);
   }
 
   /** Adopt an externally-owned analyser+ctx. `sourceId` defaults to 'strudel'
@@ -903,6 +939,7 @@ export function createAudio() {
     frame,
     start,
     stop,
+    setPilotNotch,
     adoptAnalyser,
     releaseAdopted,
     tick,

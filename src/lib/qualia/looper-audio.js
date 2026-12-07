@@ -583,6 +583,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   const SENSE_CLAMP = new Float32Array([0, 0, 1]);   // clamp to 0…1
   function teardownSense() {
     try { strip?.setVolControl?.(null); } catch {}
+    try { audio?.setPilotNotch?.(0); } catch {}
     if (!senseNodes) return;
     try { senseNodes.osc.stop(); } catch {}
     // Take the pilot notch back out of the instrument path first.
@@ -636,6 +637,9 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       inputNode.connect(notch); notch.connect(strip.input);
       senseNodes = { osc, oscGain, merger, split, bp, rect, lp1, lp2, tap, scale, clampNode, notch };
       osc.start();
+      // The page's own mic capture (reactivity / monitor / recordings) is
+      // usually the same interface — have it notch the pilot too.
+      try { audio?.setPilotNotch?.(_sense.freq); } catch {}
       if (_sense.ref > 0) strip.setVolControl(clampNode);
       else _senseNote = 'floor the pedal, then press cal';
       // The sense input must not also be the instrument input.

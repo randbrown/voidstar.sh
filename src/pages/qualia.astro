@@ -2238,6 +2238,9 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       -webkit-appearance: none; margin: 0;
     }
     .seq-num-wide { width: 6ch; }
+    /* Pedal-sense pilot fields: five-digit Hz, signed two-digit dB. */
+    #rig-sense-freq { width: 8ch; }
+    #rig-sense-level { width: 6ch; }
     .seq-num:focus { border-color: var(--accent); color: var(--accent); }
     /* Kit picker — matches the .seq-num field aesthetic but sizes to its
        label text rather than a fixed char width. */
