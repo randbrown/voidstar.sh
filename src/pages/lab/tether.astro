@@ -227,6 +227,19 @@ import '../../styles/themes.css';
     .sp-install:active { transform: scale(.94); }
     @media (display-mode: fullscreen), (display-mode: standalone) { .sp-install { display: none !important; } }
 
+    /* "Update ready" chip — the service worker saw a newer tether shell land
+       after a slow launch served the cached one (see sw.js v19). Only shown
+       once the pad is linked and past its first seconds; earlier than that
+       tether just reloads itself. Sits where the install chip would. */
+    .sp-update { position: fixed; top: calc(.55rem + env(safe-area-inset-top)); left: .7rem;
+      z-index: 12; height: 2.9rem; padding: 0 1rem; border-radius: 999px;
+      font: inherit; font-size: .8rem; font-weight: 600; letter-spacing: .04em; cursor: pointer;
+      color: var(--cyan); background: rgba(18,15,36,.9);
+      border: 1px solid color-mix(in srgb, var(--cyan) 55%, var(--border));
+      box-shadow: 0 0 14px color-mix(in srgb, var(--cyan) 28%, transparent); }
+    .sp-update[hidden] { display: none; }
+    .sp-update:active { transform: scale(.94); }
+
     /* ── Set clock strip — the running time, always on screen above the tabs.
        Big tabular numerals so it reads at arm's length; the redshift tint
        (--clock-tint, set by tether-client.js) walks blue → amber → red as the

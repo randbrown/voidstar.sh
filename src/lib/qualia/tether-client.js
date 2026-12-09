@@ -154,6 +154,41 @@ export async function initTetherClient(root) {
     installBtn.style.display = 'none';
   });
 
+  // ── Stale-shell recovery ──────────────────────────────────────────────────
+  // On a slow launch the service worker answers with the cached shell (its
+  // lie-fi deadline), which is the PREVIOUS deploy's page + bundle — pads
+  // added since (the solo / boost row) simply aren't there. When the fresh
+  // copy lands and differs, sw.js posts `voidstar-shell-stale`. Early in the
+  // page's life (or before the rig has welcomed us) just reload: tether keeps
+  // no state a reload loses, and it re-pairs from the stored creds. Later —
+  // possibly mid-set — never yank the pad; offer a tap-to-update chip.
+  const bootAt = performance.now();
+  const STALE_AUTO_RELOAD_MS = 30000;
+  let linked = false;   // set once the rig welcomes us (see CWELC below)
+  const updateBtn = document.createElement('button');
+  updateBtn.className = 'sp-update';
+  updateBtn.textContent = '↻ update ready';
+  updateBtn.title = 'a newer tether is available — tap to reload';
+  updateBtn.hidden = true;
+  updateBtn.addEventListener('click', () => { buzz(); location.reload(); });
+  document.body.appendChild(updateBtn);
+  navigator.serviceWorker?.addEventListener?.('message', (e) => {
+    if (e.data?.type !== 'voidstar-shell-stale') return;
+    // One automatic reload per minute at most: if the network is so slow the
+    // reload lands on the cached shell again, fall back to the chip rather
+    // than bouncing.
+    const RELOAD_KEY = 'voidstar.tether.staleReloadAt';
+    let last = 0;
+    try { last = +sessionStorage.getItem(RELOAD_KEY) || 0; } catch {}
+    const early = !linked || performance.now() - bootAt < STALE_AUTO_RELOAD_MS;
+    if (early && Date.now() - last > 60000) {
+      try { sessionStorage.setItem(RELOAD_KEY, String(Date.now())); } catch {}
+      location.reload();
+    } else {
+      updateBtn.hidden = false;
+    }
+  });
+
   if (!room || !key) {
     setStatus('livecoding station transceiver (unlinked)', 'err');
     setHint('no room / control token yet — scan the tether QR from the rig’s ⌁ sync panel; once paired, this page remembers the room');
@@ -197,6 +232,7 @@ export async function initTetherClient(root) {
     }
     if (!welcomed) {
       welcomed = true;
+      linked = true;
       clearTimeout(connectTimer);
       setStatus('livecoding station transceiver link active', 'ok');
       render();
