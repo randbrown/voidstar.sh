@@ -63,6 +63,42 @@ stack(
 | `qcall(fn, pat)` | Call `fn(value, hap)` per event — the generic escape hatch. |
 | `pat.qtrig(fn)` | **Chainable, keeps the audio**: fires `fn(value, hap)` on each event of the pattern it's chained to — `s("bd*4").qtrig(() => qualia.phase())`. |
 
+### Live qualia state into a pattern — `signal(fn)`
+
+`qcall` / `.qtrig` carry the pattern **into** qualia: each event fires an
+action. For the other direction, where live qualia state (horns, pose, hands,
+audio bands, the crowd) shapes the music, use Strudel's own `signal(fn)`.
+
+It's official Strudel core (`@strudel/pattern`'s `signal.mjs`, exported as a
+bare global in the REPL). The stock `sine`, `saw` and `rand` are all built
+from it, which is why it's easy to miss: the docs lead with the ready-made
+signals rather than the constructor. `signal(fn)` returns a continuous
+pattern whose value is `fn(t)` (`t` = cycle position). Strudel calls `fn`
+again **every time the pattern is queried**, so a `qualia.*` read inside it
+stays live.
+
+```js
+// ply the hats ×5 while 🤘 is held
+qualia.horns.enabled(true)
+s("hh*4").ply(signal(() => qualia.horns.active() ? 5 : 1))
+
+// raise your hands to open the filter: pose.wristMidY is -1..+1, hands high → -1,
+// so this sweeps 300 Hz (hands low) to 3300 Hz (hands up)
+note("c2*8").s("sawtooth").lpf(signal(() => 1800 - 1500 * (qualia.channel("pose.wristMidY") ?? 0)))
+```
+
+- **Why not a bare value?** `.ply(qualia.horns.active() ? 5 : 1)` runs the
+  read **once**, when you evaluate, and bakes in the answer. Wrapping it in
+  `signal(() => …)` re-reads it on every query.
+- **Structure.** A signal has no events of its own. As an argument (`.ply`,
+  `.lpf`, `.gain`, …) it's sampled at each event of the pattern it modifies.
+  To use it as a pattern on its own (as a `qset` value, or `n(...)`), give it
+  steps with `.segment(n)`, the same as `sine`.
+- **Timing.** The read happens when Strudel schedules the event, a fraction
+  of a second before you hear it, not at the audible instant.
+- `.range(lo, hi)` and the rest of the signal helpers chain onto it like any
+  other signal.
+
 ### Widget sizing — `viz`
 
 Strudel's inline widgets (`_scope`, `_pianoroll`, `_punchcard`, `_spectrum`,
@@ -722,6 +758,10 @@ qualia.channels()                  // full snapshot
 qualia.bands()                     // {bass, mids, highs, total}
 qualia.crowd()                     // audience aggregate {x, y, energy, ...}
 ```
+
+Inside a pattern, wrap a read in `signal(() => …)` so it's re-read on every
+query instead of once at eval. See
+[Live qualia state into a pattern](#live-qualia-state-into-a-pattern--signalfn).
 
 ### Camera & pose
 
