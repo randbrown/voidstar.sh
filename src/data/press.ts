@@ -67,6 +67,7 @@ export const press = {
 
   links: [
     { label: 'YouTube',    handle: '@voidstar0_0',  href: 'https://youtube.com/@voidstar0_0',  desc: 'live sets & art videos' },
+    { label: 'Twitch',     handle: 'randbrown',     href: 'https://twitch.tv/randbrown',       desc: 'live streams' },
     { label: 'Instagram',  handle: '@voidstar0',    href: 'https://instagram.com/voidstar0',   desc: 'clips & behind the scenes' },
     { label: 'Spotify',    handle: 'randbrown',     href: 'https://open.spotify.com/artist/3EmqGxyni2sorqbKgw2fTm', desc: "Randy Brown's catalog" },
     { label: 'SoundCloud', handle: 'randbrown',     href: 'https://soundcloud.com/randbrown',  desc: 'demos & solo tracks' },
