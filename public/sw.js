@@ -113,7 +113,14 @@
 //     version bumps (only the shell cache is versioned), so a deploy no longer
 //     throws away the samples a set depends on. voidstar's own /samples/ moved
 //     into the media cache for the same reason.
-const SW_VERSION = 'v18';
+// v19: a navigation answered from the cached shell (the v17 lie-fi deadline)
+//     left the page running the previous deploy's HTML + bundle with nothing
+//     to bring it forward — the tether remote kept opening without the solo /
+//     boost pads after they shipped. When the late network copy differs from
+//     the served one, the SW now messages that page (`voidstar-shell-stale`);
+//     tether reloads onto the fresh shell. Pages that don't listen are
+//     unaffected. The bump also purges every client's v18 shell cache.
+const SW_VERSION = 'v19';
 const CACHE      = `voidstar-${SW_VERSION}`;
 
 // Runtime caches — deliberately NOT versioned (see v18). Names must not start
@@ -233,6 +240,22 @@ function networkFirstWithDeadline(network, fallback) {
         fallback().then((c) => done(c || Response.error()), () => done(Response.error()));
       });
   });
+}
+
+// v19: the cached shell a navigation was answered with vs the network copy
+// that landed late. A different body means the page is running a stale deploy
+// — message it (by the client the navigation created) so it can reload.
+function notifyIfShellChanged(event, cachedRes, freshRes) {
+  return Promise.all([cachedRes.text(), freshRes.text()]).then(([a, b]) => {
+    if (a === b) return;
+    const id = event.resultingClientId || event.clientId;
+    const find = id
+      ? self.clients.get(id)
+      : Promise.resolve(null);
+    return find.then((c) => {
+      if (c) c.postMessage({ type: 'voidstar-shell-stale', url: event.request.url });
+    });
+  }).catch(() => {});
 }
 
 // ── cross-origin runtime caching (v18) ──
@@ -362,13 +385,17 @@ self.addEventListener('fetch', (event) => {
     // answering this "network-first" fetch with the very bytes we're
     // trying to replace. HTML/manifests keep the default (their edge
     // cache is already short).
+    // `stored` settles once the fresh copy is in the cache, so the v19
+    // stale-shell notice below can't prompt a reload that races the put and
+    // gets the old shell back again.
+    let stored = Promise.resolve();
     const network = fetch(isAppIcon ? new Request(req, { cache: 'no-cache' }) : req)
       .then((res) => {
         // Only cache good responses — a transient 5xx/404 must not
         // poison the offline fallback for this route.
         if (res && res.ok) {
           const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+          stored = caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
         }
         return res;
       });
@@ -383,9 +410,24 @@ self.addEventListener('fetch', (event) => {
     // Navigations: network-first, but a hung network (lie-fi) must not hold
     // the app hostage — after NAV_TIMEOUT_MS serve the cached shell if there
     // is one. A late network response still lands in the cache (above).
-    event.respondWith(networkFirstWithDeadline(network, fallback));
+    //
+    // v19: when the cached shell won the race, the page is now running an
+    // OLD deploy's HTML (and with it the old hashed bundle). If the late
+    // network copy turns out to differ, tell that page so it can reload
+    // onto the fresh shell instead of staying a deploy behind until the
+    // next launch — the tether "missing boost pads" bug.
+    let servedCached = null;
+    const trackedFallback = () => fallback().then((c) => {
+      if (c) servedCached = c.clone();
+      return c;
+    });
+    event.respondWith(networkFirstWithDeadline(network, trackedFallback));
     // Keep the SW alive until the background refresh settles.
-    event.waitUntil(network.catch(() => {}));
+    event.waitUntil(network.then((res) => {
+      if (!servedCached || !res || !res.ok) return;
+      const fresh = res.clone();
+      return stored.then(() => notifyIfShellChanged(event, servedCached, fresh));
+    }).catch(() => {}));
     return;
   }
 
