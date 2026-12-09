@@ -580,7 +580,17 @@ export function createPose() {
         true,
       ];
     } else if (deviceId) {
-      attempts = [{ deviceId: { exact: deviceId } }, { facingMode: wantFacing }, true];
+      // Ask for the width hint here too: with deviceId alone, Chrome/Safari
+      // open the default 640×480 — a 4:3 mode that on 16:9 laptop sensors
+      // (MacBook FaceTime cams) is a centre crop, narrowing what the preview,
+      // camera quale and pose detection all see. The bare-deviceId retry
+      // keeps a camera that balks at the higher mode on the same lens.
+      attempts = [
+        { deviceId: { exact: deviceId }, width: { ideal: width }, ...rate },
+        { deviceId: { exact: deviceId } },
+        { facingMode: wantFacing },
+        true,
+      ];
     } else {
       attempts = [{ width: { ideal: width }, facingMode: wantFacing, ...rate }, { facingMode: wantFacing }, true];
     }
