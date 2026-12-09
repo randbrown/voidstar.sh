@@ -109,6 +109,7 @@
   { "name": "rand", "category": "signals", "signature": "rand", "doc": "Continuous random value, 0..1.", "example": "s(\"hh*8\").gain(rand.range(.3,1))", "insert": "rand" },
   { "name": "perlin", "category": "signals", "signature": "perlin", "doc": "Smooth (perlin) noise signal, 0..1.", "example": "s(\"bd*4\").lpf(perlin.range(300, 2000))", "insert": "perlin" },
   { "name": "irand", "category": "signals", "signature": "irand(n)", "doc": "Random integer signal, 0..n-1.", "example": "n(irand(8).segment(4)).scale(\"C:minor\")", "insert": "irand(8)" },
+  { "name": "signal", "category": "signals", "signature": "signal(t => value)", "doc": "Build your own continuous signal: fn(t) is called on every query (t = cycle position), so it can read live state. It is the constructor sine/saw/rand are built from. This is how qualia state feeds a pattern, e.g. horns or pose driving ply/lpf; a bare qualia.*() read would run once at eval. Use .segment(n) when it's the pattern itself rather than an argument.", "example": "qualia.horns.enabled(true)\ns(\"hh*4\").ply(signal(() => qualia.horns.active() ? 5 : 1))\n// or a shape of your own:\nnote(signal(t => 40 + (t * 7) % 12).segment(8))", "insert": "signal(() => 1)" },
   { "name": "range", "category": "signals", "signature": ".range(lo, hi)", "doc": "Remap a 0..1 signal onto lo..hi.", "example": "sine.range(200, 2000)", "insert": ".range(0, 1)" },
 
   { "name": "setcps", "category": "tempo", "signature": "setcps(n)", "doc": "Set global tempo in cycles per second.", "example": "setcps(0.5)", "insert": "setcps(0.5)" },
