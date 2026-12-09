@@ -82,8 +82,9 @@ stays live.
 qualia.horns.enabled(true)
 s("hh*4").ply(signal(() => qualia.horns.active() ? 5 : 1))
 
-// raise your hands to open the filter
-note("c2*8").s("sawtooth").lpf(signal(() => 300 + qualia.channel("pose.wristMidY") * 3000))
+// raise your hands to open the filter: pose.wristMidY is -1..+1, hands high → -1,
+// so this sweeps 300 Hz (hands low) to 3300 Hz (hands up)
+note("c2*8").s("sawtooth").lpf(signal(() => 1800 - 1500 * (qualia.channel("pose.wristMidY") ?? 0)))
 ```
 
 - **Why not a bare value?** `.ply(qualia.horns.active() ? 5 : 1)` runs the
