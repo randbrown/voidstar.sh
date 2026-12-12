@@ -61,8 +61,8 @@ export function createMixer({ audio, strudel, sequencer, looper, vocoder, filePl
       subscribe:  (cb) => audio.onInputChange(cb),
     },
     {
-      id: 'rig', label: 'rig', max: RIG_LEVEL_MAX, meters: ['rig', 'looper'],
-      title: `Rig master — live pedal-steel signal + loops (0–${RIG_LEVEL_MAX}×; >1.0 boosts into the limiter)`,
+      id: 'rig', label: 'rig', max: RIG_LEVEL_MAX, meters: ['rig', 'looper', 'freeze'],
+      title: `Rig master — live pedal-steel signal + loops + freeze (0–${RIG_LEVEL_MAX}×; >1.0 boosts into the limiter)`,
       getLevel:   () => looper.getRig().level,
       getMuted:   () => looper.getRig().muted,
       getLimiter: () => looper.getRig().limiter,

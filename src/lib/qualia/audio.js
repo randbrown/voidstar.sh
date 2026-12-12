@@ -56,7 +56,7 @@ export function createAudio() {
   // for EVERY active source, even ones filtered out of the reactivity mix — a
   // source dropped from the visuals still plays to the speakers and can clip.
   const CLIP_HOLD = 0.5;                 // seconds a clip stays flagged
-  const METER_IDS = ['mic', 'rig', 'looper', 'strudel', 'sequencer', 'vocoder'];
+  const METER_IDS = ['mic', 'rig', 'looper', 'freeze', 'strudel', 'sequencer', 'vocoder'];
   const _levelsOut = {};                 // reused object — getLevels() never allocates
   const clipListeners = new Set();
   let _anyClip = false;

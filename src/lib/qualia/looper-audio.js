@@ -427,7 +427,9 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     sigAnalyser = ctx.createAnalyser();
     sigAnalyser.fftSize = 1024;
     sigAnalyser.smoothingTimeConstant = 0.40;
-    sigGain.connect(sigAnalyser);
+    _sigTapGate = makeTapGate();
+    sigGain.connect(_sigTapGate);
+    _sigTapGate.connect(sigAnalyser);
     if (audio?.adoptAnalyser) { try { audio.adoptAnalyser(ctx, sigAnalyser, 'rig'); _rigAdopted = true; } catch {} }
 
     // A worklet/ScriptProcessor only gets pulled if it has a live downstream;
@@ -546,6 +548,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     try { sinkGain?.disconnect(); } catch {}
     try { sigGain?.disconnect(); } catch {}
     try { sigAnalyser?.disconnect(); } catch {}
+    dropTapGate(_sigTapGate); _sigTapGate = null;
     try { captureAnalyser?.disconnect(); } catch {}
     try { tunerAnalyser?.disconnect(); } catch {}
     teardownSense();
@@ -729,6 +732,35 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   let _fadeScale = 1;
   function effRig() { return (_rigMuted || _rigPaused) ? 0 : _rigLevel * RIG_MAKEUP * _fadeScale; }
 
+  // ── Rig tap gates ──
+  // The rig's three reactivity/record taps — 'rig' (live signal), 'looper'
+  // (loop bus), 'freeze' (freeze stack) — all sit UPSTREAM of rigMaster, so
+  // without a gate the rig master's mute/pause would silence the speakers but
+  // leave the visuals (and the recordable mix) reacting to a rig nobody hears.
+  // Each tap runs through one of these gains, held at 0 while the rig master
+  // is muted/paused and at the set-fade scale otherwise. The master LEVEL
+  // fader is deliberately not mirrored: like the mic's pre-gain tap,
+  // reactivity reads the rig's own signal, not how loud the house hears it.
+  let _sigTapGate = null, _loopTapGate = null, _freezeTapGate = null;
+  const _tapGates = new Set();
+  function rigTapLevel() { return (_rigMuted || _rigPaused) ? 0 : _fadeScale; }
+  function makeTapGate() {
+    const g = ctx.createGain();
+    g.gain.value = rigTapLevel();
+    _tapGates.add(g);
+    return g;
+  }
+  function dropTapGate(g) {
+    if (!g) return;
+    _tapGates.delete(g);
+    try { g.disconnect(); } catch {}
+  }
+  /** Rig master gain + every tap gate, after a mute/pause/level change. */
+  function applyRigGain() {
+    if (rigMaster) ramp(rigMaster.gain, effRig());
+    for (const g of _tapGates) ramp(g.gain, rigTapLevel());
+  }
+
   /** Set-level fade (fade.js): native long ramp on rigMaster — covers the
    *  live rig signal, the loops, and the freeze pads in one node. */
   function fadeTo(scale, seconds = 0) {
@@ -738,8 +770,14 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       const t = ctx.currentTime;
       rigMaster.gain.cancelScheduledValues(t);
       rigMaster.gain.setValueAtTime(rigMaster.gain.value, t);
-      rigMaster.gain.linearRampToValueAtTime(effRig(), t + Math.max(0.04, Number(seconds) || 0));
-    } catch { ramp(rigMaster.gain, effRig()); }
+      const end = t + Math.max(0.04, Number(seconds) || 0);
+      rigMaster.gain.linearRampToValueAtTime(effRig(), end);
+      for (const g of _tapGates) {
+        g.gain.cancelScheduledValues(t);
+        g.gain.setValueAtTime(g.gain.value, t);
+        g.gain.linearRampToValueAtTime(rigTapLevel(), end);
+      }
+    } catch { applyRigGain(); }
   }
 
   // ── Freeze / infinite sustain ───────────────────────────────────────────────
@@ -766,8 +804,15 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   // lookahead). Graph:
   //   pad.source → pad.gain (per-pad fade) → freezeBus (level/√N) →
   //   freezeLimiter (lookahead) → rigMaster
+  //                            └→ tap gate → freezeAnalyser (adopted as 'freeze')
+  // The analyser tap is what puts the pads in the reactivity mix + the
+  // recordable mix: rigMaster's own outputAnalyser only feeds the scope/GR
+  // meter, and the 'rig'/'looper' taps sit upstream of the freeze sum. Tapped
+  // post-limiter / pre-rigMaster through a rig tap gate — the same point as the
+  // 'rig' and 'looper' taps, so all three behave alike: they follow the rig
+  // master's mute/pause/fade (see makeTapGate) but not its level fader.
   let _freezeStack = [];           // [{ source, gain }] — index 0 oldest, last = top
-  let _freezeBus = null, _freezeLimiter = null;
+  let _freezeBus = null, _freezeLimiter = null, _freezeAnalyser = null, _freezeAdopted = false;
   let _freezePaused = false;       // pause gate — holds the whole bus silent (see setFreezePaused)
 
   function ensureFreezeBus() {
@@ -780,6 +825,13 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     _freezeLimiter.__qualiaBypassMute = true;
     _freezeBus.connect(_freezeLimiter);
     _freezeLimiter.connect(rigMaster);
+    _freezeAnalyser = ctx.createAnalyser();
+    _freezeAnalyser.fftSize = 1024;
+    _freezeAnalyser.smoothingTimeConstant = 0.40;
+    _freezeTapGate = makeTapGate();
+    _freezeLimiter.connect(_freezeTapGate);
+    _freezeTapGate.connect(_freezeAnalyser);
+    if (audio?.adoptAnalyser) { try { audio.adoptAnalyser(ctx, _freezeAnalyser, 'freeze'); _freezeAdopted = true; } catch {} }
   }
 
   function isFrozen() { return _freezeStack.length > 0; }
@@ -911,17 +963,17 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   // Rig level runs past unity into boost (see RIG_LEVEL_MAX in limiter.js);
   // looper.js owns the force-the-limiter-on-while-boosted rule.
   const clampRig = (v) => Math.max(0, Math.min(RIG_LEVEL_MAX, Number(v) || 0));
-  function setRigMuted(on) { _rigMuted = !!on; nudgeResume(); if (rigMaster) ramp(rigMaster.gain, effRig()); }
+  function setRigMuted(on) { _rigMuted = !!on; nudgeResume(); applyRigGain(); }
   // effRig(), not _rigLevel: a fader move must not punch through the pause brake.
-  function setRigLevel(v) { _rigLevel = clampRig(v); nudgeResume(); if (rigMaster) ramp(rigMaster.gain, effRig()); }
+  function setRigLevel(v) { _rigLevel = clampRig(v); nudgeResume(); applyRigGain(); }
   function setRigPaused(on) {
     const next = !!on;
     if (next === _rigPaused) return;
     _rigPaused = next;
-    if (rigMaster) ramp(rigMaster.gain, effRig());
+    applyRigGain();
   }
   function isRigPaused() { return _rigPaused; }
-  function primeRig(level, muted) { _rigLevel = clampRig(level); _rigMuted = !!muted; if (rigMaster) ramp(rigMaster.gain, effRig()); }
+  function primeRig(level, muted) { _rigLevel = clampRig(level); _rigMuted = !!muted; applyRigGain(); }
   function setRigLimiter(on) { _rigLimiterOn = !!on; setLimiterEngaged(rigLimiter, _rigLimiterOn); }
   function getRigLimiter() { return _rigLimiterOn; }
   function primeRigLimiter(on) { _rigLimiterOn = !!on; setLimiterEngaged(rigLimiter, _rigLimiterOn); }
@@ -1393,7 +1445,9 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     analyser.smoothingTimeConstant = 0.40;
     ensureRigMaster();
     loopMaster.connect(rigMaster);
-    loopMaster.connect(analyser);
+    _loopTapGate = makeTapGate();
+    loopMaster.connect(_loopTapGate);
+    _loopTapGate.connect(analyser);
   }
 
   // Register the looper's loop output with audio.js so it drives the
@@ -1899,7 +1953,10 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     _freezeStack = [];
     try { _freezeBus?.disconnect(); } catch {}
     try { _freezeLimiter?.dispose(); } catch {}
-    _freezeBus = _freezeLimiter = null;
+    try { _freezeAnalyser?.disconnect(); } catch {}
+    dropTapGate(_freezeTapGate); _freezeTapGate = null;
+    if (_freezeAdopted) { try { audio?.releaseAdopted?.('freeze'); } catch {} _freezeAdopted = false; }
+    _freezeBus = _freezeLimiter = _freezeAnalyser = null;
     for (const resolve of _pendingGrabs.values()) { try { resolve(null); } catch {} }
     _pendingGrabs.clear();
     stopLockWatch();
@@ -1908,6 +1965,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (_adopted) { audio?.releaseAdopted?.('looper'); _adopted = false; }
     try { loopMaster?.disconnect(); } catch {}
     try { analyser?.disconnect(); } catch {}
+    dropTapGate(_loopTapGate); _loopTapGate = null;
     try { outputAnalyser?.disconnect(); } catch {}
     try { rigLimiter?.dispose(); } catch {}
     try { rigMaster?.disconnect(); } catch {}

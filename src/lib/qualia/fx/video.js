@@ -46,6 +46,7 @@ import { scaleAudio, ema } from '../field.js';
 import { getVideoEl, getMirror, getRotation } from '../video.js';
 import { wirePicker, getStoredDeviceId } from '../devices.js';
 import * as gdrive from '../gdrive.js';
+import { createVideoAudioTap } from '../video-audio-tap.js';
 
 
 const PLAYLIST_KEY = 'voidstar.qualia.fx.video.playlist';
@@ -600,6 +601,14 @@ export default {
     const vidA = makeVideoEl();
     const vidB = makeVideoEl();
     let activeVid = vidA;
+
+    // Clip audio → the reactivity + recordable mix as source 'video' (see
+    // video-audio-tap.js). page-init provides the adopt/release bridge; the
+    // tap builds lazily the first time a clip is audible.
+    const audioTap = createVideoAudioTap({
+      adopt:   (c, an) => globalThis.__qualiaVideoAudio?.adopt?.(c, an),
+      release: ()      => globalThis.__qualiaVideoAudio?.release?.(),
+    });
 
     // Per-source resume. We stash each clip's playback position when we leave
     // it (rememberPosition) and seek back there the next time it's selected —
@@ -1430,6 +1439,9 @@ export default {
         fallbackVid.volume = Math.max(0, Math.min(1, currentParams.volume));
         fallbackVid.style.objectFit = currentParams.fit === 'contain' ? 'contain' : 'cover';
       }
+      // Tainted clips play via the DOM fallback, which can't be captured, and
+      // the camera has no clip audio — the tap only reads our own element.
+      audioTap.sync(activeVid, (usingCamera || fallbackActive || activeVid.paused) ? 0 : currentParams.volume);
 
       // First-ever update() — kick off whichever source is at cursor.
       if (!initialLoaded && playlist.length > 0) {
@@ -1593,6 +1605,7 @@ export default {
         if (globalThis.__qualiaVideoFiles) { try { delete globalThis.__qualiaVideoFiles; } catch { globalThis.__qualiaVideoFiles = null; } }
         if (globalThis.__qualiaVideoAddBlob) { try { delete globalThis.__qualiaVideoAddBlob; } catch { globalThis.__qualiaVideoAddBlob = null; } }
         closeAltCamera();
+        audioTap.dispose();
         try { altCamVideoEl.remove(); } catch {}
         try { activeVid.pause(); } catch {}
         try { vidA.pause(); vidA.removeAttribute('src'); vidA.load(); vidA.remove(); } catch {}
