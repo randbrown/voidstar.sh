@@ -330,6 +330,19 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     #api-echo.burst .api-echo-line.note { color: var(--muted); }
     .api-echo-line:hover { border-color: var(--border); }
     .api-echo-line.copied { color: var(--pink); }
+    /* Tether transmission (tether-echo.js) — a command sent from the phone
+       remote: amber headline in plain words, the equivalent code under it.
+       Reads as a message arriving from elsewhere, not a training line. */
+    .api-echo-line.tether {
+      display: flex; flex-direction: column; align-items: center;
+      border-left: 2px solid var(--amber); line-height: 1.35; padding: 0.1rem 0.6rem;
+    }
+    .api-echo-line.tether .tx-head {
+      color: var(--amber); letter-spacing: 0.04em; font-size: 0.66rem;
+      text-transform: lowercase;
+    }
+    .api-echo-line.tether .tx-code { color: var(--cyan); }
+    .api-echo-line.tether.copied .tx-code { color: var(--pink); }
 
     /* Set-level fade scrim (fade.js) — qualia.fadeOut() ramps its opacity on
        a CSS transition (compositor-only, no per-frame JS). Covers the whole
@@ -3739,6 +3752,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       <div class="qp-row diag-row" title="Training mode: every UI action prints its qualia.* API equivalent in a console strip at the bottom of the stage — learn the quale / param / preset ids by using the controls. Click a printed line to copy it. Also: qualia.echo(true).">
         <span class="diag-label">api echo</span>
         <button class="qp-toggle" id="btn-api-echo" aria-pressed="false">off</button>
+      </div>
+      <div class="qp-row diag-row" title="Tether echo: every command sent from the tether phone remote prints on stage as a 'tether transmission' line — what it did in plain words, plus the equivalent qualia.* code (copy-pasteable into Strudel or the JS console; click a line to copy). Lets the audience see what the phone is doing. Independent of api echo. Also: qualia.tetherEcho(true).">
+        <span class="diag-label">tether echo</span>
+        <button class="qp-toggle" id="btn-tether-echo" aria-pressed="false">off</button>
       </div>
       <div class="qp-section-tag">advanced</div>
       <div class="qp-row diag-row" title="Lost a panel? Moving between displays can strand a dragged panel off-screen. This snaps every floating panel — strudel, seq, vox, rig, mixer, deck — back to its default position and size (settings are untouched).">

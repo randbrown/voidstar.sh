@@ -693,6 +693,7 @@ qualia.pause(true)                 // brake visuals + transports
 qualia.fullscreen(true)
 qualia.theme("phosphor")           // qualia.themes() lists; cycleTheme(±1)
 qualia.echo(true)                  // training mode: UI actions echo their API call
+qualia.tetherEcho(true)            // tether remote commands print on stage + their code
 
 qualia.fadeOut(20)                 // slow close: ALL audio buses + stage → black over 20 s
 qualia.fadeIn(30)                  // slow open back to full (recordings fade too)
@@ -913,6 +914,8 @@ qualia.rig.stopAll()               // the header ■ — whole-rig stop: signal 
                                    // all loops + the freeze stack (+ closes a
                                    // running take)
 qualia.rig.toggle("delay")         // flip a pedalboard stage
+qualia.rig.stage("delay")          // is it engaged? stage("delay", true) sets it
+                                   // (idempotent — what the tether echo prints)
 qualia.rig.toggle("boost")         // the solo switch (lift + delay nudge)
 qualia.rig.toggle("boostSat")      // boost pedals, each independent of solo:
                                    // boostMid · boostBloom · boostEp · boostSat
@@ -1028,6 +1031,14 @@ toggles, `mixer.*`) all still exist unchanged.
   controls (one-key config patches like `qualia.mosh({ smear: 0.4 })`),
   auto-phase / auto-cycle / transition / quantize pickers, and the deck's
   loop / speed / pitch-lock / transpose / level.
+- **tether echo**: `qualia.tetherEcho(true)` (or the diagnostics-card
+  **tether echo** row) prints each command sent from the tether phone remote
+  as an amber `⌁ tether transmission: earth drive on` headline with its code
+  under it (`qualia.rig.stage('earth', true)`) — so the audience sees what the
+  phone just did, and the line pastes straight into Strudel or the console.
+  Independent of training mode; with training mode off, transmissions clear
+  after ~20 s of quiet. Commands with no code equivalent (tuner, camera
+  step, rec-delay, drum taps, set-clock reset) show the headline only.
 - **hover ids**: every param label and fx-dropdown option shows its
   programmatic id (and the call that drives it) in its hover tooltip;
   `qualia.quales()`, `qualia.params()`, `qualia.preset()` and

@@ -126,6 +126,12 @@ chron clock `tau`/`horizonMin` behind the τ readout) so the phone reflects real
 every on/off pad on the remote is stateful (lit from the snapshot, flipped
 optimistically on tap). A remote action also triggers a coalesced ~120 ms `cstate`
 echo from the leader, so lit pads track taps at tap speed, not at the 1 Hz cadence.
+**On-stage echo (optional).** With **tether echo** on (diagnostics card, or
+`qualia.tetherEcho(true)`), every remote command also prints on the stage's
+api-echo strip as `⌁ tether transmission: <what happened>` plus the
+equivalent `qualia.*` call, copy-pasteable into Strudel or the console
+(`tether-echo.js` wraps the sync deps in `page-init.js`; the headline reads
+the post-command `cstate` snapshot, so it shows the real state). Off by default.
 The link-status pill is a fixed one-liner ("livecoding station transceiver link
 active" / "(unlinked)" / "(link lost)" …); longer guidance renders under it.
 
