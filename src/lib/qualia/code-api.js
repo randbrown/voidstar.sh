@@ -436,6 +436,8 @@ export function installCodeApi(deps) {
     /** Tether echo: commands from the tether phone remote print on stage as
      *  "tether transmission" lines + their qualia.* code. Persisted. */
     tetherEcho: gsBool(() => !!echoCtl?.isTetherEnabled?.(), (on) => echoCtl?.setTetherEnabled?.(on)),
+    /** Keep tether transmissions on screen through zen mode. Persisted. */
+    tetherEchoZen: gsBool(() => !!echoCtl?.isTetherZen?.(), (on) => echoCtl?.setTetherZen?.(on)),
     pause:      gsBool(() => core.isPaused(), (on) => page.setPaused(on)),
     fullscreen: gsBool(
       () => !!(document.fullscreenElement || document.webkitFullscreenElement),

@@ -7518,6 +7518,18 @@ export function initQualiaPage() {
   function setTetherEchoEnabled(on) { echo.setTetherEnabled(on); refreshTetherEchoBtn(); return echo.isTetherEnabled(); }
   refreshTetherEchoBtn();
   btnTetherEcho?.addEventListener('click', () => setTetherEchoEnabled(!echo.isTetherEnabled()));
+  // …and whether transmissions stay on screen through zen mode.
+  const btnTetherEchoZen = document.getElementById('btn-tether-echo-zen');
+  function refreshTetherEchoZenBtn() {
+    if (!btnTetherEchoZen) return;
+    const on = echo.isTetherZen();
+    btnTetherEchoZen.textContent = on ? 'on' : 'off';
+    btnTetherEchoZen.classList.toggle('active', on);
+    btnTetherEchoZen.setAttribute('aria-pressed', String(on));
+  }
+  function setTetherEchoZen(on) { echo.setTetherZen(on); refreshTetherEchoZenBtn(); return echo.isTetherZen(); }
+  refreshTetherEchoZenBtn();
+  btnTetherEchoZen?.addEventListener('click', () => setTetherEchoZen(!echo.isTetherZen()));
 
   // Topbar CLIP indicator — lights whenever ANY track hits full scale, even
   // with the mixer panel closed (event-driven off audio.onClipChange, so no
@@ -9510,6 +9522,7 @@ export function initQualiaPage() {
     echoCtl: {
       isEnabled: () => echo.isEnabled(), setEnabled: setEchoEnabled, burst: (lines) => echo.burst(lines),
       isTetherEnabled: () => echo.isTetherEnabled(), setTetherEnabled: setTetherEchoEnabled,
+      isTetherZen: () => echo.isTetherZen(), setTetherZen: setTetherEchoZen,
     },
     page: {
       applySceneChange: (fn) => quantizedSceneChange(() => { runSceneTransition(); fn(); }),

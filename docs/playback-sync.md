@@ -131,7 +131,8 @@ echo from the leader, so lit pads track taps at tap speed, not at the 1 Hz caden
 api-echo strip as `⌁ tether transmission: <what happened>` plus the
 equivalent `qualia.*` call, copy-pasteable into Strudel or the console
 (`tether-echo.js` wraps the sync deps in `page-init.js`; the headline reads
-the post-command `cstate` snapshot, so it shows the real state). Off by default.
+the post-command `cstate` snapshot, so it shows the real state). Off by default;
+**tether echo in zen** (`qualia.tetherEchoZen(true)`) keeps them visible in zen mode.
 The link-status pill is a fixed one-liner ("livecoding station transceiver link
 active" / "(unlinked)" / "(link lost)" …); longer guidance renders under it.
 
