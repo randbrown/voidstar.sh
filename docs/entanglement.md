@@ -59,7 +59,9 @@ and saved in qualems (missing → 0); pose reset re-centres it.
   `qualia.cam.caps()` / `.adjust({...})`). Exposure mode/compensation/shutter/iso/brightness/
   contrast/color temperature/torch, whatever the track reports (iOS Safari: none — the rows simply
   don't render). Dragging shutter or iso auto-switches exposure to `manual`; exp-comp switches back
-  to `continuous`. Persisted (except torch) and re-applied on the next camera open. Fixing light at
+  to `continuous`; color temp switches white balance to `manual`. The card's *reset* drives every
+  control back (modes to continuous, exp comp 0, brightness/contrast to the camera's first-seen
+  values, zoom 1×) — clearing the stored overrides alone leaves the track where it was. Persisted (except torch) and re-applied on the next camera open. Fixing light at
   the sensor beats everything below.
 - **Low-light boost** (camera card → *low light* / *auto boost*, `qualia.pose.lowLight`). Brightens
   the frames **the detector sees** — the preview and camera quale read the raw `<video>` and stay
@@ -73,8 +75,27 @@ and saved in qualems (missing → 0); pose reset re-centres it.
   inference cost — still off the main thread, so on a capable machine it's the honest fix; `heavy`
   wants a lower detect rate. Rebuilds the landmarker in place, linger holds through the swap.
 - **Dark stage** (pose card toggle, `qualia.pose.darkStage`). One switch: linger 1600 ms, smoothing
-  0.7, detect 12 fps, auto boost on. Previous values are stored (and persisted) so *off* returns
-  exactly where you were. Thresholds are left alone — they already default to 0.05, the floor.
+  0.7, detect 12 fps, detect ≥ 0.3, presence ≥ 0.35, tracking ≥ 0.45 (raised, never lowered). It no
+  longer switches the low-light boost on: on a dim webcam frame, gain past ~1.5× (auto reaches 3×)
+  made the detector lose the performer outright — the boost stays a manual camera-card control. At the 0.05 default the detector takes its best guess however weak and a bad lock is
+  never dropped — in the dark that is a confident skeleton stuck on noise. Detect matters most:
+  measured on a dim chest-up webcam frame, 0.05 locked an inverted body where 0.3 found the
+  performer (lite and full), and presence/tracking alone did not fix it. Previous values are
+  stored (and persisted) so *off* returns exactly where you were.
+- **Upper body** (pose card toggle, `qualia.pose.upperBody`). For a close / seated framing that
+  never shows the hips. Adds two checks to the gate below: the torso must be upright along the
+  camera's rotated "down" (`setUprightOnly`), and the face anchor runs **lenient**
+  (`setFaceAnchor(true, { strict: false })`) — a face scoring ≥ 0.6 overrules a body that doesn't
+  hang off it, but a missing face passes bodies through. The phones' strict "no face = no person"
+  is wrong here: BlazeFace is short-range and often misses a small, dim face on a stage camera
+  (measured ~0.4–0.5 on the same frame the body model tracked correctly). No letterbox — it only
+  shrinks an already-small subject.
+- **Plausibility gate** (always on, `pose.js` → `gateBodies`). BlazePose returns 33 confident
+  landmarks even when locked onto noise, so raw bodies are sanity-checked before smoothing: head +
+  shoulders in (or just off) the frame, not collapsed to a dot, no *visible* arm segment over 1.8×
+  max(shoulder span, torso), and a body far from every tracked one must repeat on the next tick
+  before it is admitted. A rejected body is just absent that tick — linger holds the last good
+  pose. Loose on purpose: it removes the absurd, it does not judge posture.
 
 The pose card also shows a live **confidence** readout (per-person mean landmark visibility, the
 same number `shapePerson` computes) so exposure/boost changes at soundcheck are measurable instead

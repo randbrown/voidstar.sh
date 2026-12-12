@@ -792,9 +792,10 @@ qualia.cam.adjust({ exposureCompensation: 2 })
                                    // apply by capability name; persisted (except torch)
                                    // and re-applied on the next camera open — the
                                    // dark-stage lever: fix light at the sensor first
-qualia.cam.reset()                 // light pipeline back to defaults: boost off, hw
-                                   // overrides cleared, exposure continuous, torch off
-                                   // (zoom/facing/rotation untouched)
+qualia.cam.reset()                 // every camera-card setting back to defaults: zoom 1×,
+                                   // boost off, exposure + white balance continuous,
+                                   // exp comp 0, brightness/contrast to the camera's
+                                   // own, torch off (facing/rotation/mirror untouched)
 
 qualia.pose.smoothing(0.7)
 qualia.pose.poses(2)               // tracked people 1..6
@@ -811,12 +812,16 @@ qualia.pose.lowLight({ auto: true })
                                    // meters the room ~1×/s (≤3.5×)
 qualia.pose.lowLightGain()         // gain the boost is applying right now (1 = off)
 qualia.pose.darkStage(true)        // one-switch low-light preset: longer linger, heavier
-                                   // smoothing, slower rate, auto boost; off restores
+                                   // smoothing, slower rate, detect / presence /
+                                   // tracking raised; off restores
+qualia.pose.upperBody(true)        // close / seated camera: torso must be upright, and
+                                   // a confidently-seen face overrules a body somewhere
+                                   // else (a missed face never costs the pose)
 qualia.pose.people()               // currently tracked count
 qualia.pose.confidence()           // per-person mean landmark visibility 0..1
 qualia.pose.reset()                // every pose setting back to its default —
                                    // smoothing/rate/thresholds/linger/scale, model
-                                   // lite, dark stage off
+                                   // lite, dark stage + upper body off
 
 qualia.horns.enabled(true)         // metal horns 🤘 detection (hands run in their own worker)
 qualia.horns.config({ sound: 'voidstar', logoMs: 3000, eyesMs: 3000, logoAt: 'hand' })

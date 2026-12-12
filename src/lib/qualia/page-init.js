@@ -388,6 +388,12 @@ export function initQualiaPage() {
   // a reload mid-set keeps the mode AND the way back out of it.
   let darkStageOn = false;
   let darkStagePrev = null;
+  // Upper-body (selfie) framing — face anchor + letterbox on the performer
+  // camera; see setUpperBody below.
+  let upperBodyOn = false;
+  // Per-camera hardware values as first seen, before any override — what the
+  // camera card's reset returns brightness / contrast / exp comp to.
+  const camBaseline = {};
   // Custom drag offset for the video preview (px from default bottom-right
   // anchor — positive values move it up/left). Persisted so a placement
   // chosen on the user's main rig sticks across sessions.
@@ -632,7 +638,9 @@ export function initQualiaPage() {
     lowLight:       pose.getLowLight(),
     darkStage:      darkStageOn,
     darkStagePrev,
+    poseUpperBody:  upperBodyOn,
     camAdjust:      { ...lastCamAdjust },
+    camBaseline,
     vizFps:         core.getMaxFps(),
     audioCollapsed: audioCard.classList.contains('collapsed'),
     poseCollapsed:  poseCard?.classList.contains('collapsed') ?? true,
@@ -816,6 +824,12 @@ export function initQualiaPage() {
   if (stored.camAdjust && typeof stored.camAdjust === 'object') {
     Object.assign(lastCamAdjust, stored.camAdjust);
   }
+  if (stored.camBaseline && typeof stored.camBaseline === 'object') {
+    Object.assign(camBaseline, stored.camBaseline);
+  }
+  // Set before the camera starts, so the worker gets both with its first config.
+  upperBodyOn = stored.poseUpperBody === true;
+  if (upperBodyOn) { pose.setFaceAnchor(true, { strict: false }); pose.setUprightOnly(true); }
 
   // Global reactive de-jitter (audio + pose modulation low-pass; see core.js).
   let reactSmoothingValue = (typeof stored.reactSmoothing === 'number') ? stored.reactSmoothing : 0.3;
@@ -1740,11 +1754,21 @@ export function initQualiaPage() {
 
   // ── Dark stage — one-switch low-light hardening ──────────────────────────
   // Longer linger + heavier smoothing mask the dropouts a dark stage causes;
-  // a slower detect rate gives smoothing a calmer stream to settle; auto
-  // low-light boost lifts what the detector sees. Thresholds are left alone —
-  // they already default to 0.05, effectively the floor. Previous values are
+  // a slower detect rate gives smoothing a calmer stream to settle. The
+  // software low-light boost is NOT part of the preset any more: measured on
+  // a dim webcam frame, gains past ~1.5× (auto reaches 3×) made the detector
+  // lose the performer outright — the same thing the entangle phones found
+  // (entangle-client.js). It stays a manual camera-card control. All three
+  // thresholds are
+  // RAISED (never lowered — a stricter performer setting stands): at the 0.05
+  // default the detector takes its best guess however weak, the landmark
+  // model's "is this a person?" check is effectively off, and a bad lock is
+  // never dropped — in the dark that is a confident skeleton stuck on noise.
+  // Detect is the one that matters most: measured on a dim chest-up frame,
+  // 0.05 locked an inverted body where 0.3 found the performer, with either
+  // model, and presence/tracking alone did not fix it. Previous values are
   // stored (and persisted) so off = exactly where you were.
-  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 0.7, fps: 12 };
+  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 0.7, fps: 12, detect: 0.3, presence: 0.35, track: 0.45 };
   const btnDarkStage = document.getElementById('btn-dark-stage');
   function paintDarkStage() {
     btnDarkStage?.classList.toggle('active', darkStageOn);
@@ -1759,18 +1783,26 @@ export function initQualiaPage() {
         lingerMs:  pose.getLingerMs(),
         smoothing: pose.getSmoothing(),
         fps:       pose.getDetectFps(),
-        lowLight:  pose.getLowLight(),
+        thresh:    pose.getThresholds(),
       };
+      const th = darkStagePrev.thresh;
+      pose.setThresholds({
+        detect:   Math.max(+th.detect   || 0, DARK_STAGE_PRESET.detect),
+        presence: Math.max(+th.presence || 0, DARK_STAGE_PRESET.presence),
+        track:    Math.max(+th.track    || 0, DARK_STAGE_PRESET.track),
+      });
       pose.setLingerMs(DARK_STAGE_PRESET.lingerMs);
       pose.setSmoothing(DARK_STAGE_PRESET.smoothing);
       pose.setDetectFps(DARK_STAGE_PRESET.fps);
-      pose.setLowLight({ auto: true });
     } else {
       const p = darkStagePrev || {};
       pose.setLingerMs(typeof p.lingerMs === 'number' ? p.lingerMs : 800);
       pose.setSmoothing(typeof p.smoothing === 'number' ? p.smoothing : 0.5);
       pose.setDetectFps(typeof p.fps === 'number' ? p.fps : 15);
-      pose.setLowLight(p.lowLight || { auto: false });
+      // lowLight: only on a dark stage switched on while the preset still
+      // forced auto boost; thresh: absent on one from before they joined it.
+      if (p.lowLight) pose.setLowLight(p.lowLight);
+      if (p.thresh) pose.setThresholds(p.thresh);
       darkStagePrev = null;
     }
     syncPoseTuningUI();
@@ -1785,6 +1817,34 @@ export function initQualiaPage() {
   // so only the button needs painting — no re-apply.
   paintDarkStage();
 
+  // ── Upper body — for a close / seated camera that never shows the hips ───
+  // Two extra checks on top of the always-on plausibility gate: the torso
+  // must be the right way up (the usual bad lock in a dim chest-up frame is
+  // inverted or sideways), and the worker also runs BlazeFace as a second
+  // opinion. Unlike the entangle phones' strict anchor, the face only ever
+  // confirms here — it is a short-range model that often misses a small or
+  // dim face on a stage camera, so no face means "no opinion", never "no
+  // pose". Only a confidently-seen face overrules a body somewhere else.
+  const btnUpperBody = document.getElementById('btn-pose-upper');
+  function paintUpperBody() {
+    btnUpperBody?.classList.toggle('active', upperBodyOn);
+    if (btnUpperBody) btnUpperBody.textContent = upperBodyOn ? 'on' : 'off';
+  }
+  function setUpperBody(on) {
+    on = !!on;
+    if (on === upperBodyOn) return;
+    upperBodyOn = on;
+    pose.setFaceAnchor(on, { strict: false });
+    pose.setUprightOnly(on);
+    paintUpperBody();
+    settings.save();
+  }
+  btnUpperBody?.addEventListener('click', () => {
+    echo.log(`qualia.pose.upperBody(${!upperBodyOn})`);
+    setUpperBody(!upperBodyOn);
+  });
+  paintUpperBody();
+
   // ── Pose defaults reset — every pose-card control back to factory ────────
   // Dark stage drops first (it would otherwise "restore" its stored previous
   // values over the defaults applied below). Sliders reset through the same
@@ -1793,6 +1853,7 @@ export function initQualiaPage() {
   // (engine, label, persistence) — no second copy of the default values.
   function resetPoseDefaults() {
     setDarkStage(false);
+    setUpperBody(false);
     poseCard?.querySelectorAll('.qp-row input[type="range"]').forEach((input) => {
       const reset = input.dataset.reset ?? input.defaultValue;
       if (reset == null || reset === '') return;
@@ -2486,13 +2547,16 @@ export function initQualiaPage() {
   const CAM_HW_LABELS = {
     exposureMode: 'exposure', exposureCompensation: 'exp comp',
     exposureTime: 'shutter', iso: 'iso', brightness: 'brightness',
-    contrast: 'contrast', colorTemperature: 'color temp', torch: 'torch',
+    contrast: 'contrast', whiteBalanceMode: 'white bal',
+    colorTemperature: 'color temp', torch: 'torch',
   };
   const CAM_HW_TITLES = {
     exposureMode: 'continuous = the camera decides; manual unlocks shutter/iso below. On dark stages try exp comp first (continuous), or shutter + iso (manual).',
     exposureCompensation: 'Exposure bias (EV) in continuous mode — the single biggest dark-stage lever when the camera supports it.',
     exposureTime: 'Shutter time. Longer = brighter but more motion blur. Dragging it switches exposure to manual.',
     iso: 'Sensor gain. Higher = brighter and noisier. Dragging it switches exposure to manual.',
+    whiteBalanceMode: 'continuous = the camera decides; manual holds the color temp below.',
+    colorTemperature: 'White balance, in kelvin. Dragging it switches white balance to manual.',
     torch: 'Camera lamp (phones). Deliberately not persisted across reloads.',
   };
   function camHwValText(name, v) {
@@ -2517,6 +2581,12 @@ export function initQualiaPage() {
       await pose.setCamConstraint('exposureMode', 'continuous');
       lastCamAdjust.exposureMode = 'continuous';
     }
+    const wbModes = caps.whiteBalanceMode?.options || [];
+    if (name === 'colorTemperature' && wbModes.includes('manual')
+        && caps.whiteBalanceMode?.value !== 'manual') {
+      await pose.setCamConstraint('whiteBalanceMode', 'manual');
+      lastCamAdjust.whiteBalanceMode = 'manual';
+    }
     const ok = await pose.setCamConstraint(name, value);
     if (ok && name !== 'torch') lastCamAdjust[name] = value;
     if (!fromRestore) settings.save();
@@ -2527,6 +2597,7 @@ export function initQualiaPage() {
     camHwRoot.textContent = '';
     const caps = pose.getCamCaps();
     if (!caps) return;
+    captureCamBaseline(caps);
     for (const [name, cap] of Object.entries(caps)) {
       const row = document.createElement('div');
       row.className = 'qp-row';
@@ -2600,8 +2671,10 @@ export function initQualiaPage() {
   async function restoreCamAdjust() {
     const caps = pose.getCamCaps();
     if (!caps) return;
+    captureCamBaseline(caps);   // before our overrides land on the track
+    const modeFirst = (n) => (n.endsWith('Mode') ? 0 : 1);
     const entries = Object.entries(lastCamAdjust)
-      .sort(([a]) => (a === 'exposureMode' ? -1 : 1));
+      .sort(([a], [b]) => modeFirst(a) - modeFirst(b));
     for (const [name, v] of entries) {
       const cap = caps[name];
       if (!cap) continue;
@@ -2615,20 +2688,61 @@ export function initQualiaPage() {
     }
   }
 
-  // ── Camera light defaults reset — software boost off, hardware back to
-  // the camera's own automatics. Deliberately narrow: zoom, facing, rotation
-  // and mirror are framing choices with their own reset paths (double-click
-  // / per-device restore), not part of the light pipeline.
+  // ── Camera defaults reset — every setting on the card ───────────────────
+  // Clearing the stored overrides is not enough: a track keeps the last
+  // value it was given (and UVC drivers remember it across sessions), so
+  // each control is driven back explicitly. Modes return to continuous —
+  // which hands shutter / iso / color temp back to the camera — and the
+  // sliders with a resting value (exp comp, brightness, contrast) are set to
+  // it. Facing, rotation and mirror are framing choices with their own
+  // per-lens memory and stay put.
+  const CAM_HW_RESTING = ['exposureCompensation', 'brightness', 'contrast'];
+  function camHwNeutral(name, cap) {
+    const v = name === 'exposureCompensation' ? 0 : (cap.min + cap.max) / 2;
+    return Math.max(cap.min, Math.min(cap.max, v));
+  }
+  // Remember each camera's own brightness / contrast the first time it is
+  // seen. A control already overridden by then can't tell us its default —
+  // mid-range stands in. Exp comp is not stored: 0 EV is its true neutral.
+  function captureCamBaseline(caps) {
+    const id = pose.getActiveDeviceId() || 'default';
+    for (const name of ['brightness', 'contrast']) {
+      const cap = caps[name];
+      if (!cap || typeof cap.min !== 'number') continue;
+      const base = camBaseline[id] || (camBaseline[id] = {});
+      if (name in base) continue;
+      base[name] = (name in lastCamAdjust) ? camHwNeutral(name, cap) : cap.value;
+    }
+  }
   async function resetCamDefaults() {
     pose.setLowLight({ amount: 0, auto: false });
     paintLowLight();
     for (const k of Object.keys(lastCamAdjust)) delete lastCamAdjust[k];
+    const z = pose.getZoomCaps();
+    lastZoomValue = z ? Math.max(z.min, Math.min(z.max, 1)) : 1;
+    if (z && z.max > z.min) await pose.setZoom(lastZoomValue);
     const caps = pose.getCamCaps();
-    if (caps?.exposureMode?.options?.includes('continuous')) {
-      await pose.setCamConstraint('exposureMode', 'continuous');
+    if (caps) {
+      for (const mode of ['exposureMode', 'whiteBalanceMode']) {
+        if (caps[mode]?.options?.includes('continuous')) {
+          await pose.setCamConstraint(mode, 'continuous');
+        }
+      }
+      if (caps.torch) await pose.setCamConstraint('torch', false);
+      const base = camBaseline[pose.getActiveDeviceId() || 'default'] || {};
+      for (const name of CAM_HW_RESTING) {
+        const cap = caps[name];
+        if (!cap || typeof cap.min !== 'number') continue;
+        const target = typeof base[name] === 'number'
+          ? Math.max(cap.min, Math.min(cap.max, base[name]))
+          : camHwNeutral(name, cap);
+        await pose.setCamConstraint(name, target);
+      }
     }
-    if (caps?.torch) await pose.setCamConstraint('torch', false);
-    buildCamHwRows();
+    refreshCameraCard();   // repaints zoom + rebuilds the hardware rows
+    // Auto exposure / white balance take a moment to settle the values they
+    // now own — repaint once more so the rows show where they landed.
+    setTimeout(buildCamHwRows, 800);
     settings.save();
   }
   document.getElementById('btn-cam-defaults')?.addEventListener('click', () => {
@@ -9581,6 +9695,8 @@ export function initQualiaPage() {
       },
       setDarkStage,
       getDarkStage: () => darkStageOn,
+      setUpperBody,
+      getUpperBody: () => upperBodyOn,
       resetPoseDefaults,
       resetCamDefaults,
       applyCamAdjust: async (patch) => {
