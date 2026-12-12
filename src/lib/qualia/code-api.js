@@ -526,9 +526,10 @@ export function installCodeApi(deps) {
        *  qualia.cam.adjust({ exposureCompensation: 2 }). Persisted (except
        *  torch) and re-applied on the next camera open. Resolves to caps. */
       adjust: (patch) => safe(() => page.applyCamAdjust?.(patch)),
-      /** Reset the light pipeline: low-light boost off, hardware overrides
-       *  cleared, exposure back to continuous, torch off. Zoom / facing /
-       *  rotation are untouched. */
+      /** Reset every camera-card setting: zoom 1×, low-light boost off,
+       *  exposure + white balance back to continuous, exp comp 0, brightness /
+       *  contrast back to the camera's own, torch off. Facing / rotation /
+       *  mirror are untouched. */
       reset: () => safe(() => page.resetCamDefaults?.()),
     },
 
@@ -554,14 +555,19 @@ export function installCodeApi(deps) {
       /** Gain the low-light boost is applying right now (1 = passthrough). */
       lowLightGain: () => pose.getLowLightGain(),
       /** Dark stage — one switch: longer linger, heavier smoothing, slower
-       *  detect rate, auto low-light boost. Off restores previous values. */
+       *  detect rate, auto low-light boost, presence + tracking thresholds
+       *  raised. Off restores previous values. */
       darkStage:  gsBool(() => !!page.getDarkStage?.(), (on) => page.setDarkStage?.(on)),
+      /** Upper body — face-anchored tracking for a close / seated camera:
+       *  a body is kept only when it hangs off the detected face. One
+       *  person; no face = no pose. */
+      upperBody:  gsBool(() => !!page.getUpperBody?.(), (on) => page.setUpperBody?.(on)),
       /** Number of people currently tracked. */
       people: () => core.field.pose.people.length,
       /** Per-person tracking confidence (mean landmark visibility, 0..1). */
       confidence: () => core.field.pose.people.map(p => p.confidence),
       /** Reset every pose setting to its default — smoothing, rate,
-       *  thresholds, linger, scale, model (lite), dark stage off. */
+       *  thresholds, linger, scale, model (lite), dark stage + upper body off. */
       reset: () => safe(() => page.resetPoseDefaults?.()),
     },
 
