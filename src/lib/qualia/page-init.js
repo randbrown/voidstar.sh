@@ -27,6 +27,7 @@ import { createStrudelHydra } from './strudel-hydra.js';
 import { installCodeApi } from './code-api.js';
 import { createFader } from './fade.js';
 import { createEcho, fmtVal } from './echo.js';
+import { wrapTetherDeps } from './tether-echo.js';
 import { filterFunctions, groupByCategory, STRUDEL_FUNCTIONS } from './strudel-reference.js';
 import { groupSounds, filterGroups, SOUND_VIEWS } from './sound-groups.js';
 import { COLLECTIONS, GENRES, GENRE_DESCS, getActiveCollectionId, onActiveCollectionChange } from './samples-manifest.js';
@@ -7504,6 +7505,19 @@ export function initQualiaPage() {
   function setEchoEnabled(on) { echo.setEnabled(on); refreshEchoBtn(); return echo.isEnabled(); }
   refreshEchoBtn();
   btnApiEcho?.addEventListener('click', () => setEchoEnabled(!echo.isEnabled()));
+  // Tether echo — the phone remote's commands print as "tether transmission"
+  // lines with their code (tether-echo.js wraps the sync deps below).
+  const btnTetherEcho = document.getElementById('btn-tether-echo');
+  function refreshTetherEchoBtn() {
+    if (!btnTetherEcho) return;
+    const on = echo.isTetherEnabled();
+    btnTetherEcho.textContent = on ? 'on' : 'off';
+    btnTetherEcho.classList.toggle('active', on);
+    btnTetherEcho.setAttribute('aria-pressed', String(on));
+  }
+  function setTetherEchoEnabled(on) { echo.setTetherEnabled(on); refreshTetherEchoBtn(); return echo.isTetherEnabled(); }
+  refreshTetherEchoBtn();
+  btnTetherEcho?.addEventListener('click', () => setTetherEchoEnabled(!echo.isTetherEnabled()));
 
   // Topbar CLIP indicator — lights whenever ANY track hits full scale, even
   // with the mixer panel closed (event-driven off audio.onClipChange, so no
@@ -9493,7 +9507,10 @@ export function initQualiaPage() {
   installCodeApi({
     core, mesh, strudel, audio, sequencer, looper, vocoder, harmonizer, modem, filePlayer,
     pose, overlay, camWalk, logoMark, fader,
-    echoCtl: { isEnabled: () => echo.isEnabled(), setEnabled: setEchoEnabled, burst: (lines) => echo.burst(lines) },
+    echoCtl: {
+      isEnabled: () => echo.isEnabled(), setEnabled: setEchoEnabled, burst: (lines) => echo.burst(lines),
+      isTetherEnabled: () => echo.isTetherEnabled(), setTetherEnabled: setTetherEchoEnabled,
+    },
     page: {
       applySceneChange: (fn) => quantizedSceneChange(() => { runSceneTransition(); fn(); }),
       qualeStep,
@@ -10199,7 +10216,9 @@ export function initQualiaPage() {
     // remote's actions dispatch through the SAME padActions map as the
     // DOIO keystrokes and MIDI notes — three input paths, one behavior.
     try {
-      _syncRef = initSyncUI({
+      // wrapTetherDeps: with tether echo on, each remote command also prints
+      // a "tether transmission" + its code on the api-echo strip.
+      _syncRef = initSyncUI(wrapTetherDeps({
         clock: {
           get:         () => strudel.getClockState?.(),
           setCps:      (v) => strudel.setCps?.(v),
@@ -10323,7 +10342,7 @@ export function initQualiaPage() {
             horizonMin: chron.getHorizonMin?.() || 0,
           };
         },
-      });
+      }, echo));
     } catch (err) { console.error('[qualia] sync init failed:', err); }
 
     // Restore audio source. `withMic` (from the "enable mic" overlay button)

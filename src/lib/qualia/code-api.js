@@ -433,6 +433,9 @@ export function installCodeApi(deps) {
     /** Training mode: UI actions echo their qualia.* call in a console strip
      *  at the bottom of the stage (click a line to copy). Persisted. */
     echo:       gsBool(() => !!echoCtl?.isEnabled(), (on) => echoCtl?.setEnabled(on)),
+    /** Tether echo: commands from the tether phone remote print on stage as
+     *  "tether transmission" lines + their qualia.* code. Persisted. */
+    tetherEcho: gsBool(() => !!echoCtl?.isTetherEnabled?.(), (on) => echoCtl?.setTetherEnabled?.(on)),
     pause:      gsBool(() => core.isPaused(), (on) => page.setPaused(on)),
     fullscreen: gsBool(
       () => !!(document.fullscreenElement || document.webkitFullscreenElement),
@@ -735,6 +738,13 @@ export function installCodeApi(deps) {
        *  boostSat are the four boost pedals, each independent of solo. `octave` is the polyphonic
        *  octave pedal (params direct/sub1/sub2/up/range/tone, 0–1). */
       toggle: (stage) => safe(() => looper.toggleStripStage(stage)),
+      /** Read or set a stage's on/off: stage('delay') → bool; stage('delay',
+       *  true) engages it (idempotent, unlike toggle — what the tether echo
+       *  prints, so a pasted line always lands in the state it shows). */
+      stage: (name, on) => safe(() => {
+        if (on !== undefined && !!on !== !!looper.isStripStageOn(name)) looper.toggleStripStage(name);
+        return !!looper.isStripStageOn(name);
+      }, false),
       /** Set one stage param, e.g. param('delay','mix',0.4). */
       param:  (stage, name, v) => safe(() => looper.setStripParam(stage, name, +v)),
       /** Tone presets — the amp+eq+cab trio saved in the rig's tone zone.
