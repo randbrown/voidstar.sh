@@ -36,7 +36,7 @@
 const NS = 'voidstar.qualia.obs';
 
 // EventSubscription bitmask — we only want the Outputs category, which is what
-// carries RecordStateChanged. Subscribing to everything would firehose scene /
+// carries RecordStateChanged (and StreamStateChanged, for the stream mode). Subscribing to everything would firehose scene /
 // input / sceneitem events we have no use for.
 const SUB_OUTPUTS = 1 << 6;
 
@@ -350,13 +350,14 @@ export function fitReport(canvas) {
 /**
  * @param {object} opts
  * @param {(state) => void} opts.onState  called on every connection/record
- *   state change with { connected, connecting, recording, paused, error,
+ *   state change with { connected, connecting, recording, paused, streaming, error,
  *   outputPath, obsVersion, scenes }
  */
 export function createObsClient({ onState } = {}) {
   let ws = null;
   let connected = false, connecting = false, identified = null;
   let recording = false, paused = false;
+  let streaming = false;
   let lastError = '';
   let outputPath = '';
   let obsVersion = '';
@@ -368,7 +369,7 @@ export function createObsClient({ onState } = {}) {
   const pending = new Map();   // requestId -> { resolve, reject, timer }
 
   function state() {
-    return { connected, connecting, recording, paused, error: lastError,
+    return { connected, connecting, recording, paused, streaming, error: lastError,
              outputPath, obsVersion, scenes: scenes.slice() };
   }
   function notify() { try { onState?.(state()); } catch {} }
@@ -380,7 +381,7 @@ export function createObsClient({ onState } = {}) {
 
   function cleanup(err) {
     connected = false; connecting = false; identified = null;
-    recording = false; paused = false;
+    recording = false; paused = false; streaming = false;
     if (err) lastError = err;
     failPending(err || 'obs disconnected');
     ws = null;
@@ -464,6 +465,12 @@ export function createObsClient({ onState } = {}) {
       // separate flag.
       paused = d.eventData?.outputState === 'OBS_WEBSOCKET_OUTPUT_PAUSED';
       if (d.eventData?.outputPath) outputPath = d.eventData.outputPath;
+      notify();
+      return;
+    }
+
+    if (op === OP_EVENT && d?.eventType === 'StreamStateChanged') {
+      streaming = !!d.eventData?.outputActive;
       notify();
     }
   }
@@ -560,6 +567,23 @@ export function createObsClient({ onState } = {}) {
       notify();
     } catch {}
     return recording;
+  }
+
+  /** Same as syncRecordState, for the stream output. */
+  async function syncStreamState() {
+    try {
+      const r = await request('GetStreamStatus');
+      streaming = !!r.outputActive;
+      notify();
+    } catch {}
+    return streaming;
+  }
+
+  /** Both outputs at once — what a fresh connection wants, since the rec
+   *  button may be driving either one. */
+  async function syncOutputState() {
+    await syncRecordState();
+    await syncStreamState();
   }
 
   async function getVideoSettings() {
@@ -727,16 +751,22 @@ export function createObsClient({ onState } = {}) {
     if (r?.outputPath) outputPath = r.outputPath;
     return outputPath;
   }
+  // Streaming goes to whatever service/key is set in OBS → Settings → Stream;
+  // like the recording path, that's the user's OBS setup, not ours.
+  async function startStream() { await request('StartStream'); }
+  async function stopStream()  { await request('StopStream'); }
 
   return {
     connect, disconnect, request,
-    refreshScenes, syncRecordState, setScene, currentScene,
+    refreshScenes, syncRecordState, syncStreamState, syncOutputState, setScene, currentScene,
     getVideoSettings, outputsActive, matchResolution,
     sceneInputs, restartCaptures,
     startRecord, stopRecord,
+    startStream, stopStream,
     getState: state,
     isConnected: () => connected,
     isRecording: () => recording,
+    isStreaming: () => streaming,
     getOutputPath: () => outputPath,
   };
 }

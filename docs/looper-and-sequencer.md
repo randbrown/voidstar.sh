@@ -439,6 +439,12 @@ clean fx output is what you want.
   showtime** — see the canvas warning below for why that rule exists. The button label, timer and
   toast are driven from OBS's own `RecordStateChanged`, and `GetRecordStatus` syncs on connect so
   attaching to an already-recording OBS doesn't show "stopped".
+- **`stream` mode** (the `stream` item in the rec menu) is the same remote pointed at OBS's stream
+  output: same connect → scene → restart-captures sequence, then `StartStream` / `StopStream`. The
+  idle button reads `stream`, the live label `live ● mm:ss`, and both are driven from
+  `StreamStateChanged` (`GetStreamStatus` syncs on connect). The destination (service + key) is
+  whatever OBS → Settings → Stream says. Deck "rec with play" never starts a stream — streaming is
+  manual only, and stream mode won't fall back to an in-page take either.
 - **Auto "Restart Capture"** (`restartCaptures`, on by default). macOS ScreenCaptureKit sources come
   back from a display sleep, a Space switch or a permission re-grant *alive but dead* — the source is
   active, OBS reports no error, and the take is black and/or silent. The only cure is the source's own

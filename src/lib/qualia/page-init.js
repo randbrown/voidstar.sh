@@ -686,7 +686,9 @@ export function initQualiaPage() {
   // which for a live-coding set are the show rather than chrome around it.
   // It captures nothing itself, so it's available on every browser that has
   // WebSocket + WebCrypto (i.e. any secure context).
-  let captureMode = stored.captureMode === 'obs' ? 'obs'
+  // 'stream' is the same OBS remote, but the rec button drives OBS's Start /
+  // Stop Streaming instead of its recording.
+  let captureMode = (stored.captureMode === 'obs' || stored.captureMode === 'stream') ? stored.captureMode
                   : (stored.captureMode === 'tab' && tabCaptureSupported) ? 'tab'
                   : 'viewport';
   // Auto-save (default on): qfx recordings save with a default filename and
@@ -5129,36 +5131,59 @@ export function initQualiaPage() {
   // Nothing here touches the composite canvas, the MediaRecorder, or the
   // save/OPFS plumbing; OBS owns the file. The only state we keep is enough
   // to drive the button label + timer off OBS's own RecordStateChanged.
+  //
+  // 'stream' mode is the same remote pointed at OBS's stream output: the rec
+  // button calls StartStream / StopStream and mirrors StreamStateChanged. The
+  // destination (service, key) is whatever OBS → Settings → Stream says.
   let obsCfg = loadObsConfig();
-  let obsRecStartedAt = 0;
+  let obsRecStartedAt = 0;   // when the live OBS output (record OR stream) started
+  // The OBS-driven modes: the rec button is a remote for one of OBS's outputs.
+  function isObsMode(m = captureMode) { return m === 'obs' || m === 'stream'; }
+  // Is the output the current mode drives live, per a state snapshot?
+  function obsOutputLive(s) {
+    return captureMode === 'stream' ? !!s?.streaming
+         : captureMode === 'obs'    ? !!s?.recording
+         : false;
+  }
   const obsClient = createObsClient({
     onState: (s) => {
       refreshObsDialog(s);
-      if (captureMode !== 'obs') return;
-      if (s.recording && !obsRecStartedAt) {
+      if (!isObsMode()) return;
+      const live = obsOutputLive(s);
+      if (live && !obsRecStartedAt) {
         obsRecStartedAt = performance.now();
-        // In this mode the pill counts from OBS's own RecordStateChanged, so
-        // that's what τ gets anchored to.
+        // In this mode the pill counts from OBS's own Record/StreamStateChanged,
+        // so that's what τ gets anchored to.
         chronResetForTake(obsRecStartedAt);
       }
-      if (!s.recording) obsRecStartedAt = 0;
+      if (!live) obsRecStartedAt = 0;
       refreshObsRecUi(s);
     },
   });
 
-  function obsRecording() { return captureMode === 'obs' && obsClient.isRecording(); }
+  // True while the OBS output the current mode drives is live (OBS recording
+  // in 'obs' mode, OBS streaming in 'stream' mode).
+  function obsRecording() { return obsOutputLive(obsClient.getState()); }
+
+  // Idle rec-button label. In stream mode the button says what it'll do.
+  function recBtnIdleText() { return captureMode === 'stream' ? 'stream' : 'rec'; }
 
   function refreshObsRecUi(s) {
+    const live = obsOutputLive(s);
     if (btnRecord) {
-      btnRecord.classList.toggle('active-audio', !!s.recording);
-      if (!s.recording) {
-        btnRecord.textContent = 'rec';
+      btnRecord.classList.toggle('active-audio', live);
+      if (!live) {
+        btnRecord.textContent = recBtnIdleText();
         btnRecord.title = recBtnTitle();
       }
     }
-    if (btnRecordMode) btnRecordMode.disabled = !!s.recording;
-    if (s.recording) {
+    if (btnRecordMode) btnRecordMode.disabled = live;
+    if (live) {
       showRecToastActive('obs', 'obs');
+    } else if (captureMode === 'stream') {
+      // No file to point at — just drop the live pill (and only that; see the
+      // note on the last branch below).
+      if (recToast?.classList.contains('rec-active')) hideRecToast();
     } else if (s.outputPath) {
       // OBS wrote the file itself — there's nothing for us to save, so this is
       // purely "here's where it went".
@@ -5176,13 +5201,18 @@ export function initQualiaPage() {
   // Connect (if needed), apply the configured scene/resolution, and start.
   // Kept separate from the button handler so a failure can report the real
   // reason instead of a generic recording error.
-  async function obsStartRecording() {
+  async function obsStartRecording() { return obsStartOutput('record'); }
+  async function obsStartStreaming() { return obsStartOutput('stream'); }
+  // The record and stream starts share every showtime step (scene switch,
+  // capture restart); only the final request differs.
+  async function obsStartOutput(kind) {
+    const isLive = kind === 'stream' ? () => obsClient.isStreaming() : () => obsClient.isRecording();
     if (!obsClient.isConnected()) {
       await obsClient.connect(obsCfg);
-      await obsClient.syncRecordState();
+      await obsClient.syncOutputState();
       obsClient.refreshScenes();
     }
-    if (obsClient.isRecording()) return;   // OBS was already rolling
+    if (isLive()) return;   // OBS was already rolling
     if (obsCfg.scene) { try { await obsClient.setScene(obsCfg.scene); } catch (e) { console.warn('[obs] scene switch failed:', e); } }
     // Restart the scene's captures. This runs AFTER the scene switch on
     // purpose: a source only captures while it's active, so restarting one
@@ -5195,7 +5225,8 @@ export function initQualiaPage() {
     // and SetVideoSettings crashed OBS outright (obs_reset_video from a pooled
     // request thread — obsproject/obs-studio#10946). Showtime is for StartRecord
     // and nothing else; canvas setup lives behind a button in the obs… dialog.
-    await obsClient.startRecord();
+    if (kind === 'stream') await obsClient.startStream();
+    else await obsClient.startRecord();
   }
 
   // Press "Restart Capture" on the scene's capture sources. Shared by the rec
@@ -5241,6 +5272,10 @@ export function initQualiaPage() {
   async function obsStopRecording() {
     if (!obsClient.isConnected()) return;
     await obsClient.stopRecord();
+  }
+  async function obsStopStreaming() {
+    if (!obsClient.isConnected()) return;
+    await obsClient.stopStream();
   }
 
   // ── OBS settings dialog ──────────────────────────────────────────────────
@@ -5311,7 +5346,9 @@ export function initQualiaPage() {
       // don't print it twice in a dialog this small.
       const err = st.error && st.error === obsUrlNoteMsg ? '' : st.error;
       obsDlgStatus.textContent = st.connecting ? 'connecting…'
-        : st.connected ? (st.recording ? 'connected · recording' : 'connected')
+        : st.connected ? (st.streaming && st.recording ? 'connected · recording + streaming'
+                          : st.streaming ? 'connected · streaming'
+                          : st.recording ? 'connected · recording' : 'connected')
         : err || '';
     }
     // Repopulate the scene picker, preserving the stored choice even when it
@@ -5457,7 +5494,7 @@ export function initQualiaPage() {
     // cheapest place to surface "OBS isn't running" — long before showtime.
     if (!obsClient.isConnected()) {
       obsClient.connect(obsCfg)
-        .then(() => { obsClient.syncRecordState(); return obsClient.refreshScenes(); })
+        .then(() => { obsClient.syncOutputState(); return obsClient.refreshScenes(); })
         .then(() => { refreshObsDialog(); refreshObsCanvas(); })
         .catch(() => refreshObsDialog());
     } else {
@@ -5543,7 +5580,7 @@ export function initQualiaPage() {
     refreshObsUrlNote();
     obsClient.disconnect();
     obsClient.connect(obsCfg)
-      .then(() => { obsClient.syncRecordState(); return obsClient.refreshScenes(); })
+      .then(() => { obsClient.syncOutputState(); return obsClient.refreshScenes(); })
       .then(() => { refreshObsDialog(); refreshObsCanvas(); })
       .catch(() => refreshObsDialog());
   });
@@ -5583,6 +5620,11 @@ export function initQualiaPage() {
   // that apply on a qfx take (auto-⛶ → fullscreen, auto-zen → HUD hidden).
   // Single source of truth so refreshRecordModeBtn + onStateChange agree.
   function recBtnTitle() {
+    if (captureMode === 'stream') {
+      const fs = autoFullscreenRec ? ' (fullscreen first)' : '';
+      const conn = obsClient.isConnected() ? '' : ' — will connect on press';
+      return `Start / stop streaming via OBS${fs} (Shift+R)${conn}`;
+    }
     if (captureMode === 'obs') {
       // auto-zen is deliberately NOT offered here: the HUD is the reason to
       // use OBS at all. auto-⛶ still applies — fullscreen removes the window
@@ -5608,7 +5650,7 @@ export function initQualiaPage() {
       // Meaningless in obs mode — zen hides the HUD, which is the whole reason
       // to be recording through OBS. Dim it rather than let it silently
       // sabotage a take.
-      const zenNA = captureMode === 'obs';
+      const zenNA = isObsMode();
       btnRecAutoZen.classList.toggle('active', autoZenRec && !zenNA);
       btnRecAutoZen.setAttribute('aria-checked', autoZenRec && !zenNA ? 'true' : 'false');
       btnRecAutoZen.textContent = zenNA ? 'auto-zen n/a' : autoZenRec ? 'auto-zen ✓' : 'auto-zen';
@@ -5620,7 +5662,7 @@ export function initQualiaPage() {
     if (btnRecAutoSave) {
       // OBS owns its own output file + path, so there is nothing for the
       // in-page save plumbing to do.
-      const saveNA = captureMode === 'obs';
+      const saveNA = isObsMode();
       btnRecAutoSave.classList.toggle('active', autoSaveRec && !saveNA);
       btnRecAutoSave.setAttribute('aria-checked', autoSaveRec && !saveNA ? 'true' : 'false');
       btnRecAutoSave.textContent = saveNA ? 'auto-save n/a' : autoSaveRec ? 'auto-save ✓' : 'auto-save';
@@ -5637,7 +5679,9 @@ export function initQualiaPage() {
       const extHint = capExtAvailable
         ? ' Companion capture extension detected: press its shortcut (chrome://extensions/shortcuts) to toggle a banner-free full-tab take.'
         : '';
-      btnRecordMode.title = captureMode === 'obs'
+      btnRecordMode.title = captureMode === 'stream'
+        ? 'Capture mode: OBS stream — the rec button starts/stops OBS Studio\'s streaming over its WebSocket, to whatever service is set in OBS → Settings → Stream. Same capture as obs mode (window/display incl. panels, REPL, QR popups). Configure the connection under "obs…".'
+        : captureMode === 'obs'
         ? 'Capture mode: OBS — the rec button starts/stops OBS Studio over its WebSocket. OBS captures the whole window (or the display this is fullscreened on), so the take includes the topbar, panels, strudel REPL, QR popups and theme. Needs OBS running with its WebSocket server enabled; configure the connection under "obs…".'
         : !tabCaptureSupported
         ? 'Capture mode: qfx — composites the fx + overlay + camera. This browser has no tab capture; for a recording that includes the panels + menus, tap "sys rec" to prep the OS screen recorder.'
@@ -5645,7 +5689,13 @@ export function initQualiaPage() {
         ? 'Capture mode: full tab — share-picker captures the whole tab incl. panels. NOTE: Chrome pins a "Sharing this tab" banner over the page for the whole take (fullscreen included; it is not in the saved file). Some browsers/GPUs capture the WebGL visuals as a frozen still, and the file may not open in macOS Preview. For banner-free panel-inclusive capture use the companion extension (extras/capture-extension) or OBS / ⌘⇧5. Audio comes from the in-page mix bus.' + extHint
         : 'Capture mode: qfx (recommended) — composites the fx + overlay + camera, no share dialog, opens in Preview. Does not include the HUD panels (use the capture extension / OBS / ⌘⇧5 for those).' + extHint;
     }
-    if (btnRecord) btnRecord.title = recBtnTitle();
+    if (btnRecord) {
+      btnRecord.title = recBtnTitle();
+      // Idle label follows the mode ('rec' vs 'stream'); never touch it mid-take,
+      // where the timer owns it. (Reads the live class rather than the
+      // recorder, which is declared further down — this runs before it exists.)
+      if (!btnRecord.classList.contains('active-audio')) btnRecord.textContent = recBtnIdleText();
+    }
   }
   refreshRecordModeBtn();
   captureMenuItems.forEach(item => {
@@ -5662,12 +5712,12 @@ export function initQualiaPage() {
         return;
       }
       const want = item.dataset.capture;
-      captureMode = want === 'tab' ? 'tab' : want === 'obs' ? 'obs' : 'viewport';
+      captureMode = want === 'tab' ? 'tab' : (want === 'obs' || want === 'stream') ? want : 'viewport';
       // Warm the connection on selection so "OBS isn't running" surfaces here
       // rather than on the first rec press mid-set.
-      if (captureMode === 'obs' && !obsClient.isConnected()) {
+      if (isObsMode() && !obsClient.isConnected()) {
         obsClient.connect(obsCfg)
-          .then(() => { obsClient.syncRecordState(); return obsClient.refreshScenes(); })
+          .then(() => { obsClient.syncOutputState(); return obsClient.refreshScenes(); })
           .catch((e) => console.warn('[obs]', e.message || e))
           .finally(refreshRecordModeBtn);
       }
@@ -5833,7 +5883,7 @@ export function initQualiaPage() {
     // remote), but the companion-extension bridge can start a take while
     // captureMode is 'obs' — fall back to the composite rather than hand the
     // recorder a mode it doesn't know.
-    getCaptureMode:      () => { const m = recOverride?.mode ?? captureMode; return m === 'obs' ? 'viewport' : m; },
+    getCaptureMode:      () => { const m = recOverride?.mode ?? captureMode; return isObsMode(m) ? 'viewport' : m; },
     getAutoSave:         () => recOverride?.autoSave ?? autoSaveRec,
     resumeAudio:         () => audio.resumeRecordableMix?.(),
     onCaptureStart:      recordCompositeBegin,
@@ -5845,7 +5895,7 @@ export function initQualiaPage() {
       if (btnRecord) {
         btnRecord.classList.toggle('active-audio', recording);
         if (!recording) {
-          btnRecord.textContent = 'rec';
+          btnRecord.textContent = recBtnIdleText();
           btnRecord.title = recBtnTitle();
         } else {
           btnRecord.title = `Recording ${refreshRecToastBackend(true, backend, sink)}. Shift+R or click to stop.`;
@@ -6015,6 +6065,9 @@ export function initQualiaPage() {
   //                takes — that's inherent to the mode the user picked).
   //   • viewport → the qfx composite, as before.
   async function beginSyncTake() {
+    // Stream mode is a manual remote — deck ▶ never starts or stops a stream,
+    // and it shouldn't silently fall back to an in-page take either.
+    if (captureMode === 'stream') return true;
     if (recorder.isRecording()) return true;                        // manual in-page take already rolling
     if (captureMode === 'obs' && obsClient.isRecording()) return true; // manual OBS take already rolling
     _syncTake = true;
@@ -6197,15 +6250,16 @@ export function initQualiaPage() {
         hideRecToast();
       }
       try {
-        if (captureMode === 'obs') {
+        if (isObsMode()) {
           // OBS mode: the button is a remote, not a recorder. Errors here are
           // connection problems and the message is the useful part — show it
           // in the toast rather than an alert that interrupts a set.
-          if (obsClient.isRecording()) {
-            console.log('[obs] stopping');
-            await obsStopRecording();
+          const streamMode = captureMode === 'stream';
+          if (obsRecording()) {
+            console.log(streamMode ? '[obs] stopping stream' : '[obs] stopping');
+            await (streamMode ? obsStopStreaming() : obsStopRecording());
           } else {
-            console.log('[obs] starting…');
+            console.log(streamMode ? '[obs] starting stream…' : '[obs] starting…');
             // auto-⛶ applies (a fullscreen window makes for a clean display
             // capture) but auto-zen never does — see refreshRecordModeBtn.
             if (autoFullscreenRec && !isFullscreen()) {
@@ -6214,7 +6268,7 @@ export function initQualiaPage() {
               await awaitEvent(window, 'resize', 800);
               try { core.refreshSize?.(); } catch {}
             }
-            await obsStartRecording();
+            await (streamMode ? obsStartStreaming() : obsStartRecording());
           }
           return;
         }
@@ -6235,7 +6289,7 @@ export function initQualiaPage() {
       } catch (err) {
         console.error('[recorder] click failed:', err?.name, err?.message, err);
         if (err?.name === 'NotAllowedError' || err?.name === 'AbortError') return;
-        if (captureMode === 'obs') {
+        if (isObsMode()) {
           // Never alert() mid-set — a modal you have to dismiss is worse than
           // a failed take. The message already names the likely fix.
           const fix = err?.obsProblem?.fix;
@@ -6268,7 +6322,7 @@ export function initQualiaPage() {
       const mm = Math.floor(sec / 60).toString().padStart(2, '0');
       const ss = (sec % 60).toString().padStart(2, '0');
       const text = `${mm}:${ss}`;
-      const label = `rec ● ${text}`;
+      const label = `${captureMode === 'stream' && obsOn ? 'live' : 'rec'} ● ${text}`;
       // Diff against what's on screen (not a cached string) so onStateChange
       // resetting the label to "rec" always repaints on the next take.
       if (btnRecord.textContent === label) return;
@@ -8525,7 +8579,7 @@ export function initQualiaPage() {
         // desktop shouldn't wedge a phone into the dead getDisplayMedia path.
         // 'obs' travels fine — it needs no platform capability beyond a
         // WebSocket, and the connection settings stay machine-local.
-        if (mi.recorder.captureMode === 'viewport' || mi.recorder.captureMode === 'obs'
+        if (mi.recorder.captureMode === 'viewport' || isObsMode(mi.recorder.captureMode)
             || (mi.recorder.captureMode === 'tab' && tabCaptureSupported)) captureMode = mi.recorder.captureMode;
         if (typeof mi.recorder.autoSave === 'boolean')       autoSaveRec = mi.recorder.autoSave;
         if (typeof mi.recorder.autoFullscreen === 'boolean') autoFullscreenRec = mi.recorder.autoFullscreen;
