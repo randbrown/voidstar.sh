@@ -555,12 +555,11 @@ export function installCodeApi(deps) {
       /** Gain the low-light boost is applying right now (1 = passthrough). */
       lowLightGain: () => pose.getLowLightGain(),
       /** Dark stage — one switch: longer linger, heavier smoothing, slower
-       *  detect rate, auto low-light boost, presence + tracking thresholds
-       *  raised. Off restores previous values. */
+       *  detect rate, detect / presence / tracking thresholds raised. Off restores previous values. */
       darkStage:  gsBool(() => !!page.getDarkStage?.(), (on) => page.setDarkStage?.(on)),
-      /** Upper body — face-anchored tracking for a close / seated camera:
-       *  a body is kept only when it hangs off the detected face. One
-       *  person; no face = no pose. */
+      /** Upper body — for a close / seated camera: the torso must be
+       *  upright, and a confidently-seen face overrules a body somewhere
+       *  else. A missed face never costs the pose. */
       upperBody:  gsBool(() => !!page.getUpperBody?.(), (on) => page.setUpperBody?.(on)),
       /** Number of people currently tracked. */
       people: () => core.field.pose.people.length,

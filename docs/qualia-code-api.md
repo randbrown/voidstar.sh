@@ -812,11 +812,11 @@ qualia.pose.lowLight({ auto: true })
                                    // meters the room ~1×/s (≤3.5×)
 qualia.pose.lowLightGain()         // gain the boost is applying right now (1 = off)
 qualia.pose.darkStage(true)        // one-switch low-light preset: longer linger, heavier
-                                   // smoothing, slower rate, auto boost, presence +
+                                   // smoothing, slower rate, detect / presence /
                                    // tracking raised; off restores
-qualia.pose.upperBody(true)        // face-anchored tracking for a close / seated
-                                   // camera: a body must hang off the detected face
-                                   // (one person; no face = no pose)
+qualia.pose.upperBody(true)        // close / seated camera: torso must be upright, and
+                                   // a confidently-seen face overrules a body somewhere
+                                   // else (a missed face never costs the pose)
 qualia.pose.people()               // currently tracked count
 qualia.pose.confidence()           // per-person mean landmark visibility 0..1
 qualia.pose.reset()                // every pose setting back to its default —

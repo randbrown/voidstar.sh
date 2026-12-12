@@ -170,9 +170,6 @@ const AUDIO_MODES   = ['off', 'mic', 'mix', 'all'];
 const GLITCH_MODES  = ['off', 'on', 'blip', 'flip'];
 const GLITCH_KEYS   = ['ascii', 'mosh', 'edge', 'stitch', 'voxel', 'negative'];
 const BLIP_DURATION_MS = 280;
-// Letterbox for the pose card's upper-body mode — the value measured for the
-// entangle phones' selfie framing (entangle-client.js SELFIE.pad).
-const UPPER_BODY_PAD = 0.1;
 // Hard-kick detector — tuned for "occasional flare on sub hits", not every
 // kick or snare. Multiple gates must all pass for a fire:
 //   - rising-edge beat pulse above a strict threshold
@@ -832,7 +829,7 @@ export function initQualiaPage() {
   }
   // Set before the camera starts, so the worker gets both with its first config.
   upperBodyOn = stored.poseUpperBody === true;
-  if (upperBodyOn) { pose.setFaceAnchor(true); pose.setInputPad(UPPER_BODY_PAD); }
+  if (upperBodyOn) { pose.setFaceAnchor(true, { strict: false }); pose.setUprightOnly(true); }
 
   // Global reactive de-jitter (audio + pose modulation low-pass; see core.js).
   let reactSmoothingValue = (typeof stored.reactSmoothing === 'number') ? stored.reactSmoothing : 0.3;
@@ -1757,15 +1754,21 @@ export function initQualiaPage() {
 
   // ── Dark stage — one-switch low-light hardening ──────────────────────────
   // Longer linger + heavier smoothing mask the dropouts a dark stage causes;
-  // a slower detect rate gives smoothing a calmer stream to settle; auto
-  // low-light boost lifts what the detector sees. Presence + tracking are
+  // a slower detect rate gives smoothing a calmer stream to settle. The
+  // software low-light boost is NOT part of the preset any more: measured on
+  // a dim webcam frame, gains past ~1.5× (auto reaches 3×) made the detector
+  // lose the performer outright — the same thing the entangle phones found
+  // (entangle-client.js). It stays a manual camera-card control. All three
+  // thresholds are
   // RAISED (never lowered — a stricter performer setting stands): at the 0.05
-  // default the landmark model's "is this a person?" check is effectively off
-  // and a bad lock is never dropped for a fresh detection, which in the dark
-  // means a confident skeleton stuck on noise. Detect is left alone — it
-  // trades ghosts against finding a dim performer at all. Previous values
-  // are stored (and persisted) so off = exactly where you were.
-  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 0.7, fps: 12, presence: 0.35, track: 0.45 };
+  // default the detector takes its best guess however weak, the landmark
+  // model's "is this a person?" check is effectively off, and a bad lock is
+  // never dropped — in the dark that is a confident skeleton stuck on noise.
+  // Detect is the one that matters most: measured on a dim chest-up frame,
+  // 0.05 locked an inverted body where 0.3 found the performer, with either
+  // model, and presence/tracking alone did not fix it. Previous values are
+  // stored (and persisted) so off = exactly where you were.
+  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 0.7, fps: 12, detect: 0.3, presence: 0.35, track: 0.45 };
   const btnDarkStage = document.getElementById('btn-dark-stage');
   function paintDarkStage() {
     btnDarkStage?.classList.toggle('active', darkStageOn);
@@ -1780,26 +1783,26 @@ export function initQualiaPage() {
         lingerMs:  pose.getLingerMs(),
         smoothing: pose.getSmoothing(),
         fps:       pose.getDetectFps(),
-        lowLight:  pose.getLowLight(),
         thresh:    pose.getThresholds(),
       };
       const th = darkStagePrev.thresh;
       pose.setThresholds({
+        detect:   Math.max(+th.detect   || 0, DARK_STAGE_PRESET.detect),
         presence: Math.max(+th.presence || 0, DARK_STAGE_PRESET.presence),
         track:    Math.max(+th.track    || 0, DARK_STAGE_PRESET.track),
       });
       pose.setLingerMs(DARK_STAGE_PRESET.lingerMs);
       pose.setSmoothing(DARK_STAGE_PRESET.smoothing);
       pose.setDetectFps(DARK_STAGE_PRESET.fps);
-      pose.setLowLight({ auto: true });
     } else {
       const p = darkStagePrev || {};
       pose.setLingerMs(typeof p.lingerMs === 'number' ? p.lingerMs : 800);
       pose.setSmoothing(typeof p.smoothing === 'number' ? p.smoothing : 0.5);
       pose.setDetectFps(typeof p.fps === 'number' ? p.fps : 15);
-      pose.setLowLight(p.lowLight || { auto: false });
-      // Absent on a dark stage switched on before thresholds joined the preset.
-      if (p.thresh) pose.setThresholds({ presence: p.thresh.presence, track: p.thresh.track });
+      // lowLight: only on a dark stage switched on while the preset still
+      // forced auto boost; thresh: absent on one from before they joined it.
+      if (p.lowLight) pose.setLowLight(p.lowLight);
+      if (p.thresh) pose.setThresholds(p.thresh);
       darkStagePrev = null;
     }
     syncPoseTuningUI();
@@ -1814,13 +1817,14 @@ export function initQualiaPage() {
   // so only the button needs painting — no re-apply.
   paintDarkStage();
 
-  // ── Upper body — face-anchored tracking for a close / seated camera ──────
-  // The entangle phones' selfie mode, on the performer camera: the worker
-  // also runs BlazeFace and a body is kept only when it hangs off the
-  // detected face (else the person degrades to head-only), plus a small
-  // letterbox so a close frame leaves the model room for shoulders/elbows.
-  // One person, and no face = no pose (linger covers the gaps) — which is the
-  // point: in a dim room a skeleton on the wall is worse than none.
+  // ── Upper body — for a close / seated camera that never shows the hips ───
+  // Two extra checks on top of the always-on plausibility gate: the torso
+  // must be the right way up (the usual bad lock in a dim chest-up frame is
+  // inverted or sideways), and the worker also runs BlazeFace as a second
+  // opinion. Unlike the entangle phones' strict anchor, the face only ever
+  // confirms here — it is a short-range model that often misses a small or
+  // dim face on a stage camera, so no face means "no opinion", never "no
+  // pose". Only a confidently-seen face overrules a body somewhere else.
   const btnUpperBody = document.getElementById('btn-pose-upper');
   function paintUpperBody() {
     btnUpperBody?.classList.toggle('active', upperBodyOn);
@@ -1830,8 +1834,8 @@ export function initQualiaPage() {
     on = !!on;
     if (on === upperBodyOn) return;
     upperBodyOn = on;
-    pose.setFaceAnchor(on);
-    pose.setInputPad(on ? UPPER_BODY_PAD : 0);
+    pose.setFaceAnchor(on, { strict: false });
+    pose.setUprightOnly(on);
     paintUpperBody();
     settings.save();
   }

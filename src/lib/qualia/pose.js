@@ -306,7 +306,16 @@ export function createPose() {
   // Worker-only like hands: the fallback path just runs unanchored.
   let faceWanted = false;
   let faceBroken = false;   // detector failed to build → run unanchored
-  function setFaceAnchor(on) {
+  // strict (the phones): no face = no person, and a body that disagrees with
+  // the face is replaced by the head-only stand-in. Lenient (the performer's
+  // upper-body mode): the face only ever CONFIRMS — BlazeFace is a short-range
+  // model and routinely misses a small, dim or turned-away face on a desk /
+  // stage camera, so a missing face passes the bodies through untouched, and
+  // only a confidently-seen face overrules a body that sits somewhere else.
+  let faceStrict = true;
+  const FACE_OVERRULE_SCORE = 0.6;
+  function setFaceAnchor(on, { strict = true } = {}) {
+    faceStrict = !!strict;
     faceWanted = !!on;
     if (faceWanted) faceBroken = false;
     if (worker && useWorker) worker.postMessage({ type: 'face', on: faceWanted });
@@ -358,8 +367,9 @@ export function createPose() {
     return out;
   }
   function anchorToFace(list, face) {
-    if (!face) return [];          // no face in a selfie → nothing trustworthy; linger covers blinks
+    if (!face) return faceStrict ? [] : list;   // strict: no face in a selfie → nothing trustworthy; linger covers blinks
     for (const lms of list) if (bodyFitsFace(lms, face)) return [lms];
+    if (!faceStrict && !(face.score >= FACE_OVERRULE_SCORE)) return list;
     return [headOnly(face)];
   }
 
@@ -400,7 +410,7 @@ export function createPose() {
         } else {
           // Detector still loading (or a transient miss): an unanchored body
           // is exactly the garbage we're guarding against — hold (linger).
-          fresh = [];
+          if (faceStrict) fresh = [];
         }
       }
       // Linger for BOTH sources: a single empty detection (a hand over the
@@ -557,6 +567,11 @@ export function createPose() {
   const GATE_MIN_BODY  = 0.015;  // shoulder span AND torso below this = a dot
   const GATE_LIMB_MAX  = 1.8;    // seen limb segment vs max(shoulders, torso)
   const GATE_LIMB_VIS  = 0.5;
+  // Upper-body framing (opt-in): the torso must also be the right way up —
+  // hips below shoulders, head above hips, along the camera's rotated "down".
+  // The classic bad lock in a dim chest-up frame is an inverted or sideways
+  // body; a seated / close performer is never legitimately either.
+  let gateUpright = false;
   function noteGateAspect(source) {
     const w = source.videoWidth || source.width || 0;
     const h = source.videoHeight || source.height || 0;
@@ -582,6 +597,20 @@ export function createPose() {
     const ty = ((sL.y + sR.y) - (hL.y + hR.y)) * 0.5;
     const torso = Math.sqrt(tx * tx + ty * ty);
     if (span < GATE_MIN_BODY && torso < GATE_MIN_BODY) return false;
+    if (gateUpright) {
+      // Raw-frame "down" for the current camera rotation (mirror is x-only).
+      let ux = 0, uy = 1;
+      switch (getRotation()) {
+        case  90: ux =  1; uy = 0; break;
+        case 180: ux =  0; uy = -1; break;
+        case 270: ux = -1; uy = 0; break;
+      }
+      const smx = (sL.x + sR.x) * 0.5, smy = (sL.y + sR.y) * 0.5;
+      const hmx = (hL.x + hR.x) * 0.5, hmy = (hL.y + hR.y) * 0.5;
+      const down = (ax, ay, bx, by) => (bx - ax) * gateAspect * ux + (by - ay) * uy;
+      if (down(smx, smy, hmx, hmy) <= 0) return false;     // hips above shoulders
+      if (down(n.x, n.y, hmx, hmy) <= 0) return false;     // head below hips
+    }
     const limbMax = Math.max(span, torso) * GATE_LIMB_MAX;
     const seg = (a, b) => {
       const A = lms[a], B = lms[b];
@@ -635,6 +664,8 @@ export function createPose() {
   }
   /** Plausibility gate on/off (default on) — an escape hatch, not a UI knob. */
   function setPlausibilityGate(on) { gateOn = !!on; gatePending.length = 0; return gateOn; }
+  /** Upper-body framing: the gate also requires an upright torso. */
+  function setUprightOnly(on) { gateUpright = !!on; return gateUpright; }
 
   // Fold a detection result (from the worker or the main-thread landmarker)
   // into the smoothed pose, with a linger grace so a single dropped/empty
@@ -1311,6 +1342,7 @@ export function createPose() {
     setLowLight,
     setInputPad,
     setPlausibilityGate,
+    setUprightOnly,
     getActiveDeviceId: () => activeDeviceId,
     setFaceAnchor,
     isFaceAnchored: () => faceWanted,

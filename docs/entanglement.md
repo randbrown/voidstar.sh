@@ -75,14 +75,21 @@ and saved in qualems (missing → 0); pose reset re-centres it.
   inference cost — still off the main thread, so on a capable machine it's the honest fix; `heavy`
   wants a lower detect rate. Rebuilds the landmarker in place, linger holds through the swap.
 - **Dark stage** (pose card toggle, `qualia.pose.darkStage`). One switch: linger 1600 ms, smoothing
-  0.7, detect 12 fps, auto boost on, presence ≥ 0.35 and tracking ≥ 0.45 (raised, never lowered).
-  At the 0.05 default the landmark model's person check is effectively off and a bad lock is never
-  dropped for a fresh detection — in the dark that is a confident skeleton stuck on noise. Detect
-  is left alone. Previous values are stored (and persisted) so *off* returns exactly where you were.
-- **Upper body** (pose card toggle, `qualia.pose.upperBody`). The phones' face anchor + 0.1
-  letterbox (below) on the performer camera, for a close / seated framing that never shows the
-  hips: a body is kept only when it hangs off the detected face, else the person is head-only.
-  One person; no face = no pose (linger covers gaps).
+  0.7, detect 12 fps, detect ≥ 0.3, presence ≥ 0.35, tracking ≥ 0.45 (raised, never lowered). It no
+  longer switches the low-light boost on: on a dim webcam frame, gain past ~1.5× (auto reaches 3×)
+  made the detector lose the performer outright — the boost stays a manual camera-card control. At the 0.05 default the detector takes its best guess however weak and a bad lock is
+  never dropped — in the dark that is a confident skeleton stuck on noise. Detect matters most:
+  measured on a dim chest-up webcam frame, 0.05 locked an inverted body where 0.3 found the
+  performer (lite and full), and presence/tracking alone did not fix it. Previous values are
+  stored (and persisted) so *off* returns exactly where you were.
+- **Upper body** (pose card toggle, `qualia.pose.upperBody`). For a close / seated framing that
+  never shows the hips. Adds two checks to the gate below: the torso must be upright along the
+  camera's rotated "down" (`setUprightOnly`), and the face anchor runs **lenient**
+  (`setFaceAnchor(true, { strict: false })`) — a face scoring ≥ 0.6 overrules a body that doesn't
+  hang off it, but a missing face passes bodies through. The phones' strict "no face = no person"
+  is wrong here: BlazeFace is short-range and often misses a small, dim face on a stage camera
+  (measured ~0.4–0.5 on the same frame the body model tracked correctly). No letterbox — it only
+  shrinks an already-small subject.
 - **Plausibility gate** (always on, `pose.js` → `gateBodies`). BlazePose returns 33 confident
   landmarks even when locked onto noise, so raw bodies are sanity-checked before smoothing: head +
   shoulders in (or just off) the frame, not collapsed to a dot, no *visible* arm segment over 1.8×

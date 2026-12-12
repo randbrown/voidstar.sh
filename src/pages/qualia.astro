@@ -3849,11 +3849,11 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
           <option value="heavy">heavy · slow</option>
         </select>
       </div>
-      <div class="qp-row" data-qp="pose-dark" title="Dark stage — one switch that hardens tracking for low light: longer linger, heavier smoothing, slower detect rate, auto low-light boost, and presence + tracking raised so a bad lock gets dropped instead of followed. Turning it off restores your previous values.">
+      <div class="qp-row" data-qp="pose-dark" title="Dark stage — one switch that hardens tracking for low light: longer linger, heavier smoothing, slower detect rate, and detect / presence / tracking raised so the tracker stops guessing at noise and drops a bad lock. Turning it off restores your previous values.">
         <label>dark stage</label>
         <button class="qp-toggle" id="btn-dark-stage">off</button>
       </div>
-      <div class="qp-row" data-qp="pose-upper" title="Upper body — for a close or seated camera that only sees you from the chest up. Also runs a face detector and keeps a body only when it hangs off your face, so the tracker can't wander onto the wall; with no body that fits, you become head-only. One person, and no face = no pose.">
+      <div class="qp-row" data-qp="pose-upper" title="Upper body — for a close or seated camera that only sees you from the chest up. Rejects a skeleton that is upside-down or sideways, and runs a face detector as a second opinion: when it clearly sees your face, a skeleton somewhere else is dropped. A missed face never costs you the pose.">
         <label>upper body</label>
         <button class="qp-toggle" id="btn-pose-upper">off</button>
       </div>
