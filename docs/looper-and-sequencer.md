@@ -119,7 +119,10 @@ layers add ~√N in RMS, so the total loudness stays roughly steady as you stack
 remaining layers swell back up) — then a lookahead **brickwall limiter** on the bus catches
 coherent overshoot so a deep stack can never clip the rig sum (`makeLimiter`, always engaged
 on the freeze bus). Graph: `pad.source → pad.gain (fade) → freezeBus (level/√N) → freezeLimiter →
-rigMaster`.
+rigMaster`, with an analyser teed off the limiter and adopted into `audio.js` as the **`'freeze'`**
+source (a member of `'mix'`/`'all'`), so the pads drive reactivity and land in the screen-recording
+mix like the `'rig'` and `'looper'` taps (it shares the mixer's rig meter). Without that tap the
+stack summed past both of them — `rigMaster`'s own `outputAnalyser` only feeds the scope/GR meter.
 
 The **▾ settings row** holds *level* (live, whole stack), *grain* (loop length grabbed, 0.5–4 s;
 applies on the next grab), *release* (0.3–8 s, default 2 s), plus *pop* / *re-frz* / *clear*.

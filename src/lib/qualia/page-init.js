@@ -1040,6 +1040,15 @@ export function initQualiaPage() {
   });
   fpMute?.addEventListener('click', () => { filePlayer.setMuted(!filePlayer.getMuted()); settings.save(); });
 
+  // ── Video quale clip audio ─────────────────────────────────────────────────
+  // The video fx taps its own <video> element (video-audio-tap.js) once a clip
+  // is audible; this is the bridge that registers it as the 'video' source —
+  // reactivity + recording, gated like 'file' by the audio mode's filter.
+  globalThis.__qualiaVideoAudio = {
+    adopt:   (ctx, an) => audio.adoptAnalyser(ctx, an, 'video'),
+    release: () => audio.releaseAdopted('video'),
+  };
+
   // ── App audio capture ──────────────────────────────────────────────────────
   // Another app's audio (Spotify, a YouTube tab, …) as the 'app' source, via the
   // browser's share picker — see app-capture.js for what each browser/OS allows.
@@ -2259,7 +2268,8 @@ export function initQualiaPage() {
   //   off → audio-panel mic stopped, audio.setSourceFilter([])
   //   mic → audio-panel mic running, filter ['mic']  (its own casual input)
   //   mix → audio-panel mic stopped, filter ['rig', 'strudel', 'sequencer',
-  //          'vocoder', 'looper'] — the rig (signal + looper) is mixed in like
+  //          'vocoder', 'looper', 'freeze', 'modem', 'file', 'app', 'video']
+  //          — the rig (signal + looper + freeze stack) is mixed in like
   //          the engines (drives the visualizers AND the recording). The rig
   //          owns its own capture, so 'rig' appears only when the rig is engaged.
   //   all → audio-panel mic running, filter adds 'mic' on top of mix (both)
@@ -2287,8 +2297,8 @@ export function initQualiaPage() {
     switch (audioMode) {
       case 'off': audio.setSourceFilter([]);                                                            break;
       case 'mic': audio.setSourceFilter(['mic']);                                                       break;
-      case 'mix': audio.setSourceFilter(['rig', 'strudel', 'sequencer', 'vocoder', 'looper', 'modem', 'file', 'app']);         break;
-      case 'all': audio.setSourceFilter(['mic', 'rig', 'strudel', 'sequencer', 'vocoder', 'looper', 'modem', 'file', 'app']);  break;
+      case 'mix': audio.setSourceFilter(['rig', 'strudel', 'sequencer', 'vocoder', 'looper', 'freeze', 'modem', 'file', 'app', 'video']);         break;
+      case 'all': audio.setSourceFilter(['mic', 'rig', 'strudel', 'sequencer', 'vocoder', 'looper', 'freeze', 'modem', 'file', 'app', 'video']);  break;
     }
   }
 
