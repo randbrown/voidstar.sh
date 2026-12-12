@@ -3431,6 +3431,8 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
           <button type="button" class="ctrl-btn qg-menuitem" data-capture="tab" role="menuitemradio">tab</button>
           <button type="button" class="ctrl-btn qg-menuitem" data-capture="obs" role="menuitemradio"
                   title="Capture mode: OBS — the rec button drives OBS Studio over its WebSocket instead of recording in-page. OBS captures the whole app window (or the display it's fullscreened on), so the take includes the topbar, panels, strudel REPL, QR popups and theme — qualia as the audience sees it. Needs OBS running with Tools → WebSocket Server Settings → Enable.">obs</button>
+          <button type="button" class="ctrl-btn qg-menuitem" data-capture="stream" role="menuitemradio"
+                  title="Stream via OBS — the rec button (now labelled “stream”) starts/stops OBS Studio's Start Streaming over its WebSocket instead of recording. Streams to whatever service + key is set in OBS → Settings → Stream; same window/display capture as obs mode. Uses the obs… connection settings.">stream</button>
           <div class="qg-menu-sep" role="separator"></div>
           <button type="button" class="ctrl-btn qg-menuitem" id="btn-rec-obs-setup" role="menuitem"
                   title="OBS connection settings — address, password, scene, and whether to match OBS's canvas to this display.">obs…</button>

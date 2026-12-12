@@ -75,6 +75,18 @@ function makeObs({ buttons = {}, fail = {} } = {}) {
         case 'SetInputSettings':
           log[log.length - 1] = `set:${d.inputName}:${JSON.stringify(d.inputSettings)}:${d.overlay}`;
           return {};
+        case 'GetRecordStatus':
+          return { outputActive: !!obs.recording, outputPaused: false };
+        case 'GetStreamStatus':
+          return { outputActive: !!obs.streaming };
+        case 'StartStream':
+          obs.streaming = true;
+          obs.emit?.('StreamStateChanged', { outputActive: true, outputState: 'OBS_WEBSOCKET_OUTPUT_STARTED' });
+          return {};
+        case 'StopStream':
+          obs.streaming = false;
+          obs.emit?.('StreamStateChanged', { outputActive: false, outputState: 'OBS_WEBSOCKET_OUTPUT_STOPPED' });
+          return {};
         default:
           throw new Error(`unhandled ${type}`);
       }
@@ -90,6 +102,9 @@ function installFakeWebSocket(obs) {
       this.readyState = FakeWS.OPEN;
       this.ls = {};
       queueMicrotask(() => this.recv({ op: 0, d: { rpcVersion: 1, obsWebSocketVersion: '5.5.0' } }));
+      // Let the fake server push events (op 5) after the response lands.
+      obs.emit = (eventType, eventData) =>
+        setTimeout(() => this.recv({ op: 5, d: { eventType, eventIntent: 64, eventData } }), 0);
     }
     addEventListener(t, fn) { (this.ls[t] ||= []).push(fn); }
     recv(msg) { for (const fn of this.ls.message || []) fn({ data: JSON.stringify(msg) }); }
@@ -220,6 +235,34 @@ section('(f) scene selection and settle');
   const r = await client.restartCaptures({ scene: 'Empty', settleMs: 400 });
   check('no captures → no wait', Date.now() - t0 < 200, `${Date.now() - t0}ms`);
   check('no captures → empty result', r.results.length === 0);
+}
+
+// ── (g) streaming ─────────────────────────────────────────────────────────
+section('(g) stream output');
+{
+  const obs = makeObs({ buttons: SCK });
+  obs.streaming = true;    // attach to an OBS that is already live
+  installFakeWebSocket(obs);
+  const states = [];
+  const client = createObsClient({ onState: (st) => states.push(st) });
+  await client.connect({ url: 'ws://127.0.0.1:4455', password: '' });
+  check('not streaming before sync', client.isStreaming() === false);
+  await client.syncOutputState();
+  check('sync picks up a live stream', client.isStreaming() === true);
+  check('sync leaves record state alone', client.isRecording() === false);
+  check('sync asks for both outputs', obs.log.includes('GetRecordStatus') && obs.log.includes('GetStreamStatus'), obs.log.join(','));
+
+  await client.stopStream();
+  await new Promise(r => setTimeout(r, 10));
+  check('StopStream sent', obs.log.includes('StopStream'));
+  check('StreamStateChanged clears streaming', client.isStreaming() === false);
+
+  await client.startStream();
+  await new Promise(r => setTimeout(r, 10));
+  check('StartStream sent', obs.log.includes('StartStream'));
+  check('StreamStateChanged sets streaming', client.isStreaming() === true);
+  check('state snapshot carries streaming', states.at(-1)?.streaming === true);
+  check('stream event leaves record state alone', client.isRecording() === false);
 }
 
 console.log(`\n${failed ? `FAILED ${failed} check(s)` : 'obs capture-restart checks passed'}`);
