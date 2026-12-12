@@ -21,6 +21,7 @@ import { getBool, setBool } from './prefs.js';
 
 const KEY = 'voidstar.qualia.echo';
 const TETHER_KEY = 'voidstar.qualia.echo.tether';
+const TETHER_ZEN_KEY = 'voidstar.qualia.echo.tetherZen';
 const MAX_LINES = 3;
 const IDLE_FADE_MS = 8000;   // strip dims after a quiet spell
 const BURST_MAX = 16;        // a burst (code mode) can show this many lines at once
@@ -45,6 +46,9 @@ export function createEcho() {
   // "tether transmission" lines with their code — its own toggle, shown
   // whether or not training mode is on.
   let tetherOn = getBool(TETHER_KEY, false);
+  // Keep transmissions visible in zen mode (CSS: #api-echo.zen.zen-tether).
+  let tetherZen = getBool(TETHER_ZEN_KEY, false);
+  strip?.classList.toggle('zen-tether', tetherZen);
   let hushDepth = 0;
   let tetherT = null;
   /** @type {{key: string, el: HTMLElement, tether?: boolean}[]} newest last */
@@ -230,6 +234,13 @@ export function createEcho() {
     return tetherOn;
   }
 
+  function setTetherZen(on) {
+    tetherZen = !!on;
+    setBool(TETHER_ZEN_KEY, tetherZen);
+    strip?.classList.toggle('zen-tether', tetherZen);
+    return tetherZen;
+  }
+
   function setEnabled(on) {
     enabled = !!on;
     setBool(KEY, enabled);
@@ -244,5 +255,6 @@ export function createEcho() {
   return {
     log, burst, setEnabled, isEnabled: () => enabled,
     transmit, hush, setTetherEnabled, isTetherEnabled: () => tetherOn,
+    setTetherZen, isTetherZen: () => tetherZen,
   };
 }

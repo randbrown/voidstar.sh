@@ -315,18 +315,22 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     }
     #api-echo.idle { opacity: 0.35; }
     #api-echo.zen { display: none !important; }
+    /* "tether echo in zen": the strip survives zen, showing only tether
+       transmissions (training lines stay hidden with the rest of the chrome). */
+    #api-echo.zen.zen-tether { display: flex !important; }
+    #api-echo.zen.zen-tether .api-echo-line:not(.tether) { display: none; }
     .api-echo-line {
       pointer-events: auto; cursor: pointer;
-      font-family: var(--font-mono); font-size: 0.72rem; line-height: 1.5;
+      font-family: var(--font-mono); font-size: 0.95rem; line-height: 1.5;
       color: var(--cyan); background: rgba(0, 0, 0, 0.55);
       border: 1px solid transparent; border-radius: 4px; padding: 0 0.5rem;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       max-width: 92vw;
     }
-    .api-echo-line:not(:last-child) { opacity: 0.45; font-size: 0.66rem; }
+    .api-echo-line:not(:last-child) { opacity: 0.45; font-size: 0.82rem; }
     /* A burst (live-coding mode's enter/exit) is one block of calls: keep
        every line readable instead of dimming all but the newest. */
-    #api-echo.burst .api-echo-line { opacity: 1; font-size: 0.72rem; }
+    #api-echo.burst .api-echo-line { opacity: 1; font-size: 0.95rem; }
     #api-echo.burst .api-echo-line.note { color: var(--muted); }
     .api-echo-line:hover { border-color: var(--border); }
     .api-echo-line.copied { color: var(--pink); }
@@ -338,7 +342,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       border-left: 2px solid var(--amber); line-height: 1.35; padding: 0.1rem 0.6rem;
     }
     .api-echo-line.tether .tx-head {
-      color: var(--amber); letter-spacing: 0.04em; font-size: 0.66rem;
+      color: var(--amber); letter-spacing: 0.04em; font-size: 0.82em;
       text-transform: lowercase;
     }
     .api-echo-line.tether .tx-code { color: var(--cyan); }
@@ -3756,6 +3760,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       <div class="qp-row diag-row" title="Tether echo: every command sent from the tether phone remote prints on stage as a 'tether transmission' line — what it did in plain words, plus the equivalent qualia.* code (copy-pasteable into Strudel or the JS console; click a line to copy). Lets the audience see what the phone is doing. Independent of api echo. Also: qualia.tetherEcho(true).">
         <span class="diag-label">tether echo</span>
         <button class="qp-toggle" id="btn-tether-echo" aria-pressed="false">off</button>
+      </div>
+      <div class="qp-row diag-row" title="Keep tether transmissions on screen in zen mode (the rest of the chrome, training lines included, still hides). Needs tether echo on. Also: qualia.tetherEchoZen(true).">
+        <span class="diag-label">tether echo in zen</span>
+        <button class="qp-toggle" id="btn-tether-echo-zen" aria-pressed="false">off</button>
       </div>
       <div class="qp-section-tag">advanced</div>
       <div class="qp-row diag-row" title="Lost a panel? Moving between displays can strand a dragged panel off-screen. This snaps every floating panel — strudel, seq, vox, rig, mixer, deck — back to its default position and size (settings are untouched).">

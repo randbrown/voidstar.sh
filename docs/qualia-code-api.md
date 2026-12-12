@@ -694,6 +694,7 @@ qualia.fullscreen(true)
 qualia.theme("phosphor")           // qualia.themes() lists; cycleTheme(±1)
 qualia.echo(true)                  // training mode: UI actions echo their API call
 qualia.tetherEcho(true)            // tether remote commands print on stage + their code
+qualia.tetherEchoZen(true)         // …and keep them on screen in zen mode
 
 qualia.fadeOut(20)                 // slow close: ALL audio buses + stage → black over 20 s
 qualia.fadeIn(30)                  // slow open back to full (recordings fade too)
@@ -1039,6 +1040,8 @@ toggles, `mixer.*`) all still exist unchanged.
   Independent of training mode; with training mode off, transmissions clear
   after ~20 s of quiet. Commands with no code equivalent (tuner, camera
   step, rec-delay, drum taps, set-clock reset) show the headline only.
+  `qualia.tetherEchoZen(true)` (diag card **tether echo in zen**) keeps
+  transmissions on screen through zen mode; training lines still hide.
 - **hover ids**: every param label and fx-dropdown option shows its
   programmatic id (and the call that drives it) in its hover tooltip;
   `qualia.quales()`, `qualia.params()`, `qualia.preset()` and
