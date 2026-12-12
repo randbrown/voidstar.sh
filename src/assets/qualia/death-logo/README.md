@@ -23,6 +23,10 @@ with normals, about 2 units wide, centred on the origin, +Y up, front facing +Z.
 Plain glTF only, no Draco or meshopt. Run `npm run check` afterwards: it parses
 every model here.
 
+Starting from 2D art (light strokes on dark)? `scripts/death-logo-relief.py`
+turns an image into a rounded relief GLB at a given triangle budget; its
+docstring has the full recipe. That's how `void` was made.
+
 ## voidstar
 
 The extreme death-metal VOIDSTAR logo. Made by the art pipeline (Dec 2026): the
@@ -33,3 +37,11 @@ triangles (live) and 420k (detail). It is a relief about 0.44 deep, not a
 free-standing sculpture. The three electron halos are baked into the geometry.
 The source GLBs and the pipeline scripts aren't committed here; rerun them from
 the art package to regenerate.
+
+## void
+
+The wide `void*` death-metal logo, from the first concept art (Dec 2026). Made
+with `scripts/death-logo-relief.py` (live: width 640, 100k triangles; detail:
+width 1024, 400k triangles), so it carries the depth layering from the first
+prototype: lettering and orbit loops forward, spikes back, gentle bulge. About
+2.4 × 1.8 units and 0.5 deep. Orbs are baked in; `void.json` places their halos.
