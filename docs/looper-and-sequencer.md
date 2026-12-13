@@ -64,9 +64,21 @@ channel toggle is an *input*-routing mode only (mono = sum a single-input instru
 stereo = pass L/R, ch 1/ch 2 = take one input of a stereo interface so e.g. the rig uses input 1
 while the vox mic takes input 2 of the same 2-in device). Playback:
 per-track channel (gain + optional stretch node) + transient voice (looping `BufferSource` for
-varispeed, or stretch node for fit + preserve-pitch) → loop master → rig master → limiter →
-destination, with the analyser adopted into `audio.js` as `'looper'`. Sync uses only **relative**
+varispeed, or stretch node for fit + preserve-pitch) → loop master → loop limiter → rig master →
+rig limiter → destination, with the analyser (post loop limiter) adopted into `audio.js` as `'looper'`. Sync uses only **relative**
 durations `(boundary − pos)/cps`, so it's portable across the two AudioContexts.
+
+**Auto level** (`looper-level.js`, the `auto lvl` prop, on by default; checked by
+`scripts/check-qualia-looper-level.mjs`). Every take is its own track summing on the loop bus, so
+a stack grows ~√N in RMS (up to N× for parts in time with each other). With auto level on, the
+loop master carries an extra trim of `1/N^0.35` over the N *audible* voices (playing, unmuted,
+fader up) — gentler than the freeze stack's `1/√N`, so 4 layers net ≈ +1.8 dB instead of +6 dB
+and a new part still adds lift. The trim glides over 250 ms and, for a take queued on a
+boundary, waits until it actually enters. Behind it the loop bus has its **own** lookahead
+limiter at −4 dBFS (1.5 ms lookahead, pre-compensated in `effLoopStartFrame` so loops stay on
+the grid), so a coherent pile-up is caught there instead of driving the shared rig limiter and
+ducking the live instrument. Off = trim 1 and the loop limiter goes transparent (its delay stays,
+so timing never shifts).
 
 **Phrase lock + lock watchdog** (`looper-lock.js`, pure math, checked by
 `scripts/check-qualia-looper-lock.mjs`). Every synced take stores `anchorCycle` — the Strudel cycle
