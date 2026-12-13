@@ -314,6 +314,15 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       transition: opacity 1.2s ease;
     }
     #api-echo.idle { opacity: 0.35; }
+    /* The rec pill (#rec-toast) shares this bottom-center slot — while it's
+       up, lift the strip clear of it so the pill never covers a line. The
+       classes come off when the pill hides, so this tracks it exactly. */
+    body:has(#rec-toast.rec-active) #api-echo {
+      bottom: calc(max(0.6rem, env(safe-area-inset-bottom)) + var(--tabs-h, 0px) + 2.4rem);
+    }
+    body:has(#rec-toast.rec-ready) #api-echo {
+      bottom: calc(max(0.6rem, env(safe-area-inset-bottom)) + var(--tabs-h, 0px) + 3.6rem);
+    }
     #api-echo.zen { display: none !important; }
     /* "tether echo in zen": the strip survives zen, showing only tether
        transmissions (training lines stay hidden with the rest of the chrome). */
@@ -321,16 +330,16 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     #api-echo.zen.zen-tether .api-echo-line:not(.tether) { display: none; }
     .api-echo-line {
       pointer-events: auto; cursor: pointer;
-      font-family: var(--font-mono); font-size: 0.95rem; line-height: 1.5;
+      font-family: var(--font-mono); font-size: 1.2rem; line-height: 1.5;
       color: var(--cyan); background: rgba(0, 0, 0, 0.55);
       border: 1px solid transparent; border-radius: 4px; padding: 0 0.5rem;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       max-width: 92vw;
     }
-    .api-echo-line:not(:last-child) { opacity: 0.45; font-size: 0.82rem; }
+    .api-echo-line:not(:last-child) { opacity: 0.45; font-size: 1rem; }
     /* A burst (live-coding mode's enter/exit) is one block of calls: keep
        every line readable instead of dimming all but the newest. */
-    #api-echo.burst .api-echo-line { opacity: 1; font-size: 0.95rem; }
+    #api-echo.burst .api-echo-line { opacity: 1; font-size: 1.2rem; }
     #api-echo.burst .api-echo-line.note { color: var(--muted); }
     .api-echo-line:hover { border-color: var(--border); }
     .api-echo-line.copied { color: var(--pink); }
