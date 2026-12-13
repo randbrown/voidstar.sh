@@ -21,7 +21,8 @@
 // hard-crash the page.
 
 import { createTransport } from './entangle-transport-cf.js';
-import { SYNC_APP_ID, ST, readControlFromHash } from './sync-protocol.js';
+import { SYNC_APP_ID, ST, CONTROLLER_PATH, readControlFromHash, compareBuilds } from './sync-protocol.js';
+import { BUILD, buildLabel } from './build-stamp.js';
 import { redshiftColor } from './chron.js';
 
 const SLIDER_DEBOUNCE_MS = 40;
@@ -170,24 +171,45 @@ export async function initTetherClient(root) {
   updateBtn.textContent = '↻ update ready';
   updateBtn.title = 'a newer tether is available — tap to reload';
   updateBtn.hidden = true;
-  updateBtn.addEventListener('click', () => { buzz(); location.reload(); });
+  updateBtn.addEventListener('click', () => { buzz(); reloadFresh(); });
   document.body.appendChild(updateBtn);
-  navigator.serviceWorker?.addEventListener?.('message', (e) => {
-    if (e.data?.type !== 'voidstar-shell-stale') return;
-    // One automatic reload per minute at most: if the network is so slow the
-    // reload lands on the cached shell again, fall back to the chip rather
-    // than bouncing.
-    const RELOAD_KEY = 'voidstar.tether.staleReloadAt';
+  // Reload past every cache layer: drop this page's entries from the SW's
+  // versioned shell caches first, so the navigation can't be answered with the
+  // same stale copy (with no cached copy, sw.js waits on the network).
+  async function reloadFresh(url) {
+    try {
+      const names = (await caches.keys()).filter((n) => n.startsWith('voidstar-v'));
+      await Promise.all(names.map(async (n) => {
+        const c = await caches.open(n);
+        for (const k of await c.keys()) {
+          if (new URL(k.url).pathname.replace(/\/$/, '') === CONTROLLER_PATH) await c.delete(k);
+        }
+      }));
+    } catch {}
+    if (url) location.replace(url); else location.reload();
+  }
+  // One automatic reload per minute at most: if the network is so slow the
+  // reload lands on a stale page again, fall back to the chip rather than
+  // bouncing.
+  const RELOAD_KEY = 'voidstar.tether.staleReloadAt';
+  function tryAutoReload(url) {
     let last = 0;
     try { last = +sessionStorage.getItem(RELOAD_KEY) || 0; } catch {}
+    if (Date.now() - last <= 60000) return false;
+    try { sessionStorage.setItem(RELOAD_KEY, String(Date.now())); } catch {}
+    reloadFresh(url);
+    return true;
+  }
+  navigator.serviceWorker?.addEventListener?.('message', (e) => {
+    if (e.data?.type !== 'voidstar-shell-stale') return;
     const early = !linked || performance.now() - bootAt < STALE_AUTO_RELOAD_MS;
-    if (early && Date.now() - last > 60000) {
-      try { sessionStorage.setItem(RELOAD_KEY, String(Date.now())); } catch {}
-      location.reload();
-    } else {
-      updateBtn.hidden = false;
-    }
+    if (!(early && tryAutoReload())) updateBtn.hidden = false;
   });
+
+  // Build stamp in the footer, so "which version is this phone on?" is
+  // answerable at a glance.
+  const buildEl = root.querySelector('[data-build]');
+  if (buildEl) buildEl.textContent = `build ${buildLabel()}`;
 
   if (!room || !key) {
     setStatus('livecoding station transceiver (unlinked)', 'err');
@@ -208,7 +230,7 @@ export async function initTetherClient(root) {
 
   // ── Connection / auth handshake ───────────────────────────────────────────
   let welcomed = false, denied = false;
-  const hello = () => { if (denied) return; try { transport.send(ST.CHELLO, { k: key }); } catch {} };
+  const hello = () => { if (denied) return; try { transport.send(ST.CHELLO, { k: key, b: BUILD }); } catch {} };
   const connectTimer = setTimeout(() => {
     if (!welcomed && !denied) {
       setStatus('livecoding station transceiver (no leader)', 'err');
@@ -221,15 +243,44 @@ export async function initTetherClient(root) {
   transport.onLeave(() => { if (welcomed) setStatus('livecoding station transceiver (link lost)', 'err'); });
   hello();
 
+  // ── Version check against the rig ─────────────────────────────────────────
+  // The rig sends its build stamp with every welcome. Older than the rig means
+  // this phone is on a stale page (cached shell, an old tab, or a Cloudflare
+  // preview URL frozen at some old commit) — exactly how the boost pads and
+  // set clock went missing. Reload onto the rig's own origin when that
+  // differs (a preview URL never gets newer), else reload past the caches.
+  // Newer than the rig just means the rig tab predates a deploy: say so.
+  let buildNote = '';
+  function checkRigBuild(m) {
+    const cmp = compareBuilds(BUILD, m.build);
+    if (cmp === 'older') {
+      const rigOrigin = typeof m.origin === 'string' && /^https:\/\/[^/]+$/.test(m.origin) ? m.origin : null;
+      const url = rigOrigin && rigOrigin !== location.origin
+        ? `${rigOrigin}${CONTROLLER_PATH}#r=${encodeURIComponent(room)}&k=${encodeURIComponent(key)}`
+        : null;
+      if (tryAutoReload(url)) { setStatus('livecoding station transceiver (updating…)'); return; }
+      updateBtn.hidden = false;
+      buildNote = `this tether (${buildLabel()}) is older than the rig (${buildLabel(m.build)}) — tap ↻ update, or rescan the QR from the rig’s ⌁ sync panel`;
+    } else if (cmp === 'newer') {
+      buildNote = `the rig is on an older build (${buildLabel(m.build)}) — reload qualia on the rig to match`;
+    } else {
+      buildNote = '';
+    }
+    if (welcomed) renderBody();
+  }
+
   transport.on(ST.CWELC, (m) => {
     if (!m || typeof m !== 'object') return;
     if (!m.ok) {
       denied = true;
       clearTimeout(connectTimer);
       setStatus('livecoding station transceiver (link denied)', 'err');
-      setHint('control token rejected — grab a fresh tether QR from the rig’s ⌁ sync panel');
+      setHint(m.why === 'stale'
+        ? 'this tether is out of date for the rig — grab a fresh tether QR from the rig’s ⌁ sync panel'
+        : 'control token rejected — grab a fresh tether QR from the rig’s ⌁ sync panel');
       return;
     }
+    checkRigBuild(m);
     if (!welcomed) {
       welcomed = true;
       linked = true;
@@ -447,6 +498,7 @@ export async function initTetherClient(root) {
   function renderBody() {
     if (!bodyEl) return;
     bodyEl.innerHTML = '';
+    if (buildNote) bodyEl.append(el('div', 'sp-note sp-build-note', buildNote));
 
     if (tab === 'rig') {
       bodyEl.append(

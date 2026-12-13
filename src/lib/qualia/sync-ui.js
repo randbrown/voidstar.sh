@@ -167,6 +167,7 @@ export function initSyncUI(deps) {
     const set = (sel, txt) => { const el = q(sel); if (el) el.textContent = txt; };
     set('[data-qs-peers]', s.role === 'leader'
       ? `${s.followers} follower${s.followers === 1 ? '' : 's'} · ${s.controllers} controller${s.controllers === 1 ? '' : 's'}`
+        + (s.staleControllers ? ` · ${s.staleControllers} out-of-date tether refused — rescan the QR` : '')
       : `${s.peers ? 'leader connected' : 'looking for the leader…'}`);
     set('[data-qs-offset]', fmtMs(s.offsetMs));
     set('[data-qs-rtt]', s.rttMs == null ? '—' : `${s.rttMs.toFixed(0)} ms`);
