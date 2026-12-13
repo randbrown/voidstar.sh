@@ -3,6 +3,7 @@
 
 import { EditorState, Plugin, PluginKey, TextSelection } from 'prosemirror-state';
 import { EditorView, Decoration, DecorationSet } from 'prosemirror-view';
+import { ReplaceStep } from 'prosemirror-transform';
 import { keymap } from 'prosemirror-keymap';
 import { history, undo, redo, undoDepth, redoDepth } from 'prosemirror-history';
 import {
@@ -243,6 +244,43 @@ function fileCapturePlugin(onFiles) {
   });
 }
 
+// Put the caret at the END of multi-paragraph text committed by a keyboard.
+//
+// Android keyboards (Gboard's clipboard strip, voice typing, suggestion
+// chips) don't fire a paste event — they commit the text through the IME, so
+// ProseMirror learns about it by re-parsing the mutated DOM. When that text
+// contains line breaks the parser splits it into paragraphs, but the caret it
+// reads back was counted in characters: each "\n" is one character yet a
+// paragraph boundary is two doc positions, so the caret lands one position
+// short per line break — inside the last word/URL, further back the more
+// lines were pasted. Typing then garbles the note. A real paste (meta
+// `paste`), drop, undo/redo and programmatic edits are left alone; only a
+// single text-bearing, multi-block insertion whose collapsed caret fell
+// short of the inserted range's end is corrected.
+function multiBlockInputCaretPlugin() {
+  return new Plugin({
+    appendTransaction(trs, _old, state) {
+      if (trs.length !== 1) return null;
+      const tr = trs[0];
+      if (!tr.docChanged || tr.steps.length !== 1) return null;
+      if (tr.getMeta('paste') || tr.getMeta('uiEvent') || tr.getMeta('history$')
+        || tr.getMeta('addToHistory') === false) return null;
+      const step = tr.steps[0];
+      if (!(step instanceof ReplaceStep)) return null;
+      const { slice } = step;
+      if (!slice.openStart || slice.content.childCount < 2) return null;
+      if (!slice.content.textBetween(0, slice.content.size, '', '')) return null; // a bare Enter
+      const end = step.from + slice.size;
+      const sel = state.selection;
+      if (!sel.empty || sel.head <= step.from || sel.head >= end) return null;
+      if (end > state.doc.content.size) return null;
+      const $end = state.doc.resolve(end);
+      if (!$end.parent.isTextblock) return null;
+      return state.tr.setSelection(TextSelection.create(state.doc, end)).scrollIntoView();
+    },
+  });
+}
+
 // Create an editor bound to `mount`. Returns { view, getMarkdown, insertImage,
 // insertText, insertRun, caretContext, destroy }. `onChange` fires on every doc change (caller
 // debounces the actual save); `onFiles(files, view)` receives pasted/dropped
@@ -259,6 +297,7 @@ export function createEditor(mount, { markdown = '', onChange, onFiles, onWikiLi
       placeholderPlugin(placeholder),
       searchHighlightPlugin(),
       fileCapturePlugin((files, view) => onFiles?.(files, view)),
+      multiBlockInputCaretPlugin(),
     ],
   });
 
