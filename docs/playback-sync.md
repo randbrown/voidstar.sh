@@ -161,6 +161,26 @@ installed app). Note the qualia PWA's scope is `/qualia`, so tether can never op
 *inside* that install — its own app is the intended path. Old installs and QRs pointing
 at `/lab/spooky` land on a client-side redirect that carries the URL fragment across.
 
+**Version check (rig ⇄ tether).** A phone can end up on an old copy of `/lab/tether` (the
+service worker's cached shell after a slow launch, an old browser tab, or a Cloudflare
+preview URL frozen at some old commit). It still connects and drives the rig, just with
+the pads added since missing (the boosts, octave and set clock went missing this way). So both bundles carry a build stamp
+(`src/lib/qualia/build-stamp.js`: short git commit + commit time, injected as
+`__VOIDSTAR_BUNDLE__` by Vite `define` in `astro.config.mjs`). The tether sends it as `b`
+in `chello`, the leader answers `cwelc` with its own `build` + `origin`, and
+`compareBuilds()` (sync-protocol.js) decides:
+- **tether older** → reload past the caches (its `/lab/tether` entries are dropped from the
+  `voidstar-v*` shell caches first), onto the rig's origin when that differs. At most one
+  automatic reload a minute; after that an **↻ update ready** chip and a note in the pad.
+- **tether newer** → a note to reload qualia on the rig.
+- A `chello` with **no** stamp comes from a tether that predates the check. The leader refuses it
+  (`cwelc {ok:false, why:'stale'}`), so that old page shows its "grab a fresh tether QR" screen,
+  and the ⌁ sync panel counts it as an out-of-date tether.
+
+The footer shows the tether's build. The service worker also posts `voidstar-shell-stale`
+when a cached navigation turns out to differ from the network copy (sw.js v19); tether
+handles it the same way.
+
 ---
 
 ## A/V feed (one rig renders the combined show)
