@@ -12,7 +12,7 @@
 //
 // Multi-track: a list of loop tracks, ONE armed at a time. Recording targets
 // the armed track (replace). Each track has its own cycles (grid), length,
-// stretch (÷2/×2), volume, and mute, mixed independently into one summed
+// stretch (÷2/×2), volume, pan, and mute, mixed independently into one summed
 // 'looper' output adopted into audio.js (so the mix feeds reactivity AND the
 // recordable screen-recording bus). Capture/playback live in looper-audio.js
 // (multi-voice); each row's waveform canvas lives in looper-render.js.
@@ -413,6 +413,29 @@ function volSlider(value, onInput, title, def) {
   return sl;
 }
 
+// Per-track pan: −1 … +1, detent at centre so a drag can land on 0 without
+// a double-click. Shares the volume fader's look (panel-gain-slider).
+const clampPan = (v) => Math.max(-1, Math.min(1, Number(v) || 0));
+function panTitle(p) {
+  const v = Math.round(clampPan(p) * 100);
+  const where = v === 0 ? 'C' : (v < 0 ? `L${-v}` : `R${v}`);
+  return `Track pan: ${where} (double-click to centre)`;
+}
+function panSlider(value, onInput) {
+  const sl = document.createElement('input');
+  sl.type = 'range'; sl.min = '-1'; sl.max = '1'; sl.step = '0.01';
+  sl.setAttribute('value', '0');                    // double-click resets to centre
+  sl.value = String(clampPan(value));
+  sl.className = 'panel-gain-slider looper-pan-slider';
+  sl.title = panTitle(value);
+  sl.addEventListener('input', () => {
+    let v = parseFloat(sl.value);
+    if (Math.abs(v) < 0.04) { v = 0; sl.value = '0'; }
+    onInput(v);
+  });
+  return sl;
+}
+
 export function createLooper({ audio, syncStrudel } = {}) {
   const panel       = document.getElementById('looper-panel');
   const propsEl     = document.getElementById('looper-props');
@@ -590,7 +613,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
 
   // Per-track renderers + DOM handles, keyed by track id.
   const renderers = new Map();      // id -> renderer
-  const rowEls = new Map();         // id -> { row, canvas, gridIn, lengthIn, half, dbl, volSl, muteBtn, armBtn, ppBtn }
+  const rowEls = new Map();         // id -> { row, canvas, gridIn, lengthIn, half, dbl, volSl, panSl, muteBtn, armBtn, ppBtn }
   let _addWrap = null;              // the "+ track" container
   let inputVolSl = null, inputMuteBtn = null, syncStatusEl = null;
   let _orderSeq = 0;                // stable per-track order (persisted, append-only)
@@ -609,6 +632,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       length: null,                                 // cycles the take occupies
       fitMode: prev ? prev.fitMode : 'once',        // once | tile | fit (how the take fills the bar)
       volume: 0.5,                                  // Ditto-centre default
+      pan: 0,                                       // −1 left … 0 centre … +1 right
       muted: false,
       preservePitch: false,                         // varispeed by default (only used in "fit")
       code: null,                                   // name given by Strudel's track('name', …), else null
@@ -668,7 +692,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       sampleRate: t.sampleRate, regionFrames: t.regionFrames, contentFrames: t.contentFrames,
       loopStartBase: t.loopStartBase, naturalSeconds: t.naturalSeconds,
       recordedCycles: t.recordedCycles, anchorCycle: t.anchorCycle ?? null,
-      grid: t.grid, length: t.length, fitMode: t.fitMode, volume: t.volume, muted: t.muted, preservePitch: t.preservePitch,
+      grid: t.grid, length: t.length, fitMode: t.fitMode, volume: t.volume, pan: t.pan, muted: t.muted, preservePitch: t.preservePitch,
       code: t.code || null, codeSig: t.codeSig || null,
     };
   }
@@ -727,6 +751,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
         // the new natural-rate "once".
         fitMode: r.fitMode || ((r.recordedCycles && r.length && r.length !== r.recordedCycles) ? 'fit' : 'once'),
         volume: clamp01(r.volume == null ? 0.5 : r.volume),
+        pan: clampPan(r.pan),
         muted: !!r.muted,
         preservePitch: !!r.preservePitch,
         code: typeof r.code === 'string' && r.code ? r.code : null,
@@ -1356,6 +1381,15 @@ export function createLooper({ audio, syncStrudel } = {}) {
     looperAudio.setTrackVolume(id, t.volume);
     persistSoon(id);
   }
+  function setTrackPan(id, v) {
+    const t = getTrack(id);
+    if (!t) return;
+    t.pan = clampPan(v);
+    looperAudio.setTrackPan(id, t.pan);
+    const sl = rowEls.get(id)?.panSl;
+    if (sl) sl.title = panTitle(t.pan);
+    persistSoon(id);
+  }
   function setTrackMuted(id, on) {
     const t = getTrack(id);
     if (!t) return;
@@ -1897,6 +1931,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     const r3 = document.createElement('div');
     r3.className = 'looper-track-row';
     const volSl = volSlider(track.volume, (v) => setTrackVolume(track.id, v), 'Track playback volume (double-click to reset)', 0.5);
+    const panSl = panSlider(track.pan, (v) => setTrackPan(track.id, v));
     const fillBtn = document.createElement('button');
     fillBtn.type = 'button'; fillBtn.className = 'ctrl-btn looper-fill';
     fillBtn.addEventListener('click', () => cycleTrackFitMode(track.id));
@@ -1905,6 +1940,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     ppBtn.addEventListener('click', () => setTrackPreserve(track.id, !track.preservePitch));
     const rateEl = document.createElement('span'); rateEl.className = 'looper-track-rate';
     r3.append(mk('vol', volSl),
+              mk('pan', panSl, 'Pan this track left / right in the loop mix (double-click to centre). Takes are stereo, so this is a balance: hard left fades the right side out.'),
               mk('fill', fillBtn, 'How the take fills the bar (click to cycle): "once" plays it once at natural pitch then rests; "tile" repeats it (trailing silence trimmed) at natural pitch; "fit" time-stretches it to the length (this is where the pitch vari/keep choice applies).'),
               mk('pitch', ppBtn, 'Only used in "fit": "vari" = varispeed (pitch follows speed); "keep" = pitch-preserving time-stretch (Signalsmith).'),
               mk('speed', rateEl, 'Playback speed vs the recorded take. 1.00× plays at its natural length (once/tile). In "fit" + "vari", anything off 1.00× is pitch-shifted by the shown semitones; "keep" stretches without pitch shift.'));
@@ -1924,7 +1960,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       getRecordView: () => (recording && model.armedTrackId === track.id) ? looperAudio.getLiveView() : { recording: false },
     });
     renderers.set(track.id, renderer);
-    rowEls.set(track.id, { row, canvas, gridIn, lengthIn, half, dbl, volSl, muteBtn, armBtn, ppBtn, fillBtn, rateEl });
+    rowEls.set(track.id, { row, canvas, gridIn, lengthIn, half, dbl, volSl, panSl, muteBtn, armBtn, ppBtn, fillBtn, rateEl });
 
     return row;
   }
@@ -3943,7 +3979,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
           meta: {
             order: r.order, regionFrames: r.regionFrames, contentFrames: r.contentFrames, loopStartBase: r.loopStartBase,
             naturalSeconds: r.naturalSeconds, recordedCycles: r.recordedCycles, anchorCycle: r.anchorCycle ?? null,
-            grid: r.grid, length: r.length, fitMode: r.fitMode, volume: r.volume, muted: r.muted, preservePitch: r.preservePitch,
+            grid: r.grid, length: r.length, fitMode: r.fitMode, volume: r.volume, pan: r.pan ?? 0, muted: r.muted, preservePitch: r.preservePitch,
             code: r.code || null, codeSig: r.codeSig || null,
           },
         });
@@ -3989,7 +4025,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
             pcm: l.channels, sampleRate: l.sampleRate || 48000,
             regionFrames: m.regionFrames, contentFrames: m.contentFrames, loopStartBase: m.loopStartBase,
             naturalSeconds: m.naturalSeconds, recordedCycles: m.recordedCycles, anchorCycle: m.anchorCycle ?? null,
-            grid: m.grid, length: m.length, fitMode: m.fitMode, volume: m.volume, muted: m.muted, preservePitch: m.preservePitch,
+            grid: m.grid, length: m.length, fitMode: m.fitMode, volume: m.volume, pan: m.pan ?? 0, muted: m.muted, preservePitch: m.preservePitch,
             code: m.code || null, codeSig: m.codeSig || null,
           });
         }
@@ -5170,6 +5206,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     el.muteBtn.title = track.muted ? 'Unmute this track' : 'Mute this track (keeps looping in time)';
     el.gridIn.value = String(track.grid);
     if (el.volSl) el.volSl.value = String(track.volume);
+    if (el.panSl) { el.panSl.value = String(track.pan || 0); el.panSl.title = panTitle(track.pan); }
     const mode = track.fitMode || 'once';
     if (el.fillBtn) {
       el.fillBtn.textContent = mode;
