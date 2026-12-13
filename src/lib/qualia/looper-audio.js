@@ -174,7 +174,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   let liveTotalFrames = 0;
 
   // ── playback graph (multi-voice) ──
-  //   each track:  bufferSource | stretchNode → chan.gain (vol × mute) → loopMaster (master × mute)
+  //   each track:  bufferSource | stretchNode → chan.gain (vol × mute) → chan.pan → loopMaster (master × mute)
   //   loopMaster → destination + analyser('looper')
   // Only recorded loops run through the looper. Live-input monitoring +
   // recording are a page-level concern (the audio.js 'mic' input channel), so
@@ -186,7 +186,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   // node isn't re-created on every re-lock. A VOICE (voices) is the transient
   // playback: the live bufferSource (varispeed) or the active stretch schedule.
   let loopMaster = null, analyser = null;
-  const chans = new Map();          // trackId -> { gain, stretch, vol, muted, mod, modMuted }
+  const chans = new Map();          // trackId -> { gain, panner, stretch, vol, pan, muted, mod, modMuted }
   const _pendingMods = new Map();   // trackId -> { gain, mute } set before the loop bus existed
   const voices = new Map();         // trackId -> { kind: 'buffer'|'stretch', source?, playStartAbs, playLoopDur }
   let _muted = false;               // header master mute (all loops)
@@ -1550,15 +1550,20 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     return { when: now + aheadSec, phase, cps: info.cps };
   }
 
-  // The persistent output channel for a track (gain → loopMaster), created on
-  // demand and reused across play/stop. Volume + mute live here.
+  // The persistent output channel for a track (gain → panner → loopMaster),
+  // created on demand and reused across play/stop. Volume, mute + pan live here.
+  // Takes are stereo, so StereoPanner acts as a balance control (pan ±1 fades
+  // the opposite side out) rather than collapsing the image to mono.
   function ensureChan(id) {
     let c = chans.get(id);
     if (!c) {
       const gain = ctx.createGain();
       gain.gain.value = 1;
-      gain.connect(loopMaster);
-      c = { gain, stretch: null, vol: 0.5, muted: false, mod: 1, modMuted: false };
+      let panner = null;
+      try { panner = ctx.createStereoPanner(); panner.pan.value = 0; } catch {}
+      if (panner) { gain.connect(panner); panner.connect(loopMaster); }
+      else gain.connect(loopMaster);
+      c = { gain, panner, stretch: null, vol: 0.5, pan: 0, muted: false, mod: 1, modMuted: false };
       chans.set(id, c);
     }
     return c;
@@ -1667,6 +1672,8 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (pm) { _pendingMods.delete(track.id); c.mod = Math.max(0, Math.min(2, Number.isFinite(+pm.gain) ? +pm.gain : 1)); c.modMuted = !!pm.mute; }
     c.vol = clamp01(track.volume == null ? 0.5 : track.volume);
     c.muted = !!track.muted;
+    c.pan = clampPan(track.pan);
+    if (c.panner) { try { c.panner.pan.cancelScheduledValues(0); c.panner.pan.value = c.pan; } catch {} }
     try { c.gain.gain.cancelScheduledValues(0); } catch {}   // a hand-over fade may still be scheduled
     c.gain.gain.value = chanLevel(c);
     const sr = track.sampleRate;
@@ -1852,6 +1859,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       try { c.stretch?.stop?.(); } catch {}
       try { c.stretch?.disconnect?.(); } catch {}
       try { c.gain.disconnect(); } catch {}
+      try { c.panner?.disconnect(); } catch {}
       chans.delete(id);
     }
   }
@@ -1877,6 +1885,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   }
 
   const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+  const clampPan = (v) => Math.max(-1, Math.min(1, Number(v) || 0));
   // Header master (all loops) — volume + mute on loopMaster.
   function setMuted(on) { _muted = !!on; if (loopMaster) ramp(loopMaster.gain, _muted ? 0 : _master); }
   function setMaster(v)  { _master = clamp01(v); if (loopMaster && !_muted) ramp(loopMaster.gain, _master); }
@@ -1895,6 +1904,14 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (!c) return;
     c.muted = !!on;
     ramp(c.gain.gain, chanLevel(c));
+  }
+  // Per-track pan, −1 (left) … 0 (centre) … +1 (right). Same no-channel-yet
+  // rule as volume: playVoice applies the model's value on next play.
+  function setTrackPan(id, v) {
+    const c = chans.get(id);
+    if (!c) return;
+    c.pan = clampPan(v);
+    if (c.panner) ramp(c.panner.pan, c.pan);
   }
   // Code-side gain multiplier (0..2) + mute for one track. Works before the
   // track has ever played (the channel is created on demand).
@@ -2083,7 +2100,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     getOutputAnalyser: () => outputAnalyser,
     playVoice, stopVoice, stopVoiceIn, stopAll, removeTrack, removeAll,
     setMuted, setMaster,
-    setTrackVolume, setTrackMuted, setTrackMod,
+    setTrackVolume, setTrackPan, setTrackMuted, setTrackMod,
     getOffsetFrames: (track) => effLoopStartFrame(track),
     setOffsetMs, getOffsetMs,
     makeBuffer,
