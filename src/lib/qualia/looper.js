@@ -47,6 +47,7 @@ const SYNC_KEY       = `${NS}.sync`;
 const GRID_KEY       = `${NS}.grid`;       // default "cycles" (grid) for new tracks
 const OFFSET_KEY     = `${NS}.offsetMs`;
 const IMMEDIATE_KEY  = `${NS}.immediate`;  // "start now" (drop in mid-cycle) vs wait for boundary
+const AUTOLEVEL_KEY  = `${NS}.autoLevel`;  // loop-bus auto trim + limiter (default '1')
 const RECNEW_KEY     = `${NS}.recordNewTrack`; // record lands in a fresh track (default '1') vs replaces the armed take
 const RETRO_KEY      = `${NS}.retroCycles`;// cycles the retro "grab" captures
 const BUFFER_KEY     = `${NS}.buffer`;     // keep the live lookback buffer filling
@@ -533,6 +534,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   const model = {
     syncStrudel: lsGet(SYNC_KEY, '1') !== '0',
     immediate: lsGet(IMMEDIATE_KEY, '0') === '1',   // "start now" vs wait for boundary
+    autoLevel: lsGet(AUTOLEVEL_KEY, '1') !== '0',   // loop-bus auto trim + limiter (looper-level.js)
     recordNewTrack: lsGet(RECNEW_KEY, '1') !== '0', // record lands in a fresh track (default) vs replaces the armed take
     cps: 0.5,                       // used when sync is off / Strudel idle
     offsetMs: (() => { const v = parseInt(lsGet(OFFSET_KEY, '0'), 10); return Number.isFinite(v) ? Math.max(-200, Math.min(500, v)) : 0; })(),
@@ -601,6 +603,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // Freeze pad settings — persisted; applied before any freeze can start.
   try { looperAudio.setFreezeConfig(JSON.parse(lsGet(FREEZE_KEY, 'null')) || {}); } catch {}
   looperAudio.setMaster(model.master);
+  looperAudio.setAutoLevel(model.autoLevel);
   looperAudio.setOffsetMs(model.offsetMs);
   if (model.rigLevel > 1) model.rigLimiter = true;   // boosted ⇒ limiter forced on (see setRigLevel)
   looperAudio.primeRig(model.rigLevel, model.rigMuted);             // rig master output level + mute
@@ -1601,6 +1604,15 @@ export function createLooper({ audio, syncStrudel } = {}) {
     notifyMix();
   }
   function setMuted(on) { _muted = !!on; looperAudio.setMuted(_muted); refreshMuteBtn(); refreshLooperBtn(); notifyMix(); }
+  // Auto level — trims the loop bus as layers stack + its own limiter, so a deep
+  // stack doesn't need the master pulled down (see looper-level.js).
+  let autoLevelCb = null;
+  function setAutoLevel(on) {
+    model.autoLevel = !!on;
+    looperAudio.setAutoLevel(model.autoLevel);
+    lsSet(AUTOLEVEL_KEY, model.autoLevel ? '1' : '0');
+    if (autoLevelCb) autoLevelCb.checked = model.autoLevel;
+  }
   function setMaster(v) {
     model.master = clamp01(v);
     looperAudio.setMaster(model.master);
@@ -1765,6 +1777,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       sync:        !!model.syncStrudel,
       immediate:   !!model.immediate,
       recordNewTrack: !!model.recordNewTrack,
+      autoLevel:   !!model.autoLevel,
       recDelaySec: model.recDelaySec,
       recCountIn:  !!model.recCountIn,
       recTransient: !!model.recTransient,
@@ -1803,6 +1816,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       model.recordNewTrack = cfg.recordNewTrack;
       lsSet(RECNEW_KEY, model.recordNewTrack ? '1' : '0');
     }
+    if (typeof cfg.autoLevel === 'boolean') setAutoLevel(cfg.autoLevel);
     if (typeof cfg.recDelaySec === 'number')   setRecDelay(cfg.recDelaySec);
     if (typeof cfg.recCountIn === 'boolean')   setRecCountIn(cfg.recCountIn);
     if (typeof cfg.recTransient === 'boolean') setRecTransient(cfg.recTransient);
@@ -2023,6 +2037,16 @@ export function createLooper({ audio, syncStrudel } = {}) {
     const recNewLabel = document.createElement('span'); recNewLabel.className = 'seq-prop-label'; recNewLabel.textContent = 'rec → new';
     recNewWrap.append(recNewCb, recNewLabel);
 
+    // "auto lvl" — loop-bus auto trim + limiter (on by default).
+    autoLevelCb = document.createElement('input');
+    autoLevelCb.type = 'checkbox'; autoLevelCb.checked = !!model.autoLevel;
+    autoLevelCb.addEventListener('change', () => setAutoLevel(autoLevelCb.checked));
+    const autoLevelWrap = document.createElement('label');
+    autoLevelWrap.className = 'seq-prop seq-prop-check';
+    autoLevelWrap.title = 'Auto level: as loops stack, gently trim the loop bus (1/N^0.35 over the audible tracks) and catch peaks on the loop bus\'s own limiter, so a deep stack stays level and never ducks the live instrument. Off = raw sum (the rig limiter still guards clipping).';
+    const autoLevelLabel = document.createElement('span'); autoLevelLabel.className = 'seq-prop-label'; autoLevelLabel.textContent = 'auto lvl';
+    autoLevelWrap.append(autoLevelCb, autoLevelLabel);
+
     propsEl.append(
       mk('cps', stepper(cpsIn, 'input'), 'Cycles per second when sync is off (Strudel\'s clock drives it when synced).'),
       mk('nudge ms', stepper(nudgeIn, 'change'), 'Slide all loops into the pocket. + pulls a late take earlier to compensate record latency.'),
@@ -2030,6 +2054,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       syncWrap,
       immWrap,
       recNewWrap,
+      autoLevelWrap,
     );
     refreshSyncStatus();
   }
