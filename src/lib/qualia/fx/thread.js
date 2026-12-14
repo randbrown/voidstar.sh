@@ -115,6 +115,7 @@ const FEAT      = 12;     // feature dims per token (what attention compares)
 const BASE_RATE = 9;      // tokens per second at speed 1
 const LN_PULSE  = Math.log(0.001);   // the host's onset pulses decay by 0.001 per second
 const ARC_MAX   = 224;    // live attention arcs
+const ARC_KEEP  = 160;    // …of which the oldest, past this many, are on their way out
 const ARC_SEG   = 18;     // capsules per arc
 const LAGS      = 64;     // loom columns: how far back one row can look
 const ROWS      = 48;     // loom rows on screen
@@ -122,7 +123,8 @@ const NV        = 8;      // void slots (chorus uses seven)
 const CHORUS    = 7;      // threads in the chorus
 const FAN_MAX   = 7;      // feelers at the pen (possible next steps)
 const FAN_PTS   = 8;
-const BR_MAX    = 40;     // fork: roads not taken, kept as ghosts
+const BR_MAX    = 96;     // fork: roads not taken, kept as ghosts
+const BR_KEEP   = 64;
 const BR_PTS    = 9;
 const CARRY_MAX = 224;    // tokens handed to the next context as its prompt
 const FORK_STEP = 0.016;  // fork: how far the pen walks per token (unit space)
@@ -575,9 +577,12 @@ export default {
     const vTx = new Float32Array(NV), vTy = new Float32Array(NV), vTr = new Float32Array(NV);
     const voidU = new Float32Array(NV * 4);
 
-    // Attention arcs: src slot → tgt slot, decaying.
+    // Attention arcs: src slot → tgt slot, decaying. (Every birth time here
+    // and below is a double. Rounded to a float32, half of them would land
+    // just after the frame that wrote them, and an age below zero reads as a
+    // mark left over from another clock.)
     const arcA = new Int16Array(ARC_MAX), arcB = new Int16Array(ARC_MAX);
-    const arcW = new Float32Array(ARC_MAX), arcT0 = new Float32Array(ARC_MAX);
+    const arcW = new Float32Array(ARC_MAX), arcT0 = new Float64Array(ARC_MAX);
     const arcKind = new Uint8Array(ARC_MAX), arcOn = new Uint8Array(ARC_MAX);
     let arcNext = 0;
 
@@ -591,15 +596,15 @@ export default {
     let sinceDecide = 0;
     const brX = new Float32Array(BR_MAX * BR_PTS), brY = new Float32Array(BR_MAX * BR_PTS);
     const brX0 = new Float32Array(BR_MAX), brY0 = new Float32Array(BR_MAX);
-    const brT0 = new Float32Array(BR_MAX), brA = new Float32Array(BR_MAX), brOn = new Uint8Array(BR_MAX);
+    const brT0 = new Float64Array(BR_MAX), brA = new Float32Array(BR_MAX), brOn = new Uint8Array(BR_MAX);
     let brNext = 0;
 
     // Transient pools: shock rings (kick), plucks (snare), glints (hat).
     const RING_N = 4, PLUCK_N = 4, GLINT_N = 20;
     const ringX = new Float32Array(RING_N), ringY = new Float32Array(RING_N);
-    const ringT0 = new Float32Array(RING_N).fill(-99), ringAmp = new Float32Array(RING_N);
-    const pluckT0 = new Float32Array(PLUCK_N).fill(-99), pluckAmp = new Float32Array(PLUCK_N);
-    const glintJ = new Int16Array(GLINT_N), glintT0 = new Float32Array(GLINT_N).fill(-99);
+    const ringT0 = new Float64Array(RING_N).fill(-99), ringAmp = new Float32Array(RING_N);
+    const pluckT0 = new Float64Array(PLUCK_N).fill(-99), pluckAmp = new Float32Array(PLUCK_N);
+    const glintJ = new Int16Array(GLINT_N), glintT0 = new Float64Array(GLINT_N).fill(-99);
     let ringNext = 0, pluckNext = 0, glintNext = 0;
 
     // Hearing.
@@ -664,7 +669,7 @@ export default {
       loomW: 1,                                    // the cloth's width at the fell
       // the context's clock
       stateT: 0, promptAcc: 0,
-      winHold: 0, winAge: 9,                       // how long a new window has been asked for / since one was last taken up
+      winHold: 9, winRun: 0,                       // how long the window asked for has stood still / is it one of a run of changes
       tokAcc: 0,                                   // fractional progress to the next token
       frac: 0, fracE: 0, surge: 0,
       morphT: 99, retieT: 99,                      // since the form last changed / since the joins were last re-tied
@@ -767,6 +772,16 @@ export default {
         k++;
       }
       carryN = k;
+    }
+
+    // Keep only the newest n of the tokens being carried over.
+    function trimCarry(n) {
+      const d = carryN - n;
+      if (d <= 0) return;
+      carFeat.copyWithin(0, d * FEAT, carryN * FEAT);
+      carLvl.copyWithin(0, d, carryN); carWarm.copyWithin(0, d, carryN); carBright.copyWithin(0, d, carryN);
+      carKick.copyWithin(0, d, carryN); carSnare.copyWithin(0, d, carryN); carHat.copyWithin(0, d, carryN);
+      carryN = n;
     }
 
     function beginContext() {
@@ -1055,7 +1070,7 @@ export default {
       }
     }
 
-    function readPose(pose, wantBody) {
+    function readPose(pose) {
       const dt = me.dt, time = me.now, poseR = me.poseR;
       const pk = Math.min(1, poseR);
       const ppl = (poseR > 0 && pose && pose.people && pose.people.length) ? pose.people : null;
@@ -1117,8 +1132,9 @@ export default {
         handPres[s] += (t - handPres[s]) * (1 - Math.exp(-dt * (t > handPres[s] ? 2.5 : 1.6)));
       }
 
-      // Body joints, only while the body form is (or is becoming) visible.
-      if (!wantBody) return;
+      // Body joints. These are followed whatever form is showing, so the
+      // figure the body form comes back to is whoever is in front of the
+      // camera now, not whoever was there when it was last on screen.
       if (person) {
         me.poseK = bodySeen ? 1 - Math.exp(-dt * 10) : 1; me.poseDt = dt;
         const sh = person.shoulders;
@@ -1538,6 +1554,9 @@ export default {
       // a packet runs along it from the remembered moment to the one
       // remembering. (On the loom the cloth shows the same thing, so the arcs
       // step back.)
+      // The pool is a ring, and a busy context comes round it before its
+      // arcs have faded. So the oldest in it step back as their turn nears:
+      // a crowded mind lets go of its oldest links, it doesn't drop them.
       const tau = 0.16 + me.mem * 1.3;
       const arcVis = (1 - 0.88 * wLoom) * (1 - 0.35 * wFork);
       for (let i = 0; i < ARC_MAX; i++) {
@@ -1547,7 +1566,10 @@ export default {
         const A = arcA[i], B = arcB[i];
         if (el < 0 || (el > 0.1 && env < 0.012)) { arcOn[i] = 0; continue; }
         if (A >= win || B >= win || !tOn[A] || !tOn[B]) { arcOn[i] = 0; continue; }
-        const al = arcW[i] * env * arcVis * Math.min(finA[A], 1) * Math.min(finA[B] * 1.5, 1);
+        let since = arcNext - 1 - i; if (since < 0) since += ARC_MAX;      // arcs lit after this one
+        let room = 1;
+        if (since > ARC_KEEP) { room = (ARC_MAX - since) / (ARC_MAX - ARC_KEEP); room = room * room * (3 - 2 * room); }
+        const al = arcW[i] * env * arcVis * room * Math.min(finA[A], 1) * Math.min(finA[B] * 1.5, 1);
         if (al < 0.012) continue;
         const ax = fin[2 * A], ay = fin[2 * A + 1], bx = fin[2 * B], by = fin[2 * B + 1];
         const mx = (ax + bx) / 2, my = (ay + by) / 2;
@@ -1621,12 +1643,20 @@ export default {
         const vert = me.aspV > me.asp * 1.1;
         const ox = vert ? 0 : 0.14 * me.asp, oy = vert ? 0.14 * me.aspV : 0;
         const btau = 2.2 + me.mem * 6;
+        // They belong to the context: when it is cut they go with it.
+        let stay = wFork;
+        if (state === S_GAP) stay = 0;
+        else if (state === S_CUT) { const u = me.stateT / (CUT_DUR * 0.6); stay = u >= 1 ? 0 : wFork * (1 - u * u * (3 - 2 * u)); }
         ink(cHat); q[8] = 0.9;
         for (let b = 0; b < BR_MAX; b++) {
           if (!brOn[b]) continue;
           const el = time - brT0[b];
-          const al = brA[b] * Math.exp(-el / btau) * wFork;
-          if (el < 0 || al < 0.012) { brOn[b] = 0; continue; }
+          const a0 = brA[b] * Math.exp(-el / btau);
+          if (el < 0 || a0 < 0.012) { brOn[b] = 0; continue; }
+          let since = brNext - 1 - b; if (since < 0) since += BR_MAX;
+          let al = a0 * stay;
+          if (since > BR_KEEP) { const u = (BR_MAX - since) / (BR_MAX - BR_KEEP); al *= u * u * (3 - 2 * u); }
+          if (al < 0.012) continue;
           let dx = brX0[b] - me.camX, dy = brY0[b] - me.camY;
           let px = vert ? dy : ox + dx, py = vert ? -(oy + dx) : dy;
           for (let p = 0; p < BR_PTS; p++) {
@@ -1780,7 +1810,7 @@ export default {
     // ── update ─────────────────────────────────────────────────────────────
     function update(field) {
       const P = field.params || EMPTY;
-      const dt = clamp(+field.dt || 0, 0, 0.1);
+      const dt = clamp(+field.dt || 0, 0, 1.5);     // (the host's own longest step, at a 1 fps cap)
       const time = +field.time || 0;
       me.now = time; me.dt = dt;
       // The host hands a param over exactly as it was written — and a lane, a
@@ -1838,11 +1868,13 @@ export default {
       // nearest step of the scale.
       if (!seeded) { win = winTo = w; beginContext(); }
       else {
-        if (w !== winTo) { winTo = w; me.winHold = 0; } else me.winHold += dt;
-        me.winAge += dt;
-        if (w !== win && (me.winAge > 1 || me.winHold >= 0.3)) {
-          if (state !== S_PROMPT) gatherCarry(Math.round(Math.min(w, win) * 0.4));
-          win = w; me.winAge = 0;
+        if (w !== winTo) { me.winRun = me.winHold < 1 ? 1 : 0; winTo = w; me.winHold = 0; } else me.winHold += dt;
+        if (w !== win && (me.winRun === 0 || me.winHold >= 0.3)) {
+          // What the new context starts from: the end of this one — or, if a
+          // cut is already under way, the tail that cut is carrying.
+          if (state === S_LIVE || state === S_FULL) gatherCarry(Math.round(Math.min(w, win) * 0.4));
+          else trimCarry(Math.round(w * 0.4));
+          win = w;
           beginContext();
         }
       }
@@ -1952,8 +1984,7 @@ export default {
       if (hat > me.accHat) me.accHat = Math.min(1, hat);
 
       // ── The body ─────────────────────────────────────────────────────────
-      const wantBody = modeIdx === M_BODY || wMode[M_BODY] > 0.004;
-      readPose(field.pose, wantBody);
+      readPose(field.pose);
 
       // ── Mode change: re-thread, don't cut ────────────────────────────────
       if (modeIdx !== modeTo) {
@@ -2004,7 +2035,7 @@ export default {
             // (the moving frames lurch forward instead of jumping).
             if (kick > 0 && me.tokAcc > 0.2 && me.tokAcc < 1 && speed > 0) { me.surge = Math.min(1, me.surge + 1 - me.tokAcc); me.tokAcc = 1; }
             let wrote = 0;
-            while (me.tokAcc >= 1 && wrote < 3 && state === S_LIVE) {
+            while (me.tokAcc >= 1 && wrote < 56 && state === S_LIVE) {
               me.tokAcc -= 1;
               hearToken(raw);
               putToken(0);
