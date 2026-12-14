@@ -67,22 +67,28 @@
 //                  returning note finds its earlier self.
 //   silence        with no source, no signal, or nothing but a steady hiss or
 //                  hum, the thread is written from a slow internal dream.
-// Hits are taken from a rise in the host's onset pulses rather than from its
-// one-tick `active` flags, so none are missed or doubled when the render rate
-// and the analysis rate differ; `reactivity` scales how hard they land.
+// Hits are read off the host's onset pulses rather than from its one-tick
+// `active` flags — a pulse standing above where the decay since the last frame
+// would have left it has been hit — so none are missed or doubled when the
+// render rate and the analysis rate differ (at a frame cap of a few fps a
+// frame can still only say that a drum was heard, not how many times);
+// `reactivity` scales how hard they land.
 //
 // Pose map (everything eased, nothing snaps on a dropout):
 //   head           the void's gaze — it looks where you are.
 //   wrists         two extra attention heads. Wherever a hand is, the nearest
-//                  stretch of thread lights and "now" reaches back to it.
+//                  stretch of thread lights and "now" reaches back to it (in
+//                  the chorus: that ring's own now).
 //   wristSpread    → focus   (arms wide = diffuse attention; together = sharp)
 //   wristMidY      → temp    (hands up = more possibility)
 //   whole body     the `body` form (see above).
 // It follows whoever in frame looks most like a person facing the camera (the
 // detector lists people in no order, and at stage distance it also reports
-// confident phantoms), lets go as soon as detections stop arriving rather
-// than wearing a held pose like a statue, and makes legs earn their place —
-// a seated player is a torso, arms and a head.
+// confident phantoms). A pose the host is holding over a dropout is honoured
+// for as long as the host's own linger can last; one that has stopped being
+// refreshed altogether (a stalled camera, a linger switched off) is let go
+// rather than worn like a statue. And legs have to earn their place — a
+// seated player is a torso, arms and a head.
 //
 // Audience (entanglement): a room in motion runs hot (crowd.energy → temp),
 // and speed, focus and temperature are the three sliders an open room hands
@@ -137,6 +143,10 @@ const HALO_MAX  = 1280;   // longest side of the halo / persistence targets, px
 // Lifecycle of one context.
 const S_PROMPT = 0, S_LIVE = 1, S_FULL = 2, S_CUT = 3, S_GAP = 4;
 const CUT_DUR = 2.3, GAP_DUR = 0.65;
+// How long a pose may go without a fresh detection before nobody is there: just
+// past the longest linger the host's pose card offers (3 s), so the performer's
+// own setting — and a detector run as slow as once a second — always wins.
+const POSE_STALE = 3.2;
 
 // Palettes — canon families (docs/agent-reference.md §6). Each names the
 // thread itself, the hot white of "now" and the rim, the three drum accents,
@@ -169,11 +179,12 @@ const EMPTY = Object.freeze({});
 // ── Shaders ────────────────────────────────────────────────────────────────
 // Shared: the voids. xy = centre (backing px, y-down), z = radius px,
 // w = how much of the rim is lit (the context's measure).
+const VOID_UNI = `uniform vec4 uVoid[${NV}];`;
 const VOID_GLSL = /* glsl */`
-uniform vec4 uVoid[8];
+${VOID_UNI}
 float voidMask(vec2 p) {
   float m = 1.0;
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < ${NV}; i++) {
     float r = uVoid[i].z;
     if (r > 0.5) m *= smoothstep(r - 1.0, r + 1.0, distance(p, uVoid[i].xy));
   }
@@ -256,7 +267,7 @@ precision highp float;
 in  vec2 vUv;
 out vec4 outColor;
 uniform highp sampler2D uPrev;
-uniform highp sampler2D uGlow;
+uniform highp sampler2D uHalo;
 uniform vec2  uCenter;   // uv the trails drift toward
 uniform vec2  uShift;    // uv per frame
 uniform float uZoom;
@@ -276,7 +287,7 @@ void main() {
     prev = max(texture(uPrev, uv).rgb * uDecay - uFloor, 0.0);
   }
   // (clamped: a float buffer would otherwise keep an overflow forever)
-  outColor = vec4(clamp(max(prev, texture(uGlow, vUv).rgb), 0.0, 64.0), 1.0);
+  outColor = vec4(clamp(max(prev, texture(uHalo, vUv).rgb), 0.0, 64.0), 1.0);
 }
 `;
 
@@ -287,7 +298,7 @@ out vec4 outColor;
 uniform highp sampler2D uAccum;
 uniform vec2  uRes;
 uniform float uTime;
-uniform vec2  uCenter;    // px — chroma + vignette centre
+uniform vec2  uVig;       // px — chroma + vignette centre
 uniform vec3  uRimCol;
 uniform vec3  uLatCol;
 uniform float uGlow;
@@ -297,7 +308,7 @@ uniform float uChroma;
 uniform float uLatCell;
 uniform float uLatAmt;
 uniform float uScanPx;
-${VOID_GLSL}
+${VOID_UNI}
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -306,7 +317,7 @@ float hash(vec2 p) {
 }
 void main() {
   vec2 px = vec2(vUv.x, 1.0 - vUv.y) * uRes;
-  vec2 rd = (px - uCenter) / uRes.y;
+  vec2 rd = (px - uVig) / uRes.y;
 
   // Halo + trails, with a small radial colour split that opens on the kick.
   vec2 off = rd * uChroma * vec2(uRes.y / uRes.x, -1.0);
@@ -334,7 +345,7 @@ void main() {
   // circumference as the context is full.
   float mask = 1.0;
   vec3 rim = vec3(0.0);
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < ${NV}; i++) {
     float r = uVoid[i].z;
     if (r > 0.5) {
       vec2 dv = px - uVoid[i].xy;
@@ -375,7 +386,8 @@ export default {
   id: 'thread',
   name: 'Thread',
   contextType: 'webgl2',
-  // Three fullscreen passes and a few thousand soft capsules: fill-bound.
+  // Two fullscreen passes (one of them at half resolution) and a few thousand
+  // soft capsules, drawn twice: fill-bound.
   // 1.25 keeps the hairlines crisp on a hi-DPI panel at about the cost the
   // heavier quales here pay at 1.0.
   maxDpr: 1.25,
@@ -540,8 +552,8 @@ export default {
     const tHat    = new Float32Array(MAX_TOK);
     const tRad    = new Float32Array(MAX_TOK);        // eased loudness → the thread's radial profile
     const loomRow = new Float32Array(MAX_TOK * LAGS); // attention by lag, per token
-    const fkX     = new Float32Array(MAX_TOK);        // fork: world position
-    const fkY     = new Float32Array(MAX_TOK);
+    const fkX     = new Float64Array(MAX_TOK);        // fork: world position (a double: with the cut off the walk never ends)
+    const fkY     = new Float64Array(MAX_TOK);
 
     // Tail of the previous context, handed to the next as its prompt.
     const carFeat = new Float32Array(CARRY_MAX * FEAT);
@@ -579,8 +591,8 @@ export default {
 
     // Attention arcs: src slot → tgt slot, decaying. (Every birth time here
     // and below is a double. Rounded to a float32, half of them would land
-    // just after the frame that wrote them, and an age below zero reads as a
-    // mark left over from another clock.)
+    // just after the frame that wrote them, and a mark not yet born is no
+    // mark.)
     const arcA = new Int16Array(ARC_MAX), arcB = new Int16Array(ARC_MAX);
     const arcW = new Float32Array(ARC_MAX), arcT0 = new Float64Array(ARC_MAX);
     const arcKind = new Uint8Array(ARC_MAX), arcOn = new Uint8Array(ARC_MAX);
@@ -593,9 +605,9 @@ export default {
     let fanC = 5;
 
     // Fork: the walk, and the roads not taken.
-    let sinceDecide = 0;
-    const brX = new Float32Array(BR_MAX * BR_PTS), brY = new Float32Array(BR_MAX * BR_PTS);
-    const brX0 = new Float32Array(BR_MAX), brY0 = new Float32Array(BR_MAX);
+    let sinceDecide = 0, camCut = false;             // (camCut: the walk has just been taken back to its start)
+    const brX = new Float64Array(BR_MAX * BR_PTS), brY = new Float64Array(BR_MAX * BR_PTS);
+    const brX0 = new Float64Array(BR_MAX), brY0 = new Float64Array(BR_MAX);
     const brT0 = new Float64Array(BR_MAX), brA = new Float32Array(BR_MAX), brOn = new Uint8Array(BR_MAX);
     let brNext = 0;
 
@@ -619,12 +631,12 @@ export default {
     const handX = new Float32Array(2), handY = new Float32Array(2);
     const handPres = new Float32Array(2), handLost = new Float32Array(2).fill(9), handSeen = new Uint8Array(2);
     const handSlot = new Int16Array(2).fill(-1), handNear = new Float32Array(2);
-    const J_N = 14;   // head neck shL shR elL elR wrL wrR hipL hipR knL knR anL anR
+    const J_N = 13;   // head shL shR elL elR wrL wrR hipL hipR knL knR anL anR
     const jx = new Float32Array(J_N), jy = new Float32Array(J_N), jw = new Float32Array(J_N);
     let bodySeen = false, whoHave = false;
     const legW = new Float32Array(2);                  // each leg's slow vote on whether it is really there
     const HEAD_PTS = 20, BV_MAX = BODY_WALK.length + HEAD_PTS + 1;
-    const bp = new Float64Array(26);                   // the body's thirteen points, x y
+    const bodyP = new Float64Array(26);                // the body's thirteen points, x y
     const bvx = new Float32Array(BV_MAX), bvy = new Float32Array(BV_MAX), bcum = new Float32Array(BV_MAX);
     let bvN = 0, bodyHave = false, bodyK = 0;
     // Registers. The helpers that run thousands of times a frame take their
@@ -670,8 +682,8 @@ export default {
       // the context's clock
       stateT: 0, promptAcc: 0,
       winHold: 9, winRun: 0,                       // how long the window asked for has stood still / is it one of a run of changes
-      tokAcc: 0,                                   // fractional progress to the next token
-      frac: 0, fracE: 0, surge: 0,
+      tokAcc: 0, tokT: 0,                          // fractional progress to the next token; when the one being written fell due
+      frac: 0, fracE: 0, fracM: 0, surge: 0,       // progress to the next token: true, as the pen shows it, as the moving frames show it
       morphT: 99, retieT: 99,                      // since the form last changed / since the joins were last re-tied
       joinSeq: 1, joinRing: 0,                     // which joins are tied (one thread | seven)
       // hearing
@@ -688,6 +700,7 @@ export default {
       penX: 0, penY: 0, heading: 0, headingT: 0, camX: 0, camY: 0, camPX: 0, camPY: 0,
       penPX: 0, penPY: 0, tanX: 1, tanY: 0,
       penOX: 0, penOY: 0, tanTX: 1, tanTY: 0,      // …as the layout places it
+      penFX: 0, penFY: 0, penHold: 0,              // …where it stood when the form last changed (and whether it stood anywhere)
       roll: 0, rollV: 0,
       // the helix's view and the knot's attitude (set by the layout each frame)
       hxYawC: 1, hxYawS: 0, hxPitC: 1, hxPitS: 0, hxRho: 0.4,
@@ -696,10 +709,11 @@ export default {
       gazeX: 0, gazeY: 0, gazeLost: 9,
       bodyPres: 0, bodyLost: 9,
       poseStamp: -1, poseStale: 9,                 // the pose frame's own clock: has a detection landed lately?
+      psI: 1, psX: 0, psY: 0,                      // the host's scale (inverted) and shift of the figure, to get back to the camera's frame
       whoX: 0, whoY: 0, whoW: 0,                   // whoever is being followed: their shoulders, and how sure
       headCx: 0, headCy: -0.2, headR: 0.07,
       bodyE: 0, bodyTotal: 0,
-      poseK: 1, poseDt: 0,                         // joint easing this frame
+      poseK: 1,                                    // joint easing this frame
     };
     // (A field is only kept in place once it has held a fraction: give each
     // of them that history now, so none changes its kind in the middle of a set.)
@@ -758,6 +772,17 @@ export default {
       return tOn[p] ? p : -1;
     }
 
+    // The newest token on slot j's ring of the chorus — that ring's own
+    // "now" — or -1 while it has none. (Two rounds back: see the seam, above.)
+    function ringHead(j) {
+      const g = j % CHORUS;
+      for (let a = 0; a < 2 * CHORUS; a++) {
+        const k = slotAtAge(a);
+        if (k >= 0 && k % CHORUS === g) return k;
+      }
+      return -1;
+    }
+
     function gatherCarry(n) {
       if (n > CARRY_MAX) n = CARRY_MAX;
       if (n > count) n = count;
@@ -788,8 +813,8 @@ export default {
       tOn.fill(0);
       arcOn.fill(0);
       brOn.fill(0);
-      count = 0; head = -1; wrapped = false;
-      me.penX = 0; me.penY = 0; me.heading = 0; me.headingT = 0; me.camX = 0; me.camY = 0; sinceDecide = 0;
+      count = 0; head = -1; wrapped = false; me.penHold = 0;
+      me.penX = 0; me.penY = 0; me.heading = 0; me.headingT = 0; me.camX = 0; me.camY = 0; sinceDecide = 0; camCut = true;
       me.tokAcc = 0; me.radS = 0; me.radS1 = 0;
       promptTotal = carryN > 0 ? carryN : Math.round(win * 0.36);
       if (promptTotal > win - 8) promptTotal = win - 8;
@@ -846,7 +871,7 @@ export default {
         const al = base * Math.pow(bs * inv, gam) * (1 - 0.3 * h / K);
         if (al < 0.04) continue;
         const n = arcNext; arcNext = (arcNext + 1) % ARC_MAX;
-        arcA[n] = j; arcB[n] = bi; arcW[n] = al; arcT0[n] = me.now; arcKind[n] = kind; arcOn[n] = 1;
+        arcA[n] = j; arcB[n] = bi; arcW[n] = al; arcT0[n] = me.tokT; arcKind[n] = kind; arcOn[n] = 1;
       }
     }
 
@@ -1023,16 +1048,25 @@ export default {
       out[MX] = (x - W / 2) / M; out[MY] = (y - H / 2) / M;
     }
 
-    // A landmark the camera can vouch for: confident, and inside the frame
-    // (joints it cannot see are extrapolated to well outside it).
+    // A landmark to follow: confident, and in view (a joint the camera cannot
+    // see is extrapolated to well outside its frame). In view is on the
+    // screen or in the camera's frame — the host has already scaled and
+    // shifted the figure the way the performer set it up, so a joint that
+    // set-up brings onto the screen is one they asked for, and one it pushes
+    // off is still in shot.
     function seen(lm, vmin) {
-      return !!lm && !(lm.visibility <= vmin) && lm.x > -0.04 && lm.x < 1.04 && lm.y > -0.04 && lm.y < 1.04;
+      if (!lm || lm.visibility <= vmin) return false;
+      let x = lm.x, y = lm.y;
+      if (x > -0.04 && x < 1.04 && y > -0.04 && y < 1.04) return true;
+      x = 0.5 + (x - 0.5 - me.psX) * me.psI; y = 0.5 + (y - 0.5 - me.psY) * me.psI;
+      return x > -0.04 && x < 1.04 && y > -0.04 && y < 1.04;
     }
 
     // How much person p looks like someone facing the camera, 0..1 → out[A0];
     // the size of their shoulders → out[A1], and where they are → out[R0..R1].
-    // Too small, a shoulder line nearer upright than level, a head that is
-    // not above the shoulders: each takes it toward 0.
+    // Too small (in the camera's frame, whatever size the host draws them),
+    // a shoulder line nearer upright than level, a head that is not above
+    // the shoulders: each takes it toward 0.
     function judge(p) {
       out[A0] = 0; out[A1] = 0;
       const sh = p && p.shoulders;
@@ -1041,7 +1075,7 @@ export default {
       mapLm(sh.r); const rx = out[MX], ry = out[MY];
       const dx = rx - lx, dy = ry - ly, span = Math.sqrt(dx * dx + dy * dy);
       if (span < 1e-4) return;
-      let w = (span - 0.07) / 0.06;
+      let w = (span * me.psI - 0.07) / 0.06;
       w = w <= 0 ? 0 : w >= 1 ? 1 : w * w * (3 - 2 * w);
       const adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
       let lv = (1.19 * adx - ady) / (0.35 * adx + 1e-6);
@@ -1060,9 +1094,10 @@ export default {
     function joint(i, lm) {
       // Ease joint i toward landmark lm; its weight follows its visibility.
       const ok = seen(lm, 0.3);
-      const wT = ok ? (lm.visibility == null ? 1 : Math.min(1, (lm.visibility - 0.3) / 0.35)) : 0;
+      const vis = ok ? lm.visibility : 0;          // (seen: so above 0.3, or not a figure at all — taken as plain "there")
+      const wT = ok ? (vis > 0.3 ? Math.min(1, (vis - 0.3) / 0.35) : 1) : 0;
       const fresh = !bodySeen || jw[i] < 0.02;   // (re)appearing: start where it is
-      jw[i] += (wT - jw[i]) * (1 - Math.exp(-me.poseDt * (wT > jw[i] ? 5 : 2)));
+      jw[i] += (wT - jw[i]) * (1 - Math.exp(-me.dt * (wT > jw[i] ? 5 : 2)));
       if (ok) {
         mapLm(lm);
         if (fresh) { jx[i] = out[MX]; jy[i] = out[MY]; }
@@ -1074,15 +1109,21 @@ export default {
       const dt = me.dt, time = me.now, poseR = me.poseR;
       const pk = Math.min(1, poseR);
       const ppl = (poseR > 0 && pose && pose.people && pose.people.length) ? pose.people : null;
+      // The host's own scale and shift of the figure (see seen()).
+      let v = pose ? +pose.poseScale : 1;   me.psI = v > 0.01 && v < 100 ? 1 / v : 1;
+      v = pose ? +pose.poseOffsetX : 0;     me.psX = v > -10 && v < 10 ? v : 0;
+      v = pose ? +pose.poseOffsetY : 0;     me.psY = v > -10 && v < 10 ? v : 0;
       // Is anyone actually there? When the performer is lost the host goes on
-      // handing out the last pose for a while (for good, if its linger is off
-      // or the camera stalls) — a statue. The frame's timestamp only moves
-      // when a detection lands, so once it stops there is nobody to follow.
+      // handing out the last pose: for its linger time, which is the
+      // performer's to set — and for good, if that linger is off or the
+      // camera has stalled. That last is a statue. The frame's timestamp only
+      // moves when a detection lands, so once it has stood still for longer
+      // than any linger there is nobody to follow.
       const stamp = pose ? +pose.timestamp : 0;
-      if (stamp !== stamp) me.poseStale = 0;                // (a frame with no clock is taken on trust)
+      if (stamp - stamp !== 0) me.poseStale = 0;            // (a frame with no clock is taken on trust)
       else if (stamp !== me.poseStamp) { me.poseStamp = stamp; me.poseStale = 0; }
       else me.poseStale += dt;
-      const live = !!ppl && me.poseStale < 0.5;
+      const live = !!ppl && me.poseStale < POSE_STALE;
 
       // Whom to follow: whoever looks most like a person, by size — staying
       // with the one already followed unless clearly outdone.
@@ -1093,7 +1134,7 @@ export default {
           judge(ppl[i]);
           let sc = out[A0] * out[A1];
           if (!(sc > 0)) continue;
-          if (whoHave) { const ex = out[R0] - me.whoX, ey = out[R1] - me.whoY; if (ex * ex + ey * ey < 0.012) sc *= 1.6; }
+          if (whoHave) { const ex = (out[R0] - me.whoX) * me.psI, ey = (out[R1] - me.whoY) * me.psI; if (ex * ex + ey * ey < 0.012) sc *= 1.6; }
           if (sc > best) { best = sc; person = ppl[i]; plaus = out[A0]; }
         }
         if (person) { judge(person); me.whoX = out[R0]; me.whoY = out[R1]; whoHave = true; }
@@ -1136,15 +1177,15 @@ export default {
       // figure the body form comes back to is whoever is in front of the
       // camera now, not whoever was there when it was last on screen.
       if (person) {
-        me.poseK = bodySeen ? 1 - Math.exp(-dt * 10) : 1; me.poseDt = dt;
+        me.poseK = bodySeen ? 1 - Math.exp(-dt * 10) : 1;
         const sh = person.shoulders;
-        joint(0, person.head); joint(1, person.neck);
-        joint(2, sh.l); joint(3, sh.r);
-        joint(4, person.elbows && person.elbows.l); joint(5, person.elbows && person.elbows.r);
-        joint(6, person.wrists && person.wrists.l); joint(7, person.wrists && person.wrists.r);
-        joint(8, person.hips && person.hips.l); joint(9, person.hips && person.hips.r);
-        joint(10, person.knees && person.knees.l); joint(11, person.knees && person.knees.r);
-        joint(12, person.ankles && person.ankles.l); joint(13, person.ankles && person.ankles.r);
+        joint(0, person.head);
+        joint(1, sh.l); joint(2, sh.r);
+        joint(3, person.elbows && person.elbows.l); joint(4, person.elbows && person.elbows.r);
+        joint(5, person.wrists && person.wrists.l); joint(6, person.wrists && person.wrists.r);
+        joint(7, person.hips && person.hips.l); joint(8, person.hips && person.hips.r);
+        joint(9, person.knees && person.knees.l); joint(10, person.knees && person.knees.r);
+        joint(11, person.ankles && person.ankles.l); joint(12, person.ankles && person.ankles.r);
         // Legs are the least trustworthy thing in the frame: behind an
         // instrument or below the frame they are still reported, at a
         // confidence that flickers. Each leg has to be there for about a
@@ -1161,12 +1202,12 @@ export default {
     }
 
     // The body as one line: out along each limb and back, round the torso,
-    // closing in a loop about the head. A joint the camera can't see pulls
+    // closing in a loop about the head. A joint that is not in view pulls
     // its limb back into the joint above it, so a seated player is a torso,
     // arms and a head with no stray legs.
     function buildBody() {
       bvN = 0;
-      const sLx = jx[2], sLy = jy[2], sRx = jx[3], sRy = jy[3];
+      const sLx = jx[1], sLy = jy[1], sRx = jx[2], sRy = jy[2];
       const span = Math.sqrt((sRx - sLx) * (sRx - sLx) + (sRy - sLy) * (sRy - sLy));
       if (span < 0.015) return false;
       const nx = (sLx + sRx) / 2, ny = (sLy + sRy) / 2;
@@ -1176,36 +1217,36 @@ export default {
       if (jw[0] > 0.3 && dl > 0.01) { dx /= dl; dy /= dl; } else { dx = 0; dy = 1; }
       const torso = span * 1.35;
       // Limbs collapse toward their parent as visibility goes.
-      const eLx = sLx + (jx[4] - sLx) * jw[4], eLy = sLy + (jy[4] - sLy) * jw[4];
-      const eRx = sRx + (jx[5] - sRx) * jw[5], eRy = sRy + (jy[5] - sRy) * jw[5];
-      const wLx = eLx + (jx[6] - eLx) * jw[6] * jw[4], wLy = eLy + (jy[6] - eLy) * jw[6] * jw[4];
-      const wRx = eRx + (jx[7] - eRx) * jw[7] * jw[5], wRy = eRy + (jy[7] - eRy) * jw[7] * jw[5];
+      const eLx = sLx + (jx[3] - sLx) * jw[3], eLy = sLy + (jy[3] - sLy) * jw[3];
+      const eRx = sRx + (jx[4] - sRx) * jw[4], eRy = sRy + (jy[4] - sRy) * jw[4];
+      const wLx = eLx + (jx[5] - eLx) * jw[5] * jw[3], wLy = eLy + (jy[5] - eLy) * jw[5] * jw[3];
+      const wRx = eRx + (jx[6] - eRx) * jw[6] * jw[4], wRy = eRy + (jy[6] - eRy) * jw[6] * jw[4];
       // Hips: the real ones when seen, an estimate hanging off the shoulders when not.
-      const hLx = (sLx + dx * torso) + (jx[8] - (sLx + dx * torso)) * jw[8];
-      const hLy = (sLy + dy * torso) + (jy[8] - (sLy + dy * torso)) * jw[8];
-      const hRx = (sRx + dx * torso) + (jx[9] - (sRx + dx * torso)) * jw[9];
-      const hRy = (sRy + dy * torso) + (jy[9] - (sRy + dy * torso)) * jw[9];
+      const hLx = (sLx + dx * torso) + (jx[7] - (sLx + dx * torso)) * jw[7];
+      const hLy = (sLy + dy * torso) + (jy[7] - (sLy + dy * torso)) * jw[7];
+      const hRx = (sRx + dx * torso) + (jx[8] - (sRx + dx * torso)) * jw[8];
+      const hRy = (sRy + dy * torso) + (jy[8] - (sRy + dy * torso)) * jw[8];
       let gL = (legW[0] - 0.55) / 0.3, gR = (legW[1] - 0.55) / 0.3;
       gL = gL <= 0 ? 0 : gL >= 1 ? 1 : gL * gL * (3 - 2 * gL);
       gR = gR <= 0 ? 0 : gR >= 1 ? 1 : gR * gR * (3 - 2 * gR);
-      const kwL = jw[10] * jw[8] * gL, kwR = jw[11] * jw[9] * gR;
-      const kLx = hLx + (jx[10] - hLx) * kwL, kLy = hLy + (jy[10] - hLy) * kwL;
-      const kRx = hRx + (jx[11] - hRx) * kwR, kRy = hRy + (jy[11] - hRy) * kwR;
-      const aLx = kLx + (jx[12] - kLx) * jw[12] * kwL, aLy = kLy + (jy[12] - kLy) * jw[12] * kwL;
-      const aRx = kRx + (jx[13] - kRx) * jw[13] * kwR, aRy = kRy + (jy[13] - kRy) * jw[13] * kwR;
+      const kwL = jw[9] * jw[7] * gL, kwR = jw[10] * jw[8] * gR;
+      const kLx = hLx + (jx[9] - hLx) * kwL, kLy = hLy + (jy[9] - hLy) * kwL;
+      const kRx = hRx + (jx[10] - hRx) * kwR, kRy = hRy + (jy[10] - hRy) * kwR;
+      const aLx = kLx + (jx[11] - kLx) * jw[11] * kwL, aLy = kLy + (jy[11] - kLy) * jw[11] * kwL;
+      const aRx = kRx + (jx[12] - kRx) * jw[12] * kwR, aRy = kRy + (jy[12] - kRy) * jw[12] * kwR;
       // Head: centred on the nose when seen, else riding above the neck.
       const hr = clamp(span * 0.36, 0.03, 0.13);
       const hcx = (nx - dx * hr * 1.9) + (jx[0] - (nx - dx * hr * 1.9)) * jw[0];
       const hcy = (ny - dy * hr * 1.9) + (jy[0] - (ny - dy * hr * 1.9)) * jw[0];
       me.headCx = hcx; me.headCy = hcy; me.headR = hr;
 
-      bp[0] = nx;   bp[1] = ny;
-      bp[2] = sLx;  bp[3] = sLy;  bp[4] = eLx;  bp[5] = eLy;  bp[6] = wLx;  bp[7] = wLy;
-      bp[8] = hLx;  bp[9] = hLy;  bp[10] = kLx; bp[11] = kLy; bp[12] = aLx; bp[13] = aLy;
-      bp[14] = hRx; bp[15] = hRy; bp[16] = kRx; bp[17] = kRy; bp[18] = aRx; bp[19] = aRy;
-      bp[20] = sRx; bp[21] = sRy; bp[22] = eRx; bp[23] = eRy; bp[24] = wRx; bp[25] = wRy;
+      bodyP[0] = nx;   bodyP[1] = ny;
+      bodyP[2] = sLx;  bodyP[3] = sLy;  bodyP[4] = eLx;  bodyP[5] = eLy;  bodyP[6] = wLx;  bodyP[7] = wLy;
+      bodyP[8] = hLx;  bodyP[9] = hLy;  bodyP[10] = kLx; bodyP[11] = kLy; bodyP[12] = aLx; bodyP[13] = aLy;
+      bodyP[14] = hRx; bodyP[15] = hRy; bodyP[16] = kRx; bodyP[17] = kRy; bodyP[18] = aRx; bodyP[19] = aRy;
+      bodyP[20] = sRx; bodyP[21] = sRy; bodyP[22] = eRx; bodyP[23] = eRy; bodyP[24] = wRx; bodyP[25] = wRy;
       let n = 0;
-      for (; n < BODY_WALK.length; n++) { bvx[n] = bp[2 * BODY_WALK[n]]; bvy[n] = bp[2 * BODY_WALK[n] + 1]; }
+      for (; n < BODY_WALK.length; n++) { bvx[n] = bodyP[2 * BODY_WALK[n]]; bvy[n] = bodyP[2 * BODY_WALK[n] + 1]; }
       // Then a loop around the head (the void's rim), starting on the neck side.
       const a0 = Math.atan2(ny - hcy, nx - hcx), lr = hr * 1.16;
       for (let i = 0; i <= HEAD_PTS; i++, n++) {
@@ -1308,7 +1349,7 @@ export default {
         for (let j = 0; j < win; j++) {
           if (tOn[j]) {
             let a = head - j; if (a < 0) a += win;
-            out[A0] = a + me.fracE; out[A1] = tRad[j]; helixPt();
+            out[A0] = a + me.fracM; out[A1] = tRad[j]; helixPt();
             tgt[2 * j] = out[PX]; tgt[2 * j + 1] = out[PY]; dimT[j] = out[PD];
           } else {
             out[A0] = 0; out[A1] = 0; helixPt();
@@ -1316,10 +1357,11 @@ export default {
           }
         }
         if (hd >= 0) {
-          out[A0] = 0; out[A1] = me.radLive; helixPt();
+          const p0 = me.fracM < 0 ? me.fracM : 0;
+          out[A0] = p0; out[A1] = me.radLive; helixPt();
           const px = out[PX], py = out[PY];
           me.penOX = px - tgt[2 * hd]; me.penOY = py - tgt[2 * hd + 1];
-          out[A0] = 0.4; helixPt();
+          out[A0] = p0 + 0.4; helixPt();
           const ex = px - out[PX], ey = py - out[PY], l = Math.sqrt(ex * ex + ey * ey);
           if (l > 1e-5) { me.tanTX = ex / l; me.tanTY = ey / l; }
         }
@@ -1333,7 +1375,7 @@ export default {
           out[A0] = (j & 1) ? -half : half;         // each pass ends on the other side
           if (tOn[j]) {
             let r = head - j; if (r < 0) r += win;
-            const t = Math.min((r + me.fracE) / ROWS, 1.12), d = (1.08 - t) * 4;
+            const t = Math.min((r + me.fracM) / ROWS, 1.12), d = (1.08 - t) * 4;
             out[A1] = t; loomPt();
             tgt[2 * j] = out[PX]; tgt[2 * j + 1] = out[PY]; dimT[j] = d < 0 ? 0 : d > 1 ? 1 : d;
           } else {
@@ -1344,7 +1386,7 @@ export default {
         if (hd >= 0) {
           // The shuttle crosses the fell once per token.
           const s0 = (hd & 1) ? -1 : 1;
-          out[A0] = s0 * half * (1 - 2 * me.fracE); out[A1] = 0; loomPt();
+          out[A0] = s0 * half * (1 - 2 * me.fracE); out[A1] = me.fracM < 0 ? me.fracM / ROWS : 0; loomPt();
           me.penOX = out[PX] - tgt[2 * hd]; me.penOY = out[PY] - tgt[2 * hd + 1];
           me.tanTX = -s0; me.tanTY = 0;
         }
@@ -1611,7 +1653,7 @@ export default {
           const j = slotAtAge(r);
           const p = slotAtAge(r + 1);
           if (j < 0 || p < 0) break;                 // (the first token has no pass)
-          const a = r + me.fracE, t1 = a / ROWS, t0 = (a + 1) / ROWS;
+          const a = r + me.fracM, t1 = a / ROWS, t0 = (a + 1) / ROWS;
           if (t1 > 1.06) break;
           const fade = wLoom * finA[j] * (1 - 0.45 * t1);
           if (fade < 0.015) continue;
@@ -1619,7 +1661,7 @@ export default {
           const c = tKick[j] > 0.3 ? cKick : tSnare[j] > 0.3 ? cSn : tHat[j] > 0.3 ? cHat : cTh;
           const lb = j * LAGS;
           const rise = a / 0.8;                      // a new pass rises into place
-          const amp = 0.052 * (rise >= 1 ? 1 : rise * rise * (3 - 2 * rise)) * (0.45 + 0.55 * tLvl[j]) * (tGiven[j] ? 0.6 : 1);
+          const amp = 0.052 * (rise >= 1 ? 1 : rise <= 0 ? 0 : rise * rise * (3 - 2 * rise)) * (0.45 + 0.55 * tLvl[j]) * (tGiven[j] ? 0.6 : 1);
           let px = 0, py = 0, pw = 0;
           for (let l = 0; l <= LAGS; l++) {
             const u = l / LAGS;
@@ -1726,11 +1768,17 @@ export default {
       }
 
       // Chorus: every ring keeps its own place; "now" is only visiting.
-      if (wChorus > 0.05 && live) {
+      // (Two rounds back, not one: where the sliding window's newest token
+      // meets its oldest, the rings do not come up in turn.)
+      if (wChorus > 0.05 && live && head >= 0) {
         ink(cHot); q[8] = 1.9;
-        for (let a = 1; a < CHORUS; a++) {
+        let had = 1 << (head % CHORUS);
+        for (let a = 1; a < 2 * CHORUS; a++) {
           const j = slotAtAge(a);
           if (j < 0) continue;
+          const bit = 1 << (j % CHORUS);
+          if (had & bit) continue;
+          had |= bit;
           q[0] = fin[2 * j]; q[1] = fin[2 * j + 1]; q[7] = 0.42 * wChorus * finA[j];
           putDot(0.9, 1);
         }
@@ -1794,14 +1842,24 @@ export default {
         cv[6] = 0.55 * pr * nr; cv[7] = 1.0; cv[8] = -1;
         curve(12);
         if (live && j !== head && state === S_LIVE) {
-          const cmx = (me.penPX + tx) / 2, cmy = (me.penPY + ty) / 2;
+          // From the pen — except in the chorus, where a thread attends only
+          // to itself: there the reach sets out from that ring's own place
+          // (and the pen, visiting each ring in turn, would otherwise tie all
+          // seven together).
+          let ox = me.penPX, oy = me.penPY, amp = 0.6 * pr * nr * (1 - 0.8 * wLoom);
+          if (wChorus > 0.001) {
+            const h = ringHead(j);
+            if (h < 0 || h === j) amp *= 1 - wChorus;
+            else if (h !== head) { ox += (fin[2 * h] - ox) * wChorus; oy += (fin[2 * h + 1] - oy) * wChorus; }
+          }
+          const cmx = (ox + tx) / 2, cmy = (oy + ty) / 2;
           out[A0] = cmx; out[A1] = cmy;
           const v = nearestVoid();
           const dvx = vx[v] - cmx, dvy = vy[v] - cmy, dv = Math.sqrt(dvx * dvx + dvy * dvy) + 1e-5;
-          const ex = tx - me.penPX, ey = ty - me.penPY;
+          const ex = tx - ox, ey = ty - oy;
           const pull = Math.min(dv, Math.sqrt(ex * ex + ey * ey) * 0.55) * 0.9;
-          cv[0] = me.penPX; cv[1] = me.penPY; cv[2] = cmx + dvx / dv * pull; cv[3] = cmy + dvy / dv * pull; cv[4] = tx; cv[5] = ty;
-          cv[6] = 0.6 * pr * nr * (1 - 0.8 * wLoom); cv[7] = 1.3; cv[8] = 1 - ((time * 1.6 + s * 0.5) % 1);
+          cv[0] = ox; cv[1] = oy; cv[2] = cmx + dvx / dv * pull; cv[3] = cmy + dvy / dv * pull; cv[4] = tx; cv[5] = ty;
+          cv[6] = amp; cv[7] = 1.3; cv[8] = 1 - ((time * 1.6 + s * 0.5) % 1);
           curve(ARC_SEG);
         }
       }
@@ -1811,7 +1869,11 @@ export default {
     function update(field) {
       const P = field.params || EMPTY;
       const dt = clamp(+field.dt || 0, 0, 1.5);     // (the host's own longest step, at a 1 fps cap)
-      const time = +field.time || 0;
+      let v, x;
+      // Its own clock: the sum of the steps it has been given. (The host's
+      // runs on through a pause, a blackout, a hidden tab — and everything
+      // here that fades with age would come back from one already gone.)
+      const time = me.now + dt;
       me.now = time; me.dt = dt;
       // The host hands a param over exactly as it was written — and a lane, a
       // saved profile or a phone can each write a string, a null, or a number
@@ -1819,7 +1881,6 @@ export default {
       // the spec's default, and is held to the spec's range (the last arm of
       // each clamp is where a NaN lands). Written out rather than shared: a
       // fraction passed through a helper would be boxed on the way.
-      let v, x;
       v = P.reactivity;     x = typeof v === 'number' ? v : typeof v === 'string' && v !== '' ? +v : 1;
       const react = x >= 0 ? (x > 2 ? 2 : x) : x < 0 ? 0 : 1;
       v = P.poseReactivity; x = typeof v === 'number' ? v : typeof v === 'string' && v !== '' ? +v : 1;
@@ -1886,7 +1947,7 @@ export default {
       // The spectrum is dB-scaled, so an open mic in a quiet room reads as a
       // steady 0.05–0.2: everything here is measured against a running
       // floor, and gated on there being a signal at all.
-      const raw = field.audio;
+      const raw = field.audio || EMPTY;
       const sp = raw.spectrum;
       const audioOn = !!sp && react > 0;
       const rk = Math.min(1.5, react);
@@ -1902,7 +1963,8 @@ export default {
           if (hi > n) hi = n;
           let sum = 0;
           for (let i = lo; i < hi; i++) sum += sp[i];
-          const v = hi > lo ? sum / ((hi - lo) * 255) : 0;
+          let v = hi > lo ? sum / ((hi - lo) * 255) : 0;
+          v = v > 0 ? (v < 1 ? v : 1) : 0;                    // (bytes, by rights — but nothing here trusts that)
           const d = v - specMean[b];
           specDev[b] = specSeeded ? specDev[b] + ((d < 0 ? -d : d) - specDev[b]) * mk : 0.03;
           specMean[b] += d * mk;
@@ -1949,21 +2011,45 @@ export default {
 
       // Hits. The host's `active` flags last one analysis tick: a render that
       // runs slower misses them and one that runs faster sees them twice. Its
-      // pulses only ever decay or jump to 1, so a rise between two updates is
-      // exactly one hit — and how far it has already decayed says how long
-      // ago it landed. (Read raw: a reactivity-scaled copy would "rise"
-      // whenever the reactivity knob did.)
+      // pulses only ever decay (0.001 a second, all three alike) or jump to
+      // 1. So a pulse standing above where the decay since the last look
+      // would have left it has been hit again — once, as far as can be told —
+      // and how far it has fallen from 1 says how long ago. (Read raw: a
+      // reactivity-scaled copy would "rise" whenever the reactivity knob did.)
       let kick = 0, snare = 0, hat = 0, hitAge = 0;
-      const bp = +raw.beat.pulse || 0, mp = +raw.mids.pulse || 0, hp = +raw.highs.pulse || 0;
+      // (Each pulse is held to 0..1 on the way in, like every other reading
+      // here: one that arrived as an infinity would otherwise never leave.
+      // And a frame with no pulses in it has no hits.)
+      v = raw.beat;  x = v ? +v.pulse : 0; const bp = x > 0 ? (x < 1 ? x : 1) : 0;
+      v = raw.mids;  x = v ? +v.pulse : 0; const mp = x > 0 ? (x < 1 ? x : 1) : 0;
+      v = raw.highs; x = v ? +v.pulse : 0; const hp = x > 0 ? (x < 1 ? x : 1) : 0;
       if (audioOn && pulseSeen && gate > 0.3) {
         const str = (0.6 + 0.4 * lvlNow) * rk;
+        // That decay, two ways. By the clock: this step's worth, of which
+        // only half is asked for. By the pulses: whatever the one that fell
+        // furthest shows (left alone, it shows it exactly). The pulses have
+        // the say wherever they show less than the clock expects — a render
+        // outrunning the analysis sees no fall at all between two looks, and
+        // there only an outright rise is a hit. Except at a frame cap of a
+        // couple of fps with the analysis keeping time: there a pulse that
+        // has not fallen has been hit again, like as not all three have, and
+        // the clock is believed.
+        let dk = 1;
+        if (me.prevBeat > 1e-9 && bp < me.prevBeat * dk) dk = bp / me.prevBeat;
+        if (me.prevMids > 1e-9 && mp < me.prevMids * dk) dk = mp / me.prevMids;
+        if (me.prevHighs > 1e-9 && hp < me.prevHighs * dk) dk = hp / me.prevHighs;
+        v = +field.reactDt;
+        x = Math.pow(0.001, dt * 0.5);
+        if (dk < x || (dt > 0.4 && v > 0 && v < 0.045)) dk = x;
         let top = 0;
-        if (bp > me.prevBeat + 1e-4) { kick = str; top = bp; }
-        if (mp > me.prevMids + 1e-4) { snare = str; if (mp > top) top = mp; }
-        if (hp > me.prevHighs + 1e-4) { hat = str; if (hp > top) top = hp; }
+        if (bp > me.prevBeat * dk + 1e-4) { kick = str; top = bp; }
+        if (mp > me.prevMids * dk + 1e-4) { snare = str; if (mp > top) top = mp; }
+        if (hp > me.prevHighs * dk + 1e-4) { hat = str; if (hp > top) top = hp; }
         // The detectors sort by spectrum, not by instrument: a snare with any
-        // body trips the low-onset one too, and a lone hat trips the mid one.
-        if (kick > 0 && snare > 0) kick = 0;
+        // body trips the low-onset one too — the two pulses are then of an
+        // age (within 40 ms), unlike a kick and a snare that one slow frame
+        // caught together — and a lone hat trips the mid one.
+        if (kick > 0 && snare > 0 && bp < mp * 1.32 && mp < bp * 1.32) kick = 0;
         if (snare > 0 && kick === 0 && bodyNow < 0.45 * airNow) {
           if (hat === 0 && me.hatEnv < 0.5 * snare) hat = snare;   // (unless that hat has only just been heard)
           snare = 0;
@@ -1988,7 +2074,7 @@ export default {
 
       // ── Mode change: re-thread, don't cut ────────────────────────────────
       if (modeIdx !== modeTo) {
-        if (seeded) { from.set(pos); dimF.set(dimC); me.morphT = 0; }
+        if (seeded) { from.set(pos); dimF.set(dimC); me.morphT = 0; me.penFX = me.penPX; me.penFY = me.penPY; me.penHold = head >= 0 ? 1 : 0; }
         modeTo = modeIdx;
         const stride = modeTo === M_CHORUS ? CHORUS : 1;
         if (seeded && stride !== groupStride) me.retieT = 0;
@@ -2011,10 +2097,12 @@ export default {
       me.intake *= Math.pow(0.5, dt / 0.3);
       if (state === S_PROMPT) {
         // The prompt arrives all at once (well — in about half a second).
-        me.promptAcc += dt * Math.max(80, promptTotal / 0.55);
+        const pr = Math.max(80, promptTotal / 0.55);
+        me.promptAcc += dt * pr;
         let wrote = 0;
-        while (me.promptAcc >= 1 && promptLeft > 0 && wrote < 28) {
+        while (me.promptAcc >= 1 && promptLeft > 0 && wrote < 240) {
           me.promptAcc -= 1;
+          me.tokT = time - Math.min(dt, me.promptAcc / pr);
           const k = promptTotal - promptLeft;
           if (carryN > 0 && k < carryN) carryToken(k);
           else { fq.fill(0); me.qLvl = 0; me.qWarm = 0; me.qBright = 0; me.qKick = 0; me.qSnare = 0; me.qHat = 0; out[A0] = 1; dreamToken(); normalizeFq(); }
@@ -2025,30 +2113,40 @@ export default {
       } else if (state === S_LIVE) {
         if (wrapped && cutOn && head === win - 1) { state = S_FULL; me.stateT = 0; }
         else {
-          if (!wrapped && count >= win) {
-            if (cutOn) { state = S_FULL; me.stateT = 0; } else wrapped = true;
-          }
-          if (state === S_LIVE) {
-            me.tokAcc += dt * BASE_RATE * speed;
-            // A kick commits a token on the hit, so the mark lands on the beat.
-            // The part of the step it skipped is paid back as a short surge
-            // (the moving frames lurch forward instead of jumping).
-            if (kick > 0 && me.tokAcc > 0.2 && me.tokAcc < 1 && speed > 0) { me.surge = Math.min(1, me.surge + 1 - me.tokAcc); me.tokAcc = 1; }
-            let wrote = 0;
-            while (me.tokAcc >= 1 && wrote < 56 && state === S_LIVE) {
-              me.tokAcc -= 1;
-              hearToken(raw);
-              putToken(0);
-              // Dreaming has a pulse of its own — much softer than a real one.
-              if (dreamMix > 0.5) {
-                if (me.qKick > 0.3) me.kickEnv = Math.max(me.kickEnv, 0.42 * dreamMix);
-                else if (me.qSnare > 0.3) { pluckT0[pluckNext] = time; pluckAmp[pluckNext] = 0.32 * dreamMix; pluckNext = (pluckNext + 1) % PLUCK_N; }
-              }
-              wrote++;
-              if (!wrapped && count >= win && !cutOn) wrapped = true;
+          me.tokAcc += dt * BASE_RATE * speed;
+          // A kick commits a token on the hit, so the mark lands on the beat.
+          // The part of the step it skipped is paid back as a short surge
+          // (the moving frames lurch forward instead of jumping).
+          if (kick > 0 && me.tokAcc > 0.2 && me.tokAcc < 1 && speed > 0) { me.surge = Math.min(1, me.surge + 1 - me.tokAcc); me.tokAcc = 1; }
+          // Each token is dated to the moment it fell due inside the step
+          // just taken — not to the frame that happens to write it — so what
+          // it lights is as old as it really is. (At sixty frames a second
+          // that is a hair; at an aesthetic four, or one, it is the
+          // difference between arcs and none.) One that carries a hit is
+          // dated to the hit.
+          const rate = BASE_RATE * speed;
+          let wrote = 0;
+          while (me.tokAcc >= 1 && wrote < 56 && state === S_LIVE) {
+            me.tokAcc -= 1;
+            me.tokT = rate > 0 ? time - Math.min(dt, me.tokAcc / rate) : time;
+            if (wrote === 0 && hitAge > 0) me.tokT = hitT;
+            hearToken(raw);
+            putToken(0);
+            // Dreaming has a pulse of its own — much softer than a real one.
+            if (dreamMix > 0.5) {
+              if (me.qKick > 0.3) me.kickEnv = Math.max(me.kickEnv, 0.42 * dreamMix);
+              else if (me.qSnare > 0.3) { pluckT0[pluckNext] = time; pluckAmp[pluckNext] = 0.32 * dreamMix; pluckNext = (pluckNext + 1) % PLUCK_N; }
             }
-            if (me.tokAcc > 1) me.tokAcc = 1;
+            wrote++;
+            // (The token that fills the window closes it — see putToken. With
+            // the cut off there is nothing to wait for: the window slides. And
+            // a window that has been sliding, once the cut is back on, is
+            // closed by the token that ends its lap — wherever in the frame's
+            // run of tokens that one falls.)
+            if (state === S_FULL && !cutOn) { wrapped = true; state = S_LIVE; }
+            else if (wrapped && cutOn && head === win - 1) { state = S_FULL; me.stateT = 0; }
           }
+          if (me.tokAcc > 1) me.tokAcc = 1;
         }
       } else if (state === S_FULL) {
         // The measure is full. Wait for the next kick (not long), then cut.
@@ -2060,13 +2158,14 @@ export default {
           ringX[ringNext] = me.penPX; ringY[ringNext] = me.penPY; ringT0[ringNext] = hitT; ringAmp[ringNext] = 1.3; ringNext = (ringNext + 1) % RING_N;
         }
       } else if (state === S_CUT) {
-        if (me.stateT >= CUT_DUR) { state = S_GAP; me.stateT = 0; tOn.fill(0); arcOn.fill(0); count = 0; head = -1; wrapped = false; }
+        if (me.stateT >= CUT_DUR) { state = S_GAP; me.stateT = 0; tOn.fill(0); arcOn.fill(0); count = 0; head = -1; wrapped = false; me.penHold = 0; }
       } else if (state === S_GAP) {
         if (me.stateT >= GAP_DUR) beginContext();
       }
       me.frac = state === S_LIVE ? Math.min(1, me.tokAcc) : 0;
       me.surge *= Math.pow(0.5, dt / 0.05);
-      me.fracE = Math.max(0, me.frac - me.surge);
+      me.fracM = me.frac - me.surge;
+      me.fracE = me.fracM > 0 ? me.fracM : 0;
 
       // Feelers ease toward their latest roll; fork decisions on the kick
       // (or, with no kick to wait for, every dozen tokens or so).
@@ -2076,7 +2175,7 @@ export default {
       }
       if (state === S_LIVE && head >= 0 && ((kick > 0 && sinceDecide >= 2) || sinceDecide >= 12)) decide();
       me.heading += (me.headingT - me.heading) * (1 - Math.exp(-dt * 5));
-      me.camX = me.penX + me.fracE * FORK_STEP * Math.cos(me.heading);
+      me.camX = me.penX + me.fracM * FORK_STEP * Math.cos(me.heading);
       me.camY += (me.penY * 0.8 - me.camY) * (1 - Math.exp(-dt * 1.5));
       me.rollV = me.rollV * Math.pow(0.5, dt / 0.12) + snare * 1.1;
       me.roll += dt * (0.10 + me.midsS * 0.5 + me.rollV);
@@ -2183,18 +2282,23 @@ export default {
         if (j < 0) continue;
         const k = handPres[s] * clamp(handNear[s] * 1.6, 0, 1);
         for (let d = -7; d <= 7; d++) {
-          let q = j + d * st;
-          if (q < 0 || q >= win) continue;
+          const sl = j + d * st;
+          if (sl < 0 || sl >= win) continue;
           const g = Math.exp(-(d * d) / 14) * k;
-          if (g > lit[q]) lit[q] = g;
+          if (g > lit[sl]) lit[sl] = g;
         }
       }
 
       // The pen: wherever the layout says "now" is, carried along with the
-      // newest token (so it rides a morph instead of jumping to its end).
+      // newest token. Through a change of form it sets out from where it
+      // stood, not from that token (in the loom the two are a cloth's width
+      // apart) — so it rides the morph, and neither jumps to the end of it
+      // nor is dropped onto the thread first.
       if (head >= 0) {
         const settle = me.morphT < MD ? ease(me.morphT / MD) : 1;
-        me.penPX = fin[2 * head] + me.penOX * settle; me.penPY = fin[2 * head + 1] + me.penOY * settle;
+        const hold = (1 - settle) * me.penHold;
+        me.penPX = fin[2 * head] + me.penOX * settle + (me.penFX - from[2 * head]) * hold;
+        me.penPY = fin[2 * head + 1] + me.penOY * settle + (me.penFY - from[2 * head + 1]) * hold;
         const tk = 1 - Math.exp(-dt * 12);
         me.tanX += (me.tanTX - me.tanX) * tk; me.tanY += (me.tanTY - me.tanY) * tk;
         const nl = Math.sqrt(me.tanX * me.tanX + me.tanY * me.tanY);
@@ -2233,7 +2337,7 @@ export default {
       // Fork: the trails ride with the world as the camera follows the pen.
       let dcx = me.camX - me.camPX, dcy = me.camY - me.camPY;
       me.camPX = me.camX; me.camPY = me.camY;
-      if (dcx > 0.1 || dcx < -0.1 || dcy > 0.1 || dcy < -0.1) { dcx = 0; dcy = 0; }   // a new context, not motion
+      if (camCut) { dcx = 0; dcy = 0; camCut = false; }                               // a new context, not motion
       if (me.aspV > me.asp * 1.1) { scratch.shift[0] = -dcy * wf * M / W; scratch.shift[1] = -dcx * wf * M / H; }
       else { scratch.shift[0] = -dcx * wf * M / W; scratch.shift[1] = dcy * wf * M / H; }
       // Trails drift toward the void — or, on the loom, toward the cloth beam.
@@ -2301,7 +2405,7 @@ export default {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, texs[0]);
       gl.uniform1i(UFeed('uPrev'), 0);
-      gl.uniform1i(UFeed('uGlow'), 1);
+      gl.uniform1i(UFeed('uHalo'), 1);
       gl.uniform2fv(UFeed('uCenter'), scratch.center);
       gl.uniform2fv(UFeed('uShift'), scratch.shift);
       gl.uniform1fv(UFeed('uZoom'), scratch.zoom);
@@ -2320,7 +2424,7 @@ export default {
       gl.uniform1i(UComp('uAccum'), 0);
       gl.uniform2f(UComp('uRes'), W, H);
       gl.uniform1fv(UComp('uTime'), scratch.time);
-      gl.uniform2fv(UComp('uCenter'), scratch.vig);
+      gl.uniform2fv(UComp('uVig'), scratch.vig);
       gl.uniform3fv(UComp('uRimCol'), cHot);
       gl.uniform3fv(UComp('uLatCol'), cLat);
       gl.uniform1fv(UComp('uGlow'), scratch.glow);
