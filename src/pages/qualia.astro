@@ -1358,8 +1358,20 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
        any lane; its tooltip names them. Takes NO auto margin: the header's
        .rig-head-spacer owns the single stretch that pushes the transport
        cluster right (an auto margin here would split the free space). */
-    .sp-lanes { white-space: nowrap; flex: 0 0 auto; }
+    .sp-lanes { white-space: nowrap; flex: 0 0 auto; position: relative; cursor: help; }
     .sp-lanes.live { color: var(--cyan); }
+    /* Own hover tip rather than a native title: the browser's tooltip is slow
+       and unreliable over a drag handle / in macOS fullscreen. Drops below the
+       header over the editor; the :has() lift keeps it above that sibling. */
+    .sp-lanes[data-tip]:hover::after {
+      content: attr(data-tip);
+      position: absolute; left: 0; top: calc(100% + 0.6rem); z-index: 5;
+      background: var(--void); border: 1px solid var(--border);
+      border-radius: 4px; padding: 0.3rem 0.5rem;
+      color: var(--text); font-size: 0.7rem; white-space: nowrap;
+      pointer-events: none;
+    }
+    #strudel-header:has(.sp-lanes:hover) { position: relative; z-index: 2; }
     /* Eval error indicator — shows the last Strudel syntax/runtime error right
        after the panel title. Hidden until set; clears on the next clean eval.
        flex-shrinks with an ellipsis (full text in the title tooltip) so a long
@@ -4928,7 +4940,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
   <div id="strudel-header">
     <span class="sp-title">strudel</span>
     <span class="sp-err" id="strudel-error" style="display:none" title="" role="alert"></span>
-    <span class="sp-tag sp-lanes" id="strudel-lanes">// REPL</span>
+    <span class="sp-tag sp-lanes" id="strudel-lanes" data-tip="no qualia lanes in this buffer">// REPL</span>
     <!-- The spacer owns the stretch that pins the transport…◌ × cluster right.
          It used to ride .sp-status's margin-left:auto — but ghost mode hides
          the status, which let the whole right cluster slump left. -->

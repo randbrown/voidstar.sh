@@ -635,13 +635,11 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
     if (key === _lastLaneKey) return;
     _lastLaneKey = key;
     laneEl.classList.toggle('live', lanes.length > 0);
-    if (!lanes.length) {
-      laneEl.removeAttribute('title');
-      return;
-    }
-    laneEl.title = `Qualia control lanes live in this buffer: ${lanes.join(', ')}. `
-      + 'They drive the visuals silently — a quale() or qphase() lane also '
-      + 'stands the matching auto mode down (qualia.autoYield(false) to keep both).';
+    // data-tip feeds the CSS hover tip (see .sp-lanes) — no native title, so
+    // the two don't stack.
+    laneEl.dataset.tip = lanes.length
+      ? `qualia lanes live: ${lanes.join(' · ')}`
+      : 'no qualia lanes in this buffer';
   }
 
   // Eval error indicator. Strudel reports syntax/runtime eval failures only to
