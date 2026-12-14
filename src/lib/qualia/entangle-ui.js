@@ -227,8 +227,11 @@ export function initEntangleUI({ core, mesh, actions = {} }) {
   launch.className = 'ctrl-btn';
   launch.title = 'Entanglement — observer participation';
   launch.innerHTML = '<span id="entangle-dot"></span>⊛ entangle';
+  // On /qualia the launcher lives in the stage card; elsewhere, the topbar.
+  const stageMount = document.getElementById('stage-entangle-mount');
   const topbarRight = document.getElementById('topbar-right');
-  if (topbarRight) topbarRight.appendChild(launch);
+  if (stageMount) { launch.className = 'qp-toggle'; stageMount.appendChild(launch); }
+  else if (topbarRight) topbarRight.appendChild(launch);
   else { launch.style.cssText = 'position:fixed;top:.6rem;right:.6rem;z-index:42'; document.body.appendChild(launch); }
 
   // ── HUD ─────────────────────────────────────────────────────────────────

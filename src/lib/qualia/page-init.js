@@ -10269,14 +10269,14 @@ export function initQualiaPage() {
     }
     core.start();
 
-    // Entanglement — audience participation layer. Self-mounts its topbar
-    // launcher, QR/moderation modal, and crowd HUD, and registers the
+    // Entanglement — audience participation layer. Self-mounts its launcher
+    // (stage card), QR/moderation modal, and crowd HUD, and registers the
     // core.onTick glue that folds the crowd snapshot into field.crowd. Runs
     // dormant (no network) until the performer opens a room.
     try { entangleEngine = initEntangleUI({ core, mesh, actions: { phaseNext } }); }
     catch (err) { console.error('[qualia] entangle init failed:', err); }
 
-    // Playback sync + tether remote. Self-mounts its topbar launcher and
+    // Playback sync + tether remote. Self-mounts its launcher (stage card) and
     // modal; dormant (no network) until the performer picks a role. The
     // remote's actions dispatch through the SAME padActions map as the
     // DOIO keystrokes and MIDI notes — three input paths, one behavior.
@@ -10409,6 +10409,26 @@ export function initQualiaPage() {
         },
       }, echo));
     } catch (err) { console.error('[qualia] sync init failed:', err); }
+
+    // Stage tab "live" dot — the output / entangle / sync launchers moved out
+    // of the topbar into the stage card, so the tab carries their at-a-glance
+    // state: lit while the output window is open, a room is live, or this
+    // device holds a sync role. Attribute observers only — nothing per frame.
+    {
+      const stageTab = document.querySelector('.qp-tab[data-card="stage-card"]');
+      const out = document.getElementById('btn-output');
+      const ent = document.getElementById('entangle-launch');
+      const syn = document.getElementById('qsync-launch');
+      const paint = () => stageTab?.classList.toggle('live',
+        !!out?.classList.contains('active') ||
+        ent?.dataset.live === '1' ||
+        !!syn?.classList.contains('role-leader') || !!syn?.classList.contains('role-follower'));
+      if (stageTab && typeof MutationObserver !== 'undefined') {
+        const mo = new MutationObserver(paint);
+        for (const el of [out, ent, syn]) if (el) mo.observe(el, { attributes: true, attributeFilter: ['class', 'data-live'] });
+      }
+      paint();
+    }
 
     // Restore audio source. `withMic` (from the "enable mic" overlay button)
     // forces audio mode to 'all' even if the persisted mode is 'off' — the

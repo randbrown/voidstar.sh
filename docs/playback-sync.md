@@ -25,7 +25,7 @@ All paths under `src/lib/qualia/` unless noted.
 |---|---|
 | `sync-protocol.js` | Wire contract: topics, room/token/key helpers, action + slider allowlists, the clock math (`projectLeaderPos`, `csyncSample`, `estimateOffset`). **The security gate.** |
 | `sync.js` | `createSync(deps)` — headless engine. Leader: beacon + csync pong + controller ingress. Follower: offset estimation + the lock loop. |
-| `sync-ui.js` | `initSyncUI(deps)` — self-mounting topbar launcher (`⌁ sync`) + modal (role, room, QRs, status, trim, A/V controls). |
+| `sync-ui.js` | `initSyncUI(deps)` — self-mounting launcher (`⌁ sync`, in the **stage** card on `/qualia`) + modal (role, room, QRs, status, trim, A/V controls). |
 | `sync-av.js` | `createSyncAV(deps)` — the WebRTC A/V feed layer: follower publishes fx canvas + recordable mix; leader composites feeds (pip/split/full/blend) and adopts remote audio as source `'remote'`. |
 | `tether-client.js` + `src/pages/lab/tether.astro` | The phone remote page. Loads no viz engine. (`/lab/spooky`, the old name, is a hash-preserving redirect stub.) |
 | `workers/entangle-signal/` | Same relay as entanglement; the sync topics are in its allowlist. **Redeploy the Worker when topics change.** |

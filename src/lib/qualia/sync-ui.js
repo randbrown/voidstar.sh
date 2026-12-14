@@ -124,8 +124,11 @@ export function initSyncUI(deps) {
   launch.className = 'ctrl-btn';
   launch.title = 'Playback sync — lock cycles/CPS across devices + tether remote';
   launch.innerHTML = '<span id="qsync-dot"></span>⌁ sync';
+  // On /qualia the launcher lives in the stage card; elsewhere, the topbar.
+  const stageMount = document.getElementById('stage-sync-mount');
   const topbarRight = document.getElementById('topbar-right');
-  if (topbarRight) topbarRight.appendChild(launch);
+  if (stageMount) { launch.className = 'qp-toggle'; stageMount.appendChild(launch); }
+  else if (topbarRight) topbarRight.appendChild(launch);
   else { launch.style.cssText = 'position:fixed;top:.6rem;right:7rem;z-index:42'; document.body.appendChild(launch); }
 
   // ── Modal shell ───────────────────────────────────────────────────────────
