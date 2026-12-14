@@ -209,7 +209,8 @@ export function installCodeApi(deps) {
   function resolveQualeId(q) {
     if (typeof q !== 'string' || !q.trim()) return null;
     const want = q.trim();
-    if (mesh.get(want)) return want;
+    const exact = mesh.get(want);          // also follows retired-id aliases
+    if (exact) return exact.id;
     const mods = mesh.list();
     const lower = want.toLowerCase();
     const byName = mods.find(m => m.name.toLowerCase() === lower)

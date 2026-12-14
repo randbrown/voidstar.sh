@@ -219,7 +219,7 @@ For ~32 bars across the horizon:
   pointing up read as ridge spikes.
 - Stroke twice for glow: wide (`lineWidth: 6`, low alpha) for bloom,
   then narrow (`lineWidth: 1.5`, full alpha) for the beam — same
-  pattern as vintage-analog's oscilloscope mode.
+  pattern as vintage_analog's oscilloscope mode.
 - Below the polyline, fill with a vertical gradient from
   `palette.spectrum` (top) to near-transparent (bottom) for solidity.
 - Idle (no spectrum): `Math.sin(time + i * 0.4) * 0.4 + 0.4` per bar.

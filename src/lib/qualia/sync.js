@@ -168,6 +168,11 @@ export function createSync(deps = {}) {
       if (typeof msg.hit === 'string') {
         const tap = clampCtlTap(msg);
         if (tap) { deps.seqTap?.(tap.voice, tap.gain, tap.write); ctlStateSoon(); }
+        return;
+      }
+      if (typeof msg.q === 'string') {
+        // Quale picker — the host checks the id against its registry.
+        if (msg.q && msg.q.length <= 64) { deps.setQuale?.(msg.q); ctlStateSoon(); }
       }
     } catch (e) { console.warn('[sync] ctl dispatch failed:', e); }
   }
@@ -177,6 +182,10 @@ export function createSync(deps = {}) {
     let state = null;
     try { state = deps.getCtlState?.() || null; } catch {}
     if (!state) return;
+    // The quale list (for the tether's picker) rides only the targeted
+    // snapshot a controller gets on hello — it never changes mid-session, so
+    // the 1 Hz broadcast stays small. The phone merges snapshots, so it keeps.
+    if (target) { try { state = { ...state, quales: deps.getCtlQuales?.() || [] }; } catch {} }
     try { transport.send(ST.CSTATE, state, target); } catch {}
   }
 

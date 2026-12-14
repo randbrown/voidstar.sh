@@ -205,7 +205,7 @@ export function initEntangleUI({ core, mesh, actions = {} }) {
       .map(m => m.name || m.id)
       .join(' · ');
   } catch {}
-  if (!crowdReactiveLabels) crowdReactiveLabels = 'code · galaxy · anomaly · gargantua-void · dark-space · neural-field';
+  if (!crowdReactiveLabels) crowdReactiveLabels = 'code · galaxy · anomaly · gargantua · dark-space · neural-field';
 
   // ── Hot-path glue: fold the crowd snapshot into field.crowd each tick. ────
   // Runs at the react cadence (≤60Hz), before computeChannels. reduceInto is

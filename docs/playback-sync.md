@@ -89,6 +89,11 @@ and MIDI notes (`page-init.js`) — three input paths, one behavior, no drift. I
 allowlisted (`CTL_ACTIONS`, `CTL_SLIDERS` + clamps in `sync-protocol.js`), rate-limited
 per peer, and never eval'd — same posture as entangle ingress.
 
+The **quale** tab also has a jump-to picker listing every quale as `Display Name · code_id`.
+The list rides only the targeted `cstate` a controller gets on hello (`quales`, from
+`getCtlQuales`); a pick is sent as `{k, q:<id>}` and the host only acts on an id its registry
+knows (`setQuale` in the sync deps — same quantized scene change as prev/next).
+
 Tabs: **rig** (freeze stack + **grab**, the **octave** pad + drives, the **★ solo** macro pad (lift + delay) with the four
 boost pedal pads under it — mid · bloom · ep · sat, each its own on/off, independent of solo — strip toggles, the **signal ▶/■** state
 pad beside pause — the rig's signal transport is session-local, so after a rig reload

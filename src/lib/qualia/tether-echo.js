@@ -43,7 +43,7 @@ const onOff = (b) => (b ? 'on' : 'off');
 
 /**
  * Describe one tether command for the audience.
- * @param {'a'|'s'|'hit'} kind  action, slider, or drum-pad tap
+ * @param {'a'|'s'|'hit'|'q'} kind  action, slider, drum-pad tap, or quale pick
  * @param {string} id           action id / slider id / drum voice
  * @param {*} value             slider value, or {gain, write} for a tap
  * @param {object|null} s       getCtlState() snapshot taken AFTER the command
@@ -52,6 +52,7 @@ const onOff = (b) => (b ? 'on' : 'off');
 export function describeTether(kind, id, value, s) {
   s = s || {};
   if (kind === 's') return describeSlider(id, value);
+  if (kind === 'q') return { label: `quale → ${s.quale || id}`, code: `qualia.quale('${s.qualeId || id}')` };
   if (kind === 'hit') {
     const write = !!value?.write;
     return { label: `drum hit ${id}${write ? ' (written)' : ''}`, code: null };
@@ -170,6 +171,12 @@ export function wrapTetherDeps(deps, echo) {
     out.applySlider = (id, v) => {
       echo.hush(() => deps.applySlider(id, v));
       if (echo.isTetherEnabled()) report('s', id, v);
+    };
+  }
+  if (deps.setQuale) {
+    out.setQuale = (id) => {
+      echo.hush(() => deps.setQuale(id));
+      if (echo.isTetherEnabled()) report('q', id);
     };
   }
   if (deps.seqTap) {

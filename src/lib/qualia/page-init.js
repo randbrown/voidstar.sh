@@ -2,7 +2,7 @@
 // resolves the ESM import graph correctly — inline <script type="module"> in
 // .astro pages is served verbatim and would 404 on the relative paths.
 
-import { createMesh }    from './registry.js';
+import { createMesh, canonQualeId, migrateQualeIds } from './registry.js';
 import { createCore }    from './core.js';
 import { initEntangleUI } from './entangle-ui.js';
 import { createAudio }   from './audio.js';
@@ -70,7 +70,7 @@ import nullQuale       from './fx/null.js';
 import chladni         from './fx/chladni.js';
 import singularityLens from './fx/singularity-lens.js';
 import neuralField     from './fx/neural-field.js';
-import gargantuaVoid   from './fx/gargantua-void.js';
+import gargantua       from './fx/gargantua.js';
 import voidstarLogo    from './fx/voidstar-logo.js';
 import fractal         from './fx/fractal.js';
 import maths           from './fx/maths.js';
@@ -100,7 +100,7 @@ import fire           from './fx/fire.js';
 import wake           from './fx/wake.js';
 import iconism        from './fx/iconism.js';
 import conway         from './fx/conway.js';
-import noMansLand2    from './fx/no-mans-land-2.js';
+import noMansLand     from './fx/no-mans-land-2.js';
 import scanQuale      from './fx/scan.js';
 import friston        from './fx/friston.js';
 
@@ -199,24 +199,29 @@ const HARD_KICK_LIMITS = {
 };
 
 export function initQualiaPage() {
+  // Carry state saved under retired quale ids over before anything reads it.
+  migrateQualeIds();
   // ── Registry ──────────────────────────────────────────────────────────────
   const mesh = createMesh();
   // Registration order drives the fx-select dropdown order AND the new-user
   // default (mesh.ids()[0] — see initialFx in boot). Null leads both: the
   // blank quale is what shows when nothing else has been specified.
+  // Null first, then the source/utility quales (camera, video, telemetry,
+  // spectrum), then the main acts.
   mesh.register(nullQuale);
+  mesh.register(camera);
+  mesh.register(video);
+  mesh.register(telemetry);
   mesh.register(spectrum);
   mesh.register(chladni);
   mesh.register(singularityLens);
-  mesh.register(gargantuaVoid);
+  mesh.register(gargantua);
   mesh.register(voidstarLogo);
   mesh.register(neuralField);
   mesh.register(fractal);
   mesh.register(maths);
   mesh.register(vintageAnalog);
   mesh.register(synthwave);
-  mesh.register(telemetry);
-  mesh.register(camera);
   mesh.register(nullPortal);
   mesh.register(darkSpace);
   mesh.register(code);
@@ -231,7 +236,6 @@ export function initQualiaPage() {
   mesh.register(textQuale);
   mesh.register(nightcall);
   mesh.register(chaos);
-  mesh.register(video);
   mesh.register(arcade);
   mesh.register(gear);
   mesh.register(fire);
@@ -239,7 +243,7 @@ export function initQualiaPage() {
   mesh.register(iconism);
   mesh.register(conway);
   mesh.register(friston);
-  mesh.register(noMansLand2);
+  mesh.register(noMansLand);
   mesh.register(scanQuale);
 
   // ── Topbar refs ───────────────────────────────────────────────────────────
@@ -8395,8 +8399,9 @@ export function initQualiaPage() {
     // 1. Per-fx state → localStorage. core.setActive() picks them up on rebuild.
     if (q.fx && typeof q.fx === 'object') {
       for (const [fxId, body] of Object.entries(q.fx)) {
-        if (body?.params)     saveFxParams(fxId, body.params);
-        if (body?.modweights) saveFxModWeights(fxId, body.modweights);
+        // canonQualeId: a qualem saved before a quale was renamed.
+        if (body?.params)     saveFxParams(canonQualeId(fxId), body.params);
+        if (body?.modweights) saveFxModWeights(canonQualeId(fxId), body.modweights);
       }
     }
 
@@ -8412,11 +8417,12 @@ export function initQualiaPage() {
     }
 
     // 3. Active fx — clean rebuild that swallows the new fx params.
-    if (q.activeFxId && mesh.get(q.activeFxId)) {
+    const recallFxId = mesh.get(q.activeFxId)?.id;
+    if (recallFxId) {
       runSceneTransition();   // dissolve from the current scene into the recalled one
-      try { await core.setActive(q.activeFxId); }
+      try { await core.setActive(recallFxId); }
       catch (e) { console.warn('[qualia] qualem setActive failed:', e); }
-      fxSelect.value = q.activeFxId;
+      fxSelect.value = recallFxId;
     }
 
     // 4. Audio
@@ -10259,7 +10265,7 @@ export function initQualiaPage() {
   // ── Boot ──────────────────────────────────────────────────────────────────
   async function boot(opts = {}) {
     overlayUI.classList.add('hidden');
-    const initialFx = mesh.get(stored.fxId) ? stored.fxId : mesh.ids()[0];
+    const initialFx = mesh.get(stored.fxId)?.id || mesh.ids()[0];
     try {
       await core.setActive(initialFx);
     } catch (err) {
@@ -10348,6 +10354,19 @@ export function initQualiaPage() {
         seqTap: (voice, gain, write) => {
           try { sequencer.tapHit?.(voice, { gain, write }); } catch {}
         },
+        // Tether quale picker: jump straight to a quale by id. The id comes
+        // off the wire, so it only counts if it names a registered quale.
+        setQuale: (id) => {
+          const mod = mesh.get(id);
+          if (!mod || mod.id === core.activeId()) return;
+          echo.log(`qualia.quale('${mod.id}')`);
+          quantizedSceneChange(() => {
+            runSceneTransition();
+            core.setActive(mod.id).catch(err => console.error('[qualia] setActive failed:', err));
+          });
+        },
+        // The picker's list — sent once per tether hello, not every snapshot.
+        getCtlQuales: () => mesh.list().map(m => ({ id: m.id, name: m.name || m.id })),
         getCtlState: () => {
           let model = null;
           try { model = sequencer.patterns?.getCurrent?.() || null; } catch {}
@@ -10395,6 +10414,7 @@ export function initQualiaPage() {
             deckMuted:   !!filePlayer.getMuted?.(),
             deckRecArmed: recWithPlay,
             quale: qualeName,
+            qualeId: activeId || '',
             voices: sequencer.getVoices?.() || [],
             grid: model ? { beats: model.beats, steps: model.steps, cycles: model.cycles } : null,
             tapUndoDepth: tapHist.undo,

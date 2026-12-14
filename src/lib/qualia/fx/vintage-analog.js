@@ -40,7 +40,7 @@ const WARMUP_SECONDS = 60;
 
 /** @type {import('../types.js').QFXModule} */
 export default {
-  id: 'vintage-analog',
+  id: 'vintage_analog',
   name: 'Vintage Analog',
   contextType: 'canvas2d',
 

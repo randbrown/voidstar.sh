@@ -156,7 +156,7 @@ const SCALES = ['minor', 'major', 'dorian', 'mixolydian', 'lydian',
 // Quales that read well unattended — camera/video need a source, and the
 // logo/roadbook ones are set-dressing rather than a main act.
 const QUALE_IDS = ['chladni', 'fractal', 'galaxy', 'singularity_lens',
-                   'gargantua_void', 'neural_field', 'synthwave',
+                   'gargantua', 'neural_field', 'synthwave',
                    'atomic_orbital', 'dark_space', 'anomaly', 'chaos',
                    'fire', 'wake', 'spectrum', 'maths', 'telemetry',
                    'detector', 'ghost_machine', 'gear'];

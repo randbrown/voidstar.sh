@@ -1023,7 +1023,7 @@ toggles, `mixer.*`) all still exist unchanged.
 - **api echo (training mode)**: `qualia.echo(true)` (or the diagnostics-card
   toggle) prints each UI action's `qualia.*` equivalent in a console strip at
   the bottom of the stage — move a slider and read off its param id, switch a
-  quale and see `qualia.quale('no_mans_land_2')`. Click a line to copy it.
+  quale and see `qualia.quale('no_mans_land')`. Click a line to copy it.
   Every camera and pose control echoes too: camera on/off, camera picker,
   size / rotate / mirror / split / flip, zoom, low light, hardware rows, and
   each pose-card slider (`qualia.pose.thresholds({ detect: 0.3 })`, …).

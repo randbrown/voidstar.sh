@@ -299,7 +299,7 @@ export async function initTetherClient(root) {
     // { delaySec, countIn, transient, free } — free-run record arming, mirrored
     // from the rig so the mode chips read the host's truth.
     recArm: null,
-    freezeDepth: 0, quale: '', voices: [], grid: null,
+    freezeDepth: 0, quale: '', qualeId: '', quales: [], voices: [], grid: null,
     tapUndoDepth: 0, tapRedoDepth: 0,
     walkOn: false, autoCycleOn: false, autoPhaseOn: false,
     earthOn: false, metalOn: false, springOn: false, delayOn: false, reverbOn: false, compOn: false,
@@ -312,9 +312,11 @@ export async function initTetherClient(root) {
   transport.on(ST.CSTATE, (s) => {
     if (!s || typeof s !== 'object') return;
     const voicesChanged = JSON.stringify(s.voices || []) !== JSON.stringify(state.voices || []);
+    // The quale list arrives once (on hello) — rebuild so the picker fills.
+    const qualesChanged = Array.isArray(s.quales) && s.quales.length !== (state.quales || []).length;
     state = { ...state, ...s };
     if (typeof s.tau === 'number') syncTau(s.tau);
-    if (voicesChanged) renderBody();     // pad grid shape changed → rebuild
+    if (voicesChanged || qualesChanged) renderBody();     // pad grid shape changed → rebuild
     else reflect();                       // just repaint lit states / readouts
   });
   transport.on(ST.CLOCK, (b) => {
@@ -327,6 +329,7 @@ export async function initTetherClient(root) {
   // Every outbound control rides one of these three, so the ⏻ deactivate
   // guard here locks the entire pad at the source (no relay traffic).
   const act = (a) => { if (!padsLive) return; buzz(); try { transport.send(ST.CTL, { k: key, a }); } catch {} };
+  const pickQuale = (q) => { if (!padsLive || !q) return; buzz(); try { transport.send(ST.CTL, { k: key, q }); } catch {} };
   const sliderTimers = new Map();
   const slide = (s, v) => {
     if (!padsLive) return;
@@ -477,6 +480,27 @@ export async function initTetherClient(root) {
     wrap.append(labRow, input);
     return wrap;
   }
+  // Jump-to-quale picker: every quale on the host, as "Display Name · code_id"
+  // (the id is what quale("…") takes). A native <select>, so the phone's own
+  // wheel/list does the scrolling.
+  function qualePicker() {
+    const sel = el('select', 'sp-quale-pick');
+    sel.setAttribute('aria-label', 'Jump to quale');
+    const list = state.quales || [];
+    if (!list.length) {
+      const o = el('option', '', 'jump to… (waiting for the rig)');
+      o.value = ''; sel.append(o); sel.disabled = true;
+      return sel;
+    }
+    for (const q of list) {
+      const o = el('option', '', `${q.name} · ${q.id}`);
+      o.value = q.id; sel.append(o);
+    }
+    if (state.qualeId) sel.value = state.qualeId;
+    sel.addEventListener('change', () => { pickQuale(sel.value); sel.blur(); });
+    return sel;
+  }
+
   function grid(cols, ...children) {
     const g = el('div', 'sp-grid');
     g.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
@@ -698,6 +722,7 @@ export async function initTetherClient(root) {
       bodyEl.append(
         el('h3', 'sp-h', 'now showing'),
         el('div', 'sp-quale-name', state.quale || '—'),
+        qualePicker(),
         el('h3', 'sp-h', 'navigate'),
         grid(2,
           padBtn('◀ quale', 'qualePrev', { sub: 'previous visual' }),
@@ -810,6 +835,8 @@ export async function initTetherClient(root) {
     if (cpsSlider && state.cps && document.activeElement !== cpsSlider) cpsSlider.value = String(state.cps);
     const qn = bodyEl.querySelector('.sp-quale-name');
     if (qn) qn.textContent = state.quale || '—';
+    const qp = bodyEl.querySelector('.sp-quale-pick');
+    if (qp && state.qualeId && document.activeElement !== qp) qp.value = state.qualeId;
   }
 
   render();

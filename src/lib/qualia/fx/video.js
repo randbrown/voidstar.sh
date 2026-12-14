@@ -99,7 +99,7 @@ const KICK_COOLDOWN_MS  = 1500; // tighter than page-init's 10s — this is per-
 // Pose-driven view transform smoothing. Pose channels carry residual landmark
 // jitter; low-pass the resolved transform so it reads as a deliberate camera
 // move, not noise. ~0.3s time constant; frame-rate independent via dt
-// (cf. gargantua-void / dark-space, which use dt*2.5).
+// (cf. gargantua / dark-space, which use dt*2.5).
 const POSE_SMOOTH_RATE = 3.5;
 
 // Per-source resume guard. A clip whose remembered position sits within this

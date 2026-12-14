@@ -30,7 +30,7 @@ export function poseShoulderSpan(p) {
   if (!sL || !sR || sL.visibility < SHOULDER_VIS || sR.visibility < SHOULDER_VIS) return 0;
   const dx = sR.x - sL.x, dy = sR.y - sL.y;
   const span = Math.sqrt(dx * dx + dy * dy);
-  // Same normalization gargantua-void uses: typical span ≈ 0.25, ±0.20 swing.
+  // Same normalization gargantua uses: typical span ≈ 0.25, ±0.20 swing.
   const v = (span - 0.25) / 0.20;
   return v < -1 ? -1 : v > 1 ? 1 : v;
 }
