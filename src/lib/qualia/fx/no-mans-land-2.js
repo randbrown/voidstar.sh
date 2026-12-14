@@ -1176,7 +1176,7 @@ export default {
   // id keeps the _2 suffix so persisted params and any patterns written
   // against it keep working; quale 1 is retired and the display name is
   // simply No Man's Land. quale('no mans land') fuzzy-matches here.
-  id: 'no_mans_land_2',
+  id: 'no_mans_land',
   name: 'No Man’s Land',
   contextType: 'three',
   // Full 3D scene with several standard-lit meshes + four additive shader

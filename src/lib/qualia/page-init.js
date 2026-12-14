@@ -2,7 +2,7 @@
 // resolves the ESM import graph correctly — inline <script type="module"> in
 // .astro pages is served verbatim and would 404 on the relative paths.
 
-import { createMesh }    from './registry.js';
+import { createMesh, canonQualeId, migrateQualeIds } from './registry.js';
 import { createCore }    from './core.js';
 import { initEntangleUI } from './entangle-ui.js';
 import { createAudio }   from './audio.js';
@@ -70,7 +70,7 @@ import nullQuale       from './fx/null.js';
 import chladni         from './fx/chladni.js';
 import singularityLens from './fx/singularity-lens.js';
 import neuralField     from './fx/neural-field.js';
-import gargantuaVoid   from './fx/gargantua-void.js';
+import gargantua       from './fx/gargantua.js';
 import voidstarLogo    from './fx/voidstar-logo.js';
 import fractal         from './fx/fractal.js';
 import maths           from './fx/maths.js';
@@ -100,7 +100,7 @@ import fire           from './fx/fire.js';
 import wake           from './fx/wake.js';
 import iconism        from './fx/iconism.js';
 import conway         from './fx/conway.js';
-import noMansLand2    from './fx/no-mans-land-2.js';
+import noMansLand     from './fx/no-mans-land-2.js';
 import scanQuale      from './fx/scan.js';
 import friston        from './fx/friston.js';
 import innerSpeech    from './fx/inner-speech.js';
@@ -201,24 +201,29 @@ const HARD_KICK_LIMITS = {
 };
 
 export function initQualiaPage() {
+  // Carry state saved under retired quale ids over before anything reads it.
+  migrateQualeIds();
   // ── Registry ──────────────────────────────────────────────────────────────
   const mesh = createMesh();
   // Registration order drives the fx-select dropdown order AND the new-user
   // default (mesh.ids()[0] — see initialFx in boot). Null leads both: the
   // blank quale is what shows when nothing else has been specified.
+  // Null first, then the source/utility quales (camera, video, telemetry,
+  // spectrum), then the main acts.
   mesh.register(nullQuale);
+  mesh.register(camera);
+  mesh.register(video);
+  mesh.register(telemetry);
   mesh.register(spectrum);
   mesh.register(chladni);
   mesh.register(singularityLens);
-  mesh.register(gargantuaVoid);
+  mesh.register(gargantua);
   mesh.register(voidstarLogo);
   mesh.register(neuralField);
   mesh.register(fractal);
   mesh.register(maths);
   mesh.register(vintageAnalog);
   mesh.register(synthwave);
-  mesh.register(telemetry);
-  mesh.register(camera);
   mesh.register(nullPortal);
   mesh.register(darkSpace);
   mesh.register(code);
@@ -233,7 +238,6 @@ export function initQualiaPage() {
   mesh.register(textQuale);
   mesh.register(nightcall);
   mesh.register(chaos);
-  mesh.register(video);
   mesh.register(arcade);
   mesh.register(gear);
   mesh.register(fire);
@@ -241,15 +245,13 @@ export function initQualiaPage() {
   mesh.register(iconism);
   mesh.register(conway);
   mesh.register(friston);
-  mesh.register(noMansLand2);
+  mesh.register(noMansLand);
   mesh.register(scanQuale);
   mesh.register(innerSpeech);
   mesh.register(thread);
 
   // ── Topbar refs ───────────────────────────────────────────────────────────
   const topbarEl   = document.getElementById('topbar');
-  const fpsEl      = document.getElementById('fps');
-  const lvlEl      = document.getElementById('lvl');
   const fxSelect   = document.getElementById('fx-select');
   const micSelect  = document.getElementById('mic-select');
   const camSelect  = document.getElementById('cam-select');
@@ -2269,6 +2271,67 @@ export function initQualiaPage() {
   // for display changes, so listen here too.
   window.matchMedia('(max-width: 768px), (pointer: coarse)')
     .addEventListener?.('change', setTabsVar);
+
+  // ── Lens gap ────────────────────────────────────────────────────────────
+  // A clip-on wide-angle lens over the laptop's built-in camera hangs down
+  // over the centre of the topbar. The camera card's "lens gap" slider reserves
+  // that band: CSS caps the title row's two halves (body.lens-gap +
+  // --lens-gap), and here a spacer goes into the control row in front of the
+  // first chip that would land under the lens, pushing it and the rest clear.
+  // First row only — a wrapped second row sits below the lens. Per-device
+  // (the lens is hardware), so it has its own key rather than riding the
+  // synced settings blob.
+  const LENS_GAP_KEY = 'voidstar.qualia.lensGap';
+  const lensRow    = document.getElementById('topbar-right');
+  const lensGapRow = document.querySelector('[data-qp="cam-lens-gap"]');
+  const lensSpacer = document.createElement('span');
+  lensSpacer.id = 'lens-gap-spacer';
+  lensSpacer.setAttribute('aria-hidden', 'true');
+  let lensGap = 0;
+  try { lensGap = Math.max(0, parseInt(localStorage.getItem(LENS_GAP_KEY), 10) || 0); } catch {}
+  let _lensRaf = 0;
+  function layoutLensGap() {
+    _lensRaf = 0;
+    if (!lensRow) return;
+    lensSpacer.style.display = 'none';      // measure the row as if ungapped
+    if (!lensGap) { lensSpacer.remove(); return; }
+    const zl = window.innerWidth / 2 - lensGap / 2;
+    const zr = zl + lensGap;
+    let rowTop = null, hit = null, hitLeft = 0;
+    for (const el of lensRow.children) {
+      if (el === lensSpacer) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width) continue;               // display:none chips
+      if (rowTop === null) rowTop = r.top;
+      else if (r.top > rowTop + r.height / 2) break;   // wrapped — past row one
+      if (r.right > zl) { if (r.left < zr) { hit = el; hitLeft = r.left; } break; }
+    }
+    if (!hit) { lensSpacer.remove(); return; }
+    if (lensSpacer.nextSibling !== hit) lensRow.insertBefore(lensSpacer, hit);
+    lensSpacer.style.width = `${Math.ceil(zr - hitLeft)}px`;
+    lensSpacer.style.display = '';
+  }
+  const queueLensGap = () => { if (!_lensRaf) _lensRaf = requestAnimationFrame(layoutLensGap); };
+  function setLensGap(px, persist = true) {
+    lensGap = Math.max(0, Math.round(px) || 0);
+    document.body.classList.toggle('lens-gap', lensGap > 0);
+    document.documentElement.style.setProperty('--lens-gap', `${lensGap}px`);
+    const input = lensGapRow?.querySelector('input[type=range]');
+    const val   = lensGapRow?.querySelector('.qp-val');
+    if (input) input.value = String(lensGap);
+    if (val) val.textContent = lensGap ? `${lensGap}px` : 'off';
+    if (persist) { try { localStorage.setItem(LENS_GAP_KEY, String(lensGap)); } catch {} }
+    queueLensGap();
+  }
+  lensGapRow?.querySelector('input[type=range]')
+    ?.addEventListener('input', e => setLensGap(parseInt(e.target.value, 10)));
+  setLensGap(lensGap, false);
+  window.addEventListener('resize', queueLensGap);
+  if (lensRow && typeof ResizeObserver !== 'undefined') {
+    // Chip widths move with theme fonts and late webfont loads.
+    const ro = new ResizeObserver(queueLensGap);
+    for (const el of lensRow.children) ro.observe(el);
+  }
 
   // ── Audio source mode (off / mic / mix / all) ──────────────────────────
   // The button is a 4-state selector matching real-world usage:
@@ -8340,8 +8403,9 @@ export function initQualiaPage() {
     // 1. Per-fx state → localStorage. core.setActive() picks them up on rebuild.
     if (q.fx && typeof q.fx === 'object') {
       for (const [fxId, body] of Object.entries(q.fx)) {
-        if (body?.params)     saveFxParams(fxId, body.params);
-        if (body?.modweights) saveFxModWeights(fxId, body.modweights);
+        // canonQualeId: a qualem saved before a quale was renamed.
+        if (body?.params)     saveFxParams(canonQualeId(fxId), body.params);
+        if (body?.modweights) saveFxModWeights(canonQualeId(fxId), body.modweights);
       }
     }
 
@@ -8357,11 +8421,12 @@ export function initQualiaPage() {
     }
 
     // 3. Active fx — clean rebuild that swallows the new fx params.
-    if (q.activeFxId && mesh.get(q.activeFxId)) {
+    const recallFxId = mesh.get(q.activeFxId)?.id;
+    if (recallFxId) {
       runSceneTransition();   // dissolve from the current scene into the recalled one
-      try { await core.setActive(q.activeFxId); }
+      try { await core.setActive(recallFxId); }
       catch (e) { console.warn('[qualia] qualem setActive failed:', e); }
-      fxSelect.value = q.activeFxId;
+      fxSelect.value = recallFxId;
     }
 
     // 4. Audio
@@ -10182,13 +10247,6 @@ export function initQualiaPage() {
   });
 
   core.onFps((fps, field) => {
-    fpsEl.textContent = `${String(fps).padStart(2, '0')} fps`;
-    if (audio.isEnabled()) {
-      const fmt = v => Math.round(v * 99).toString().padStart(2, '0');
-      lvlEl.textContent = `b${fmt(field.audio.bands.bass)} m${fmt(field.audio.bands.mids)} h${fmt(field.audio.bands.highs)}`;
-    } else {
-      lvlEl.textContent = 'audio off';
-    }
     if (diagCard && !diagCard.classList.contains('collapsed')) {
       const a = field.audio;
       const cutoff = performance.now() - 5000;
@@ -10211,7 +10269,7 @@ export function initQualiaPage() {
   // ── Boot ──────────────────────────────────────────────────────────────────
   async function boot(opts = {}) {
     overlayUI.classList.add('hidden');
-    const initialFx = mesh.get(stored.fxId) ? stored.fxId : mesh.ids()[0];
+    const initialFx = mesh.get(stored.fxId)?.id || mesh.ids()[0];
     try {
       await core.setActive(initialFx);
     } catch (err) {
@@ -10221,14 +10279,14 @@ export function initQualiaPage() {
     }
     core.start();
 
-    // Entanglement — audience participation layer. Self-mounts its topbar
-    // launcher, QR/moderation modal, and crowd HUD, and registers the
+    // Entanglement — audience participation layer. Self-mounts its launcher
+    // (stage card), QR/moderation modal, and crowd HUD, and registers the
     // core.onTick glue that folds the crowd snapshot into field.crowd. Runs
     // dormant (no network) until the performer opens a room.
     try { entangleEngine = initEntangleUI({ core, mesh, actions: { phaseNext } }); }
     catch (err) { console.error('[qualia] entangle init failed:', err); }
 
-    // Playback sync + tether remote. Self-mounts its topbar launcher and
+    // Playback sync + tether remote. Self-mounts its launcher (stage card) and
     // modal; dormant (no network) until the performer picks a role. The
     // remote's actions dispatch through the SAME padActions map as the
     // DOIO keystrokes and MIDI notes — three input paths, one behavior.
@@ -10300,6 +10358,19 @@ export function initQualiaPage() {
         seqTap: (voice, gain, write) => {
           try { sequencer.tapHit?.(voice, { gain, write }); } catch {}
         },
+        // Tether quale picker: jump straight to a quale by id. The id comes
+        // off the wire, so it only counts if it names a registered quale.
+        setQuale: (id) => {
+          const mod = mesh.get(id);
+          if (!mod || mod.id === core.activeId()) return;
+          echo.log(`qualia.quale('${mod.id}')`);
+          quantizedSceneChange(() => {
+            runSceneTransition();
+            core.setActive(mod.id).catch(err => console.error('[qualia] setActive failed:', err));
+          });
+        },
+        // The picker's list — sent once per tether hello, not every snapshot.
+        getCtlQuales: () => mesh.list().map(m => ({ id: m.id, name: m.name || m.id })),
         getCtlState: () => {
           let model = null;
           try { model = sequencer.patterns?.getCurrent?.() || null; } catch {}
@@ -10347,6 +10418,7 @@ export function initQualiaPage() {
             deckMuted:   !!filePlayer.getMuted?.(),
             deckRecArmed: recWithPlay,
             quale: qualeName,
+            qualeId: activeId || '',
             voices: sequencer.getVoices?.() || [],
             grid: model ? { beats: model.beats, steps: model.steps, cycles: model.cycles } : null,
             tapUndoDepth: tapHist.undo,
@@ -10361,6 +10433,26 @@ export function initQualiaPage() {
         },
       }, echo));
     } catch (err) { console.error('[qualia] sync init failed:', err); }
+
+    // Stage tab "live" dot — the output / entangle / sync launchers moved out
+    // of the topbar into the stage card, so the tab carries their at-a-glance
+    // state: lit while the output window is open, a room is live, or this
+    // device holds a sync role. Attribute observers only — nothing per frame.
+    {
+      const stageTab = document.querySelector('.qp-tab[data-card="stage-card"]');
+      const out = document.getElementById('btn-output');
+      const ent = document.getElementById('entangle-launch');
+      const syn = document.getElementById('qsync-launch');
+      const paint = () => stageTab?.classList.toggle('live',
+        !!out?.classList.contains('active') ||
+        ent?.dataset.live === '1' ||
+        !!syn?.classList.contains('role-leader') || !!syn?.classList.contains('role-follower'));
+      if (stageTab && typeof MutationObserver !== 'undefined') {
+        const mo = new MutationObserver(paint);
+        for (const el of [out, ent, syn]) if (el) mo.observe(el, { attributes: true, attributeFilter: ['class', 'data-live'] });
+      }
+      paint();
+    }
 
     // Restore audio source. `withMic` (from the "enable mic" overlay button)
     // forces audio mode to 'all' even if the persisted mode is 'off' — the

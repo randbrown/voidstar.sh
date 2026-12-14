@@ -632,10 +632,11 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
     return code;
   }
 
-  // ── Live-lane chip ────────────────────────────────────────────────────────
+  // ── Live-lane indicator ───────────────────────────────────────────────────
   // The q* control lanes are silent by design, so a buffer that's quietly
-  // driving the visuals looks identical in the UI to one that isn't. The chip
-  // names the lanes the current buffer declares, which is what "why did my
+  // driving the visuals looks identical in the UI to one that isn't. The
+  // header's "// REPL" tag lights up while the current buffer declares any
+  // lane and names them in its tooltip, which is what "why did my
   // quale stop cycling?" actually needs answered mid-set — including the case
   // where the answer is "the roller parked that lane because auto-cycle is on".
   //
@@ -649,17 +650,12 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
     const key = lanes.join(' ');
     if (key === _lastLaneKey) return;
     _lastLaneKey = key;
-    if (!lanes.length) {
-      laneEl.style.display = 'none';
-      laneEl.textContent = '';
-      laneEl.removeAttribute('title');
-      return;
-    }
-    laneEl.style.display = '';
-    laneEl.textContent = `⇢ ${lanes.join(' · ')}`;
-    laneEl.title = `Qualia control lanes live in this buffer: ${lanes.join(', ')}. `
-      + 'They drive the visuals silently — a quale() or qphase() lane also '
-      + 'stands the matching auto mode down (qualia.autoYield(false) to keep both).';
+    laneEl.classList.toggle('live', lanes.length > 0);
+    // data-tip feeds the CSS hover tip (see .sp-lanes) — no native title, so
+    // the two don't stack.
+    laneEl.dataset.tip = lanes.length
+      ? `qualia lanes live: ${lanes.join(' · ')}`
+      : 'no qualia lanes in this buffer';
   }
 
   // Eval error indicator. Strudel reports syntax/runtime eval failures only to

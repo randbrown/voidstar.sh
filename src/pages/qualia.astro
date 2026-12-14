@@ -512,8 +512,19 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     .back-link:hover .brand-logo { filter: brightness(1.2) drop-shadow(0 0 6px var(--accent)); transform: scale(1.06); }
     .experiment-title { color: var(--text); font-weight: 500; }
     .experiment-tag   { color: var(--accent); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-    #fps     { color: var(--muted); min-width: 5ch; }
-    #lvl     { color: var(--muted); min-width: 11ch; font-size: 0.72rem; }
+    /* Lens gap — a clip-on wide-angle lens over the built-in camera hangs down
+       over the centre of the topbar. With a gap set (camera card → lens gap)
+       both rows keep that centre band empty: the title row's two halves are
+       capped short of it here, and page-init.js drops #lens-gap-spacer into
+       the control row so the chips flow around it. */
+    #lens-gap-spacer { flex: 0 0 auto; height: 1px; pointer-events: none; }
+    body.lens-gap #topbar-left {
+      max-width: calc(50vw - var(--lens-gap, 0px) / 2 - 0.9rem);
+    }
+    body.lens-gap #topbar-corner {
+      flex-shrink: 1; flex-wrap: wrap; justify-content: flex-end;
+      max-width: calc(50vw - var(--lens-gap, 0px) / 2 - 0.9rem - var(--topbar-pin-w, 5rem) - 1.5rem);
+    }
     /* Chron τ readout — persistent session stopwatch. Inline color is set
        by chron.js when redshift is active (horizon set); otherwise this
        muted default applies. min-width + tabular digits keep the wrapping
@@ -881,6 +892,11 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     }
     .qp-tab:hover  { color: var(--accent); border-color: var(--accent); }
     .qp-tab.active { color: var(--cyan);   border-color: var(--cyan); background: rgba(34,211,238,0.06); }
+    /* Stage tab: a dot while the output window, entanglement or sync is live. */
+    .qp-tab.live::before {
+      content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+      background: var(--cyan); margin-right: 0.35rem; vertical-align: middle;
+    }
     /* Zen mode hides the bottom-left card stack AND the mobile tab bar so
        the viewport is just the active fx. setZen() in page-init also drops
        --tabs-h to 0 so any anchored elements (#video preview) reclaim the
@@ -1344,18 +1360,27 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     .sp-tag   { color: var(--accent); margin-left: 0.25rem; }
     .sp-status { color: var(--muted); margin-left: auto; font-size: 0.7rem; }
     .sp-status.live { color: var(--pink); }
-    /* Live qualia control lanes in the current buffer. The lanes are silent by
-       design, so without this nothing in the UI admits they exist — and three
-       songs into a set "why did my quale stop cycling?" needs an answer that
-       isn't "scroll the editor". Sits next to the title (it describes the
-       buffer, same as the title does) and takes NO auto margin: the header's
+    /* The "// REPL" tag doubles as the live-lane indicator. Qualia control
+       lanes are silent by design, so without a signal nothing in the UI admits
+       they exist — and "why did my quale stop cycling?" needs an answer that
+       isn't "scroll the editor". The tag turns cyan while the buffer declares
+       any lane; its tooltip names them. Takes NO auto margin: the header's
        .rig-head-spacer owns the single stretch that pushes the transport
        cluster right (an auto margin here would split the free space). */
-    .sp-lanes {
-      margin-left: 0.5rem; font-size: 0.65rem; letter-spacing: 0.03em;
-      color: var(--cyan); border: 1px solid var(--border); border-radius: 4px;
-      padding: 0.1rem 0.35rem; white-space: nowrap; flex: 0 0 auto;
+    .sp-lanes { white-space: nowrap; flex: 0 0 auto; position: relative; cursor: help; }
+    .sp-lanes.live { color: var(--cyan); }
+    /* Own hover tip rather than a native title: the browser's tooltip is slow
+       and unreliable over a drag handle / in macOS fullscreen. Drops below the
+       header over the editor; the :has() lift keeps it above that sibling. */
+    .sp-lanes[data-tip]:hover::after {
+      content: attr(data-tip);
+      position: absolute; left: 0; top: calc(100% + 0.6rem); z-index: 5;
+      background: var(--void); border: 1px solid var(--border);
+      border-radius: 4px; padding: 0.3rem 0.5rem;
+      color: var(--text); font-size: 0.7rem; white-space: nowrap;
+      pointer-events: none;
     }
+    #strudel-header:has(.sp-lanes:hover) { position: relative; z-index: 2; }
     /* Eval error indicator — shows the last Strudel syntax/runtime error right
        after the panel title. Hidden until set; clears on the next clean eval.
        flex-shrinks with an ellipsis (full text in the title tooltip) so a long
@@ -2001,7 +2026,6 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       #topbar-left  { gap: 0.5rem; }
       #topbar-right { gap: 0.3rem; }
       #topbar-corner { gap: 0.3rem; flex-wrap: wrap; justify-content: flex-end; }
-      #lvl { display: none; }
       /* Tighter horizontal padding reclaims ~0.3rem per button — enough for
          the full corner cluster to sit on one line at typical phone widths. */
       .ctrl-btn     { padding: 0.32rem 0.45rem; font-size: 0.7rem; }
@@ -3474,14 +3498,13 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     </div>
     <div id="topbar-corner">
       <button class="ctrl-btn" id="btn-strudel" title="Strudel REPL (S)">strudel</button>
-      <button class="ctrl-btn" id="btn-code" title="Live coding mode (⇧L) — snapshot the scene, then switch off auto-cycle/phase, post fx, layers, cam walk + logo and blank to the null quale. Tap again to restore. Same as qualia.code(true)." aria-pressed="false">code</button>
       <button class="ctrl-btn" id="btn-sequencer" title="Pattern sequencer (Q)">seq</button>
-      <button class="ctrl-btn" id="btn-vocoder" title="Vox — vocal fx (W)">vox</button>
       <button class="ctrl-btn" id="btn-looper" title="Rig — live signal + looper (G)">rig</button>
-      <button class="ctrl-btn" id="btn-mixer" title="Mixer — levels, mutes, limiters &amp; clip meters">mix</button>
+      <button class="ctrl-btn" id="btn-vocoder" title="Vox — vocal fx (W)">vox</button>
       <button class="ctrl-btn" id="btn-deck" title="Deck — play an audio file (mp3/wav/…) through the qualia signal; playback-synced screen recording + rig stem">deck</button>
+      <button class="ctrl-btn" id="btn-mixer" title="Mixer — levels, mutes, limiters &amp; clip meters">mix</button>
+      <button class="ctrl-btn" id="btn-code" title="Live coding mode (⇧L) — snapshot the scene, then switch off auto-cycle/phase, post fx, layers, cam walk + logo and blank to the null quale. Tap again to restore. Same as qualia.code(true)." aria-pressed="false">code</button>
       <div class="qg-group qg-capture" data-group="capture">
-        <button class="ctrl-btn" id="btn-output" title="Output window — a chrome-free popup mirroring the clean fx + overlay composite (no HUD), for a projector or OBS capture; the main window keeps its panels. Tap again to close.">⧉</button>
         <button class="ctrl-btn" id="btn-record" title="Record (Shift+R)">rec</button>
         <button type="button" class="ctrl-btn qg-trigger" id="btn-record-mode"
                 data-group-trigger="capture" aria-haspopup="menu" aria-expanded="false"
@@ -3522,10 +3545,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
        button IDs are preserved verbatim so every keyboard shortcut and
        page-init.js handler keeps working without changes. -->
   <div id="topbar-right">
-    <select id="theme-select" class="ctrl-btn" title="Theme (⇧T)"></select>
     <select id="fx-select" class="ctrl-btn" title="Active fx (V)"></select>
-    <span id="fps">-- fps</span>
-    <span id="lvl">b-- m-- h--</span>
     <button type="button" id="clip-indicator" title="Clip detected — a track is hitting full scale. Click to open the mixer.">CLIP</button>
     <span id="chron-hud" title="chron — session stopwatch (τ). Tap to open the chron panel (format · zen pulses · horizon).">τ 0:00</span>
     <div class="qg-group" data-group="audio">
@@ -3798,6 +3818,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
         <label>render cap<span class="qp-val">max</span></label>
         <input type="range" min="1" max="61" step="1" value="61">
       </div>
+      <div class="qp-row diag-row" title="Site theme. ⇧T cycles to the next one.">
+        <span class="diag-label">theme</span>
+        <select id="theme-select" class="qp-select" title="Theme (⇧T)"></select>
+      </div>
       <div class="qp-row diag-row" title="Training mode: every UI action prints its qualia.* API equivalent in a console strip at the bottom of the stage — learn the quale / param / preset ids by using the controls. Click a printed line to copy it. Also: qualia.echo(true).">
         <span class="diag-label">api echo</span>
         <button class="qp-toggle" id="btn-api-echo" aria-pressed="false">off</button>
@@ -3963,6 +3987,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       <div class="qp-row" data-qp="cam-zoom-unsupported" id="cam-zoom-unsupported" style="display:none">
         <label style="color:var(--muted); font-size:0.65rem;">zoom unavailable on this camera</label>
         <span></span>
+      </div>
+      <div class="qp-row" data-qp="cam-lens-gap" title="Lens gap — keeps the centre of the top bar empty so a clip-on wide-angle lens over the built-in camera doesn't cover any controls. Drag until the chips clear the lens; 0 = off. Stored on this device only.">
+        <label>lens gap<span class="qp-val">off</span></label>
+        <input type="range" min="0" max="400" step="10" value="0">
       </div>
       <div class="qp-row" data-qp="cam-lowlight" title="Software low-light boost for the pose detector only — brightens the frames the model sees; the preview and camera quale stay untouched. Works on any camera. Prefer the hardware exposure rows below when the camera offers them.">
         <label>low light<span class="qp-val">off</span></label>
@@ -4431,6 +4459,32 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
   <!-- Chron card — the session stopwatch's config surface. The stopwatch
        itself lives in src/lib/qualia/chron.js; the τ readout sits in the
        topbar and the pulses render into #chron-pulse. -->
+  <!-- Stage card — the set-up-once controls for a show (projector output,
+       audience entanglement, device sync / tether), kept out of the topbar.
+       entangle-ui.js and sync-ui.js mount their launchers into the two
+       *-mount spans; the tab shows a dot while any of the three is live. -->
+  <div id="stage-card" class="qp-card collapsed">
+    <div class="qp-head" data-toggle="stage-card">
+      <span class="qp-title">stage</span>
+      <span class="qp-spacer"></span>
+      <span>▾</span>
+    </div>
+    <div class="qp-body">
+      <div class="qp-row diag-row" title="Output window — a chrome-free popup mirroring the clean fx + overlay composite (no HUD), for a projector or OBS capture; the main window keeps its panels. Tap again to close.">
+        <span class="diag-label">output</span>
+        <button class="qp-toggle" id="btn-output">⧉ window</button>
+      </div>
+      <div class="qp-row diag-row" title="Entanglement — audience phones join by QR and feed the crowd channels.">
+        <span class="diag-label">audience</span>
+        <span id="stage-entangle-mount"></span>
+      </div>
+      <div class="qp-row diag-row" title="Playback sync — lock cycles/CPS across devices, plus the tether phone remote.">
+        <span class="diag-label">devices</span>
+        <span id="stage-sync-mount"></span>
+      </div>
+    </div>
+  </div>
+
   <div id="chron-card" class="qp-card collapsed">
     <div class="qp-head" data-toggle="chron-card">
       <span class="qp-title">chron</span>
@@ -4746,6 +4800,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
   <button class="qp-tab" data-card="crawler-card" role="tab">crawler</button>
   <button class="qp-tab" data-card="walk-card"   role="tab">walk</button>
   <button class="qp-tab" data-card="logo-card"   role="tab">logo</button>
+  <button class="qp-tab" data-card="stage-card"  role="tab">stage</button>
   <button class="qp-tab" data-card="chron-card"  role="tab">chron</button>
   <button class="qp-tab" data-card="diag-card"   role="tab">diag</button>
 </div>
@@ -4936,7 +4991,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
   <div id="strudel-header">
     <span class="sp-title">strudel</span>
     <span class="sp-err" id="strudel-error" style="display:none" title="" role="alert"></span>
-    <span class="sp-lanes" id="strudel-lanes" style="display:none" title=""></span>
+    <span class="sp-tag sp-lanes" id="strudel-lanes" data-tip="no qualia lanes in this buffer">// REPL</span>
     <!-- The spacer owns the stretch that pins the transport…◌ × cluster right.
          It used to ride .sp-status's margin-left:auto — but ghost mode hides
          the status, which let the whole right cluster slump left. -->

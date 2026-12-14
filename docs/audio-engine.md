@@ -734,6 +734,12 @@ e.g. the FaceTime cam and a sideways-clamped USB cam restores each one's own tra
 
 ---
 
+**Lens gap** (camera card → *lens gap*, `page-init.js`, key `voidstar.qualia.lensGap`): a clip-on
+wide-angle lens over the laptop's built-in camera hangs over the centre of the topbar. The slider
+reserves that centre band (px; 0 = off) — CSS caps the title row's halves via `body.lens-gap` +
+`--lens-gap`, and a `#lens-gap-spacer` is inserted into the first control row so chips flow around
+it. Per-device, so it is deliberately not part of the synced settings blob.
+
 ## Conventions when working in audio code
 
 - **Pick the right context.** New worklet-bearing DSP → the rig/looper native context. New

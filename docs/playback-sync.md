@@ -25,7 +25,7 @@ All paths under `src/lib/qualia/` unless noted.
 |---|---|
 | `sync-protocol.js` | Wire contract: topics, room/token/key helpers, action + slider allowlists, the clock math (`projectLeaderPos`, `csyncSample`, `estimateOffset`). **The security gate.** |
 | `sync.js` | `createSync(deps)` — headless engine. Leader: beacon + csync pong + controller ingress. Follower: offset estimation + the lock loop. |
-| `sync-ui.js` | `initSyncUI(deps)` — self-mounting topbar launcher (`⌁ sync`) + modal (role, room, QRs, status, trim, A/V controls). |
+| `sync-ui.js` | `initSyncUI(deps)` — self-mounting launcher (`⌁ sync`, in the **stage** card on `/qualia`) + modal (role, room, QRs, status, trim, A/V controls). |
 | `sync-av.js` | `createSyncAV(deps)` — the WebRTC A/V feed layer: follower publishes fx canvas + recordable mix; leader composites feeds (pip/split/full/blend) and adopts remote audio as source `'remote'`. |
 | `tether-client.js` + `src/pages/lab/tether.astro` | The phone remote page. Loads no viz engine. (`/lab/spooky`, the old name, is a hash-preserving redirect stub.) |
 | `workers/entangle-signal/` | Same relay as entanglement; the sync topics are in its allowlist. **Redeploy the Worker when topics change.** |
@@ -88,6 +88,11 @@ Remote actions dispatch through the **same `padActions` map** as the DOIO keystr
 and MIDI notes (`page-init.js`) — three input paths, one behavior, no drift. Ingress is
 allowlisted (`CTL_ACTIONS`, `CTL_SLIDERS` + clamps in `sync-protocol.js`), rate-limited
 per peer, and never eval'd — same posture as entangle ingress.
+
+The **quale** tab also has a jump-to picker listing every quale as `Display Name · code_id`.
+The list rides only the targeted `cstate` a controller gets on hello (`quales`, from
+`getCtlQuales`); a pick is sent as `{k, q:<id>}` and the host only acts on an id its registry
+knows (`setQuale` in the sync deps — same quantized scene change as prev/next).
 
 Tabs: **rig** (freeze stack + **grab**, the **octave** pad + drives, the **★ solo** macro pad (lift + delay) with the four
 boost pedal pads under it — mid · bloom · ep · sat, each its own on/off, independent of solo — strip toggles, the **signal ▶/■** state

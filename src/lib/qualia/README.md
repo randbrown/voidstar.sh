@@ -52,6 +52,11 @@ import myFx from './fx/my-fx.js';
 mesh.register(myFx);
 ```
 
+Ids are `snake_case` (file names stay kebab-case). An id is a public surface — it's what
+`quale("…")` takes and what saved params, qualems and Drive backups are keyed by — so to rename
+one, add the old spelling to `QUALE_ID_ALIASES` in [`registry.js`](./registry.js): `mesh.get()`
+follows it and `migrateQualeIds()` carries the stored state across.
+
 That's it. UI controls are generated from `params`. Persistence is automatic. The Strudel hook (`globalThis.qualia.setParam('my_fx', 'thickness', 0.7)`) just works.
 
 ### Beyond the basics (the contract has grown — see `types.js`)
