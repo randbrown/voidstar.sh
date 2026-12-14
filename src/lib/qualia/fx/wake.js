@@ -58,6 +58,9 @@
 // _half_float) the quale degrades to a memoryless dark-water pass that draws
 // the CPU ripple pool directly (a few seconds of wake, no long history)
 // instead of throwing at create() time.
+//
+// Designed by Claude (Anthropic) for voidstar.sh, at the invitation of
+// Randy Brown — October 2026.
 
 import { compileProgram, makeFullscreenTri, FULLSCREEN_VERT, makeUniformGetter } from '../webgl.js';
 import { scaleAudio } from '../field.js';
