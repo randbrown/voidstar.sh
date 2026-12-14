@@ -103,6 +103,7 @@ import conway         from './fx/conway.js';
 import noMansLand2    from './fx/no-mans-land-2.js';
 import scanQuale      from './fx/scan.js';
 import friston        from './fx/friston.js';
+import innerSpeech    from './fx/inner-speech.js';
 import thread         from './fx/thread.js';
 
 // Auto-phase: walks modes/presets WITHIN the active qfx (one quale's
@@ -242,6 +243,7 @@ export function initQualiaPage() {
   mesh.register(friston);
   mesh.register(noMansLand2);
   mesh.register(scanQuale);
+  mesh.register(innerSpeech);
   mesh.register(thread);
 
   // ── Topbar refs ───────────────────────────────────────────────────────────
