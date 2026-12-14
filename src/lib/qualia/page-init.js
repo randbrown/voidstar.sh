@@ -244,8 +244,6 @@ export function initQualiaPage() {
 
   // ── Topbar refs ───────────────────────────────────────────────────────────
   const topbarEl   = document.getElementById('topbar');
-  const fpsEl      = document.getElementById('fps');
-  const lvlEl      = document.getElementById('lvl');
   const fxSelect   = document.getElementById('fx-select');
   const micSelect  = document.getElementById('mic-select');
   const camSelect  = document.getElementById('cam-select');
@@ -2265,6 +2263,67 @@ export function initQualiaPage() {
   // for display changes, so listen here too.
   window.matchMedia('(max-width: 768px), (pointer: coarse)')
     .addEventListener?.('change', setTabsVar);
+
+  // ── Lens gap ────────────────────────────────────────────────────────────
+  // A clip-on wide-angle lens over the laptop's built-in camera hangs down
+  // over the centre of the topbar. The camera card's "lens gap" slider reserves
+  // that band: CSS caps the title row's two halves (body.lens-gap +
+  // --lens-gap), and here a spacer goes into the control row in front of the
+  // first chip that would land under the lens, pushing it and the rest clear.
+  // First row only — a wrapped second row sits below the lens. Per-device
+  // (the lens is hardware), so it has its own key rather than riding the
+  // synced settings blob.
+  const LENS_GAP_KEY = 'voidstar.qualia.lensGap';
+  const lensRow    = document.getElementById('topbar-right');
+  const lensGapRow = document.querySelector('[data-qp="cam-lens-gap"]');
+  const lensSpacer = document.createElement('span');
+  lensSpacer.id = 'lens-gap-spacer';
+  lensSpacer.setAttribute('aria-hidden', 'true');
+  let lensGap = 0;
+  try { lensGap = Math.max(0, parseInt(localStorage.getItem(LENS_GAP_KEY), 10) || 0); } catch {}
+  let _lensRaf = 0;
+  function layoutLensGap() {
+    _lensRaf = 0;
+    if (!lensRow) return;
+    lensSpacer.style.display = 'none';      // measure the row as if ungapped
+    if (!lensGap) { lensSpacer.remove(); return; }
+    const zl = window.innerWidth / 2 - lensGap / 2;
+    const zr = zl + lensGap;
+    let rowTop = null, hit = null, hitLeft = 0;
+    for (const el of lensRow.children) {
+      if (el === lensSpacer) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width) continue;               // display:none chips
+      if (rowTop === null) rowTop = r.top;
+      else if (r.top > rowTop + r.height / 2) break;   // wrapped — past row one
+      if (r.right > zl) { if (r.left < zr) { hit = el; hitLeft = r.left; } break; }
+    }
+    if (!hit) { lensSpacer.remove(); return; }
+    if (lensSpacer.nextSibling !== hit) lensRow.insertBefore(lensSpacer, hit);
+    lensSpacer.style.width = `${Math.ceil(zr - hitLeft)}px`;
+    lensSpacer.style.display = '';
+  }
+  const queueLensGap = () => { if (!_lensRaf) _lensRaf = requestAnimationFrame(layoutLensGap); };
+  function setLensGap(px, persist = true) {
+    lensGap = Math.max(0, Math.round(px) || 0);
+    document.body.classList.toggle('lens-gap', lensGap > 0);
+    document.documentElement.style.setProperty('--lens-gap', `${lensGap}px`);
+    const input = lensGapRow?.querySelector('input[type=range]');
+    const val   = lensGapRow?.querySelector('.qp-val');
+    if (input) input.value = String(lensGap);
+    if (val) val.textContent = lensGap ? `${lensGap}px` : 'off';
+    if (persist) { try { localStorage.setItem(LENS_GAP_KEY, String(lensGap)); } catch {} }
+    queueLensGap();
+  }
+  lensGapRow?.querySelector('input[type=range]')
+    ?.addEventListener('input', e => setLensGap(parseInt(e.target.value, 10)));
+  setLensGap(lensGap, false);
+  window.addEventListener('resize', queueLensGap);
+  if (lensRow && typeof ResizeObserver !== 'undefined') {
+    // Chip widths move with theme fonts and late webfont loads.
+    const ro = new ResizeObserver(queueLensGap);
+    for (const el of lensRow.children) ro.observe(el);
+  }
 
   // ── Audio source mode (off / mic / mix / all) ──────────────────────────
   // The button is a 4-state selector matching real-world usage:
@@ -10178,13 +10237,6 @@ export function initQualiaPage() {
   });
 
   core.onFps((fps, field) => {
-    fpsEl.textContent = `${String(fps).padStart(2, '0')} fps`;
-    if (audio.isEnabled()) {
-      const fmt = v => Math.round(v * 99).toString().padStart(2, '0');
-      lvlEl.textContent = `b${fmt(field.audio.bands.bass)} m${fmt(field.audio.bands.mids)} h${fmt(field.audio.bands.highs)}`;
-    } else {
-      lvlEl.textContent = 'audio off';
-    }
     if (diagCard && !diagCard.classList.contains('collapsed')) {
       const a = field.audio;
       const cutoff = performance.now() - 5000;

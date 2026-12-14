@@ -503,8 +503,19 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     .back-link:hover .brand-logo { filter: brightness(1.2) drop-shadow(0 0 6px var(--accent)); transform: scale(1.06); }
     .experiment-title { color: var(--text); font-weight: 500; }
     .experiment-tag   { color: var(--accent); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-    #fps     { color: var(--muted); min-width: 5ch; }
-    #lvl     { color: var(--muted); min-width: 11ch; font-size: 0.72rem; }
+    /* Lens gap — a clip-on wide-angle lens over the built-in camera hangs down
+       over the centre of the topbar. With a gap set (camera card → lens gap)
+       both rows keep that centre band empty: the title row's two halves are
+       capped short of it here, and page-init.js drops #lens-gap-spacer into
+       the control row so the chips flow around it. */
+    #lens-gap-spacer { flex: 0 0 auto; height: 1px; pointer-events: none; }
+    body.lens-gap #topbar-left {
+      max-width: calc(50vw - var(--lens-gap, 0px) / 2 - 0.9rem);
+    }
+    body.lens-gap #topbar-corner {
+      flex-shrink: 1; flex-wrap: wrap; justify-content: flex-end;
+      max-width: calc(50vw - var(--lens-gap, 0px) / 2 - 0.9rem - var(--topbar-pin-w, 5rem) - 1.5rem);
+    }
     /* Chron τ readout — persistent session stopwatch. Inline color is set
        by chron.js when redshift is active (horizon set); otherwise this
        muted default applies. min-width + tabular digits keep the wrapping
@@ -1956,7 +1967,6 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       #topbar-left  { gap: 0.5rem; }
       #topbar-right { gap: 0.3rem; }
       #topbar-corner { gap: 0.3rem; flex-wrap: wrap; justify-content: flex-end; }
-      #lvl { display: none; }
       /* Tighter horizontal padding reclaims ~0.3rem per button — enough for
          the full corner cluster to sit on one line at typical phone widths. */
       .ctrl-btn     { padding: 0.32rem 0.45rem; font-size: 0.7rem; }
@@ -3477,10 +3487,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
        button IDs are preserved verbatim so every keyboard shortcut and
        page-init.js handler keeps working without changes. -->
   <div id="topbar-right">
-    <select id="theme-select" class="ctrl-btn" title="Theme (⇧T)"></select>
     <select id="fx-select" class="ctrl-btn" title="Active fx (V)"></select>
-    <span id="fps">-- fps</span>
-    <span id="lvl">b-- m-- h--</span>
     <button type="button" id="clip-indicator" title="Clip detected — a track is hitting full scale. Click to open the mixer.">CLIP</button>
     <span id="chron-hud" title="chron — session stopwatch (τ). Tap to open the chron panel (format · zen pulses · horizon).">τ 0:00</span>
     <div class="qg-group" data-group="audio">
@@ -3753,6 +3760,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
         <label>render cap<span class="qp-val">max</span></label>
         <input type="range" min="1" max="61" step="1" value="61">
       </div>
+      <div class="qp-row diag-row" title="Site theme. ⇧T cycles to the next one.">
+        <span class="diag-label">theme</span>
+        <select id="theme-select" class="qp-select" title="Theme (⇧T)"></select>
+      </div>
       <div class="qp-row diag-row" title="Training mode: every UI action prints its qualia.* API equivalent in a console strip at the bottom of the stage — learn the quale / param / preset ids by using the controls. Click a printed line to copy it. Also: qualia.echo(true).">
         <span class="diag-label">api echo</span>
         <button class="qp-toggle" id="btn-api-echo" aria-pressed="false">off</button>
@@ -3912,6 +3923,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       <div class="qp-row" data-qp="cam-zoom-unsupported" id="cam-zoom-unsupported" style="display:none">
         <label style="color:var(--muted); font-size:0.65rem;">zoom unavailable on this camera</label>
         <span></span>
+      </div>
+      <div class="qp-row" data-qp="cam-lens-gap" title="Lens gap — keeps the centre of the top bar empty so a clip-on wide-angle lens over the built-in camera doesn't cover any controls. Drag until the chips clear the lens; 0 = off. Stored on this device only.">
+        <label>lens gap<span class="qp-val">off</span></label>
+        <input type="range" min="0" max="400" step="10" value="0">
       </div>
       <div class="qp-row" data-qp="cam-lowlight" title="Software low-light boost for the pose detector only — brightens the frames the model sees; the preview and camera quale stay untouched. Works on any camera. Prefer the hardware exposure rows below when the camera offers them.">
         <label>low light<span class="qp-val">off</span></label>
