@@ -306,7 +306,16 @@ export function createPose() {
   // Worker-only like hands: the fallback path just runs unanchored.
   let faceWanted = false;
   let faceBroken = false;   // detector failed to build → run unanchored
-  function setFaceAnchor(on) {
+  // strict (the phones): no face = no person, and a body that disagrees with
+  // the face is replaced by the head-only stand-in. Lenient (the performer's
+  // upper-body mode): the face only ever CONFIRMS — BlazeFace is a short-range
+  // model and routinely misses a small, dim or turned-away face on a desk /
+  // stage camera, so a missing face passes the bodies through untouched, and
+  // only a confidently-seen face overrules a body that sits somewhere else.
+  let faceStrict = true;
+  const FACE_OVERRULE_SCORE = 0.6;
+  function setFaceAnchor(on, { strict = true } = {}) {
+    faceStrict = !!strict;
     faceWanted = !!on;
     if (faceWanted) faceBroken = false;
     if (worker && useWorker) worker.postMessage({ type: 'face', on: faceWanted });
@@ -358,8 +367,9 @@ export function createPose() {
     return out;
   }
   function anchorToFace(list, face) {
-    if (!face) return [];          // no face in a selfie → nothing trustworthy; linger covers blinks
+    if (!face) return faceStrict ? [] : list;   // strict: no face in a selfie → nothing trustworthy; linger covers blinks
     for (const lms of list) if (bodyFitsFace(lms, face)) return [lms];
+    if (!faceStrict && !(face.score >= FACE_OVERRULE_SCORE)) return list;
     return [headOnly(face)];
   }
 
@@ -390,7 +400,9 @@ export function createPose() {
       // switched to canvas mid-flight) so a ghost pose can't reappear.
       if (!detectSource || detectSource !== msg.source) return;
       const t = msg.t;
-      let fresh = msg.landmarks ?? [];
+      // Gate the raw model bodies BEFORE the face anchor — its head-only
+      // stand-in is not a body and must not be judged as one.
+      let fresh = gateBodies(msg.landmarks ?? [], t);
       if (faceWanted && !faceBroken) {
         if ('face' in msg) {
           frame.face = msg.face;
@@ -398,7 +410,7 @@ export function createPose() {
         } else {
           // Detector still loading (or a transient miss): an unanchored body
           // is exactly the garbage we're guarding against — hold (linger).
-          fresh = [];
+          if (faceStrict) fresh = [];
         }
       }
       // Linger for BOTH sources: a single empty detection (a hand over the
@@ -532,6 +544,128 @@ export function createPose() {
     frame.people = scaleLandmarks(smoothed).map(shapePerson);
     frame.timestamp = timestamp;
   }
+
+  // ── Plausibility gate ────────────────────────────────────────────────────
+  // BlazePose always returns 33 confident-looking landmarks, even when the
+  // detector locked onto noise (dim room, a guitar on the wall) — visibility
+  // stays high on a skeleton that is plainly not a body. So the raw model
+  // output is sanity-checked here, before smoothing, on both detect paths. A
+  // rejected body is simply absent from that tick; linger holds the last good
+  // pose, so a stray bad frame never snaps anything. Bounds are deliberately
+  // loose — the gate removes the absurd, it does not judge posture:
+  //   • head + shoulders must sit in (or just off) the frame,
+  //   • the body can't be collapsed to a dot,
+  //   • a limb the model claims to SEE can't be far longer than the torso,
+  //   • a body far from every tracked one must repeat on the next tick
+  //     before it is admitted (kills one-frame ghosts and teleports).
+  let gateOn = true;
+  let gateAspect = 16 / 9;       // source w/h — landmarks are per-axis normalized
+  let gatePending = [];          // far-off candidate centres from the last tick
+  let gatePendingNext = [];
+  let gateLastT = 0;
+  const GATE_OFF_FRAME = 0.5;    // head/shoulders may sit this far outside
+  const GATE_MIN_BODY  = 0.015;  // shoulder span AND torso below this = a dot
+  const GATE_LIMB_MAX  = 1.8;    // seen limb segment vs max(shoulders, torso)
+  const GATE_LIMB_VIS  = 0.5;
+  // Upper-body framing (opt-in): the torso must also be the right way up —
+  // hips below shoulders, head above hips, along the camera's rotated "down".
+  // The classic bad lock in a dim chest-up frame is an inverted or sideways
+  // body; a seated / close performer is never legitimately either.
+  let gateUpright = false;
+  function noteGateAspect(source) {
+    const w = source.videoWidth || source.width || 0;
+    const h = source.videoHeight || source.height || 0;
+    if (w > 0 && h > 0) gateAspect = w / h;
+  }
+  function gateDist(a, b) {
+    const dx = (a.x - b.x) * gateAspect, dy = a.y - b.y;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+  function bodyShapeOk(lms) {
+    const n = lms[LM.HEAD], sL = lms[LM.L_SHOULDER], sR = lms[LM.R_SHOULDER];
+    const hL = lms[LM.L_HIP], hR = lms[LM.R_HIP];
+    if (!n || !sL || !sR || !hL || !hR) return false;
+    const lo = -GATE_OFF_FRAME, hi = 1 + GATE_OFF_FRAME;
+    let inside = 0;
+    for (const p of [n, sL, sR]) {
+      if (!(p.x > lo && p.x < hi && p.y > lo && p.y < hi)) return false;   // also catches NaN
+      if (p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) inside++;
+    }
+    if (inside === 0) return false;
+    const span = gateDist(sL, sR);
+    const tx = ((sL.x + sR.x) - (hL.x + hR.x)) * 0.5 * gateAspect;
+    const ty = ((sL.y + sR.y) - (hL.y + hR.y)) * 0.5;
+    const torso = Math.sqrt(tx * tx + ty * ty);
+    if (span < GATE_MIN_BODY && torso < GATE_MIN_BODY) return false;
+    if (gateUpright) {
+      // Raw-frame "down" for the current camera rotation (mirror is x-only).
+      let ux = 0, uy = 1;
+      switch (getRotation()) {
+        case  90: ux =  1; uy = 0; break;
+        case 180: ux =  0; uy = -1; break;
+        case 270: ux = -1; uy = 0; break;
+      }
+      const smx = (sL.x + sR.x) * 0.5, smy = (sL.y + sR.y) * 0.5;
+      const hmx = (hL.x + hR.x) * 0.5, hmy = (hL.y + hR.y) * 0.5;
+      const down = (ax, ay, bx, by) => (bx - ax) * gateAspect * ux + (by - ay) * uy;
+      if (down(smx, smy, hmx, hmy) <= 0) return false;     // hips above shoulders
+      if (down(n.x, n.y, hmx, hmy) <= 0) return false;     // head below hips
+    }
+    const limbMax = Math.max(span, torso) * GATE_LIMB_MAX;
+    const seg = (a, b) => {
+      const A = lms[a], B = lms[b];
+      if (!A || !B) return true;
+      if ((A.visibility ?? 0) < GATE_LIMB_VIS || (B.visibility ?? 0) < GATE_LIMB_VIS) return true;
+      return gateDist(A, B) <= limbMax;
+    };
+    return seg(LM.L_SHOULDER, LM.L_ELBOW) && seg(LM.L_ELBOW, LM.L_WRIST)
+        && seg(LM.R_SHOULDER, LM.R_ELBOW) && seg(LM.R_ELBOW, LM.R_WRIST);
+  }
+  function gateBodies(list, t) {
+    if (!gateOn || !list.length) { gatePending.length = 0; gateLastT = t; return list; }
+    // Jump allowance scales with the tick gap so a slow detect rate (the
+    // stutter aesthetic, a heavy model) never reads real motion as a teleport.
+    const dt = gateLastT ? Math.min(2, Math.max(0, (t - gateLastT) / 1000)) : 0;
+    gateLastT = t;
+    const jump = Math.max(0.35, 2.5 * dt);
+    const near = Math.max(0.25, 1.5 * dt);
+    gatePendingNext.length = 0;
+    let out = null;                      // allocated only once something is dropped
+    for (let i = 0; i < list.length; i++) {
+      const lms = list[i];
+      let ok = bodyShapeOk(lms);
+      if (ok) {
+        const cx = (lms[LM.L_SHOULDER].x + lms[LM.R_SHOULDER].x) * 0.5;
+        const cy = (lms[LM.L_SHOULDER].y + lms[LM.R_SHOULDER].y) * 0.5;
+        let known = false;
+        for (let p = 0; p < smoothed.length && !known; p++) {
+          const s = smoothed[p], a = s[LM.L_SHOULDER], b = s[LM.R_SHOULDER];
+          if (!a || !b) continue;
+          const dx = ((a.x + b.x) * 0.5 - cx) * gateAspect, dy = (a.y + b.y) * 0.5 - cy;
+          if (dx * dx + dy * dy < jump * jump) known = true;
+        }
+        if (!known) {
+          // New arrival or teleport: admit only if the previous tick saw a
+          // candidate in the same place.
+          let seen = false;
+          for (let p = 0; p < gatePending.length && !seen; p += 2) {
+            const dx = (gatePending[p] - cx) * gateAspect, dy = gatePending[p + 1] - cy;
+            if (dx * dx + dy * dy < near * near) seen = true;
+          }
+          gatePendingNext.push(cx, cy);
+          ok = seen;
+        }
+      }
+      if (!ok && !out) out = list.slice(0, i);
+      else if (ok && out) out.push(lms);
+    }
+    const swap = gatePending; gatePending = gatePendingNext; gatePendingNext = swap;
+    return out || list;
+  }
+  /** Plausibility gate on/off (default on) — an escape hatch, not a UI knob. */
+  function setPlausibilityGate(on) { gateOn = !!on; gatePending.length = 0; return gateOn; }
+  /** Upper-body framing: the gate also requires an upright torso. */
+  function setUprightOnly(on) { gateUpright = !!on; return gateUpright; }
 
   // Fold a detection result (from the worker or the main-thread landmarker)
   // into the smoothed pose, with a linger grace so a single dropped/empty
@@ -763,7 +897,7 @@ export function createPose() {
   // fixing the image at the sensor beats any software boost.
   const CAM_CAP_NAMES = [
     'exposureMode', 'exposureCompensation', 'exposureTime', 'iso',
-    'brightness', 'contrast', 'colorTemperature', 'torch',
+    'brightness', 'contrast', 'whiteBalanceMode', 'colorTemperature', 'torch',
   ];
   function getCamCaps() {
     if (!activeTrack) return null;
@@ -945,6 +1079,7 @@ export function createPose() {
     if (!source) return;
     const src = detectSource;
     const t = performance.now();
+    noteGateAspect(source);
     workerBusy = true;
     workerSentAt = t;
     createImageBitmap(source).then((bitmap) => {
@@ -1060,10 +1195,11 @@ export function createPose() {
       let det = source, map = null;
       const w = source.videoWidth || source.width || 0;
       const h = source.videoHeight || source.height || 0;
+      if (w && h) gateAspect = w / h;
       if (w && h && (lowLightActive() || inputPad > 0)) ({ src: det, map } = prepFrame(source, w, h));
       if (!lowLightActive()) lowLightGain = 1;
       const result = landmarker.detectForVideo(det, t);
-      const fresh = unpadLandmarks(result.landmarks ?? [], map);
+      const fresh = gateBodies(unpadLandmarks(result.landmarks ?? [], map), t);
       applyPoseResult(fresh, t); // linger for both sources — see the worker path
     } catch { /* swallow timestamp regressions */ }
   }
@@ -1205,6 +1341,9 @@ export function createPose() {
     setDetectFps,
     setLowLight,
     setInputPad,
+    setPlausibilityGate,
+    setUprightOnly,
+    getActiveDeviceId: () => activeDeviceId,
     setFaceAnchor,
     isFaceAnchored: () => faceWanted,
     setBodyEnabled,
