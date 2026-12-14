@@ -1351,18 +1351,15 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     .sp-tag   { color: var(--accent); margin-left: 0.25rem; }
     .sp-status { color: var(--muted); margin-left: auto; font-size: 0.7rem; }
     .sp-status.live { color: var(--pink); }
-    /* Live qualia control lanes in the current buffer. The lanes are silent by
-       design, so without this nothing in the UI admits they exist — and three
-       songs into a set "why did my quale stop cycling?" needs an answer that
-       isn't "scroll the editor". Sits next to the title (it describes the
-       buffer, same as the title does) and takes NO auto margin: the header's
+    /* The "// REPL" tag doubles as the live-lane indicator. Qualia control
+       lanes are silent by design, so without a signal nothing in the UI admits
+       they exist — and "why did my quale stop cycling?" needs an answer that
+       isn't "scroll the editor". The tag turns cyan while the buffer declares
+       any lane; its tooltip names them. Takes NO auto margin: the header's
        .rig-head-spacer owns the single stretch that pushes the transport
        cluster right (an auto margin here would split the free space). */
-    .sp-lanes {
-      margin-left: 0.5rem; font-size: 0.65rem; letter-spacing: 0.03em;
-      color: var(--cyan); border: 1px solid var(--border); border-radius: 4px;
-      padding: 0.1rem 0.35rem; white-space: nowrap; flex: 0 0 auto;
-    }
+    .sp-lanes { white-space: nowrap; flex: 0 0 auto; }
+    .sp-lanes.live { color: var(--cyan); }
     /* Eval error indicator — shows the last Strudel syntax/runtime error right
        after the panel title. Hidden until set; clears on the next clean eval.
        flex-shrinks with an ellipsis (full text in the title tooltip) so a long
@@ -4931,7 +4928,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
   <div id="strudel-header">
     <span class="sp-title">strudel</span>
     <span class="sp-err" id="strudel-error" style="display:none" title="" role="alert"></span>
-    <span class="sp-lanes" id="strudel-lanes" style="display:none" title=""></span>
+    <span class="sp-tag sp-lanes" id="strudel-lanes">// REPL</span>
     <!-- The spacer owns the stretch that pins the transport…◌ × cluster right.
          It used to ride .sp-status's margin-left:auto — but ghost mode hides
          the status, which let the whole right cluster slump left. -->

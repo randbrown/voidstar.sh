@@ -605,8 +605,9 @@ fires and auto-cycle yields.
 ### Which lanes are live?
 
 Silent lanes leave no trace in the UI, which is a problem three songs into a
-set. The Strudel panel header shows a chip — `⇢ quale · qphase · qset` — naming
-the lanes the current buffer declares. Patterned knobs count too, listed
+set. The Strudel panel header's `// REPL` tag turns cyan while the current
+buffer declares any lane, and its tooltip names them (`quale, qphase, qset`).
+Patterned knobs count too, listed
 collectively as `qualia.*` (a scalar-knob `qualia.…(` call with a
 double-quoted argument; imperative-only calls like `qualia.quale(…)` /
 `qualia.set(…)` are excluded). It's read from the buffer text, so a
