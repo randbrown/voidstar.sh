@@ -1503,6 +1503,42 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
        not chrome. */
     #strudel-panel:not(.fs) .sp-fs-wrap { display: none; }
 
+    /* Keyboard mode — set by strudel-hydra.js (syncOSK) while a touch keyboard
+       is up and the caret is in this panel. A phone keyboard eats half the
+       screen and the topbar + panel chrome eat most of the rest, leaving a
+       handful of code lines. So for as long as the keyboard is up the panel
+       takes the WHOLE visible area above it — over the topbar (z 30 > 20) —
+       and the chrome collapses to one strip: ▶ ■ ↵, the error chip, ×.
+       Everything returns the moment the keyboard closes. --osk-top/--osk-h
+       are the visualViewport's box. Like .fs, the geometry is !important so
+       the inline left/top/width/height that drag/resize wrote survive
+       untouched; the doubled id + class out-rank the zen/fullscreen rules
+       above, which are !important too. */
+    #strudel-panel#strudel-panel.osk.osk {
+      left: 0 !important; right: 0 !important; bottom: auto !important;
+      top: calc(var(--osk-top, 0px) + env(safe-area-inset-top)) !important;
+      height: calc(var(--osk-h, 100dvh) - env(safe-area-inset-top)) !important;
+      width: auto !important;
+      min-width: 0; min-height: 0;
+      max-width: none !important; max-height: none !important;
+      transform: none !important;
+      border-radius: 0; border-left: 0; border-right: 0;
+      z-index: 30 !important;
+    }
+    /* The panel is see-through by design (code over the visuals), so the
+       topbar it now covers would read straight through the code. Hide it for
+       the duration — visibility, not display, so --topbar-h and the layout
+       under it don't move. */
+    body:has(#strudel-panel.osk) #topbar { visibility: hidden; }
+    #strudel-panel.osk #strudel-tabs,
+    #strudel-panel.osk .panel-resize,
+    #strudel-panel.osk #strudel-header > :not(#btn-strudel-play, #btn-strudel-stop, #btn-strudel-newline, #btn-strudel-close, .sp-err, .rig-head-spacer) {
+      display: none !important;
+    }
+    #strudel-panel#strudel-panel.osk #strudel-header {
+      flex-wrap: nowrap; padding: 0.3rem 2.75rem 0.3rem 0.6rem;
+    }
+
     #strudel-patterns {
       flex: 1; min-height: 0; overflow: auto;
       padding: 0.6rem; display: flex; flex-direction: column; gap: 0.5rem;
@@ -3783,6 +3819,12 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
         <span class="diag-label">stuck state?</span>
         <button class="qp-toggle" id="btn-reset-all" title="Clear all qualia settings + service-worker caches and reload">reset all</button>
       </div>
+      <!-- Credits — guest quales, homages and the open-source work underneath
+           (src/data/credits.ts). New tab, so the running set is never unloaded. -->
+      <div class="qp-row diag-row">
+        <span class="diag-label">credits</span>
+        <a href="/credits" target="_blank" rel="noopener" class="qp-toggle diag-source-link">who made what ↗</a>
+      </div>
       <!-- Source link — tucked in here (out of the topbar) so a stray tap on the
            main control row can't navigate off the instrument mid-set. -->
       <div class="qp-row diag-row">
@@ -4934,6 +4976,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       </span>
       <button class="sp-opt" id="btn-strudel-autocomplete" title="Toggle autocomplete + hover docs (Strudel's built-in intellisense)" aria-pressed="true">⌨</button>
       <button class="sp-opt" id="btn-strudel-lines" title="Toggle line numbers" aria-pressed="false">#</button>
+      <button class="sp-opt" id="btn-strudel-wrap" title="Wrap long lines instead of scrolling sideways (on by default on phones)" aria-pressed="false">↩</button>
       <button class="sp-opt" id="btn-strudel-perf" title="Perf mode — turn off the per-beat in-code highlight + eval flash, the editor's main main-thread cost while playing. Helps on weaker machines (Windows laptops); playback and editing are unchanged." aria-pressed="false">⚡</button>
     </div>
   </div>

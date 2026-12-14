@@ -168,3 +168,17 @@ flash) is the single biggest main-thread saving during a set — the ⚡ button 
 bar toggles it (persisted; also `qualia.setStrudelEditorPerf(true)`). The viz framerate is
 already lowered via `setAuxFps` while editors are open (see architecture §4), and the engines'
 `perFrame` hooks (`a.fft` refresh, sequencer playhead) ride the ~60 Hz reactivity tick.
+
+## Editing on a phone (keyboard mode + line wrap)
+
+A touch keyboard takes roughly half a phone screen, and the topbar plus the panel's own
+header/tabs take most of the rest. While the keyboard is up *and the caret is in the Strudel
+panel*, `strudel-hydra.js` (`syncOSK`, driven by `visualViewport`) adds `.osk` to
+`#strudel-panel`: the panel fills the whole visible area above the keyboard, the topbar is hidden,
+and the chrome collapses to ▶ ■ ↵ ×. It is sticky until the keyboard closes, and header-button
+taps keep the caret (so ▶ re-evaluates without folding the keyboard). Nothing is persisted — the
+panel's saved geometry is untouched. A keyboard raised by some other panel's input only gets the
+older max-height clamp.
+
+The ↩ toggle in the tab bar wraps long lines (`isLineWrappingEnabled`); it defaults on at phone
+widths, off on desktop, and an explicit choice is stored (`voidstar.qualia.strudel.lineWrap`).
