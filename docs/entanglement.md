@@ -52,7 +52,7 @@ reverses "left". The converted shift is published as `frame.poseOffsetX/Y` along
 RAW-hands consumers (fingers overlay, null_portal) stay welded to the wrists. Persisted with settings
 and saved in qualems (missing → 0); pose reset re-centres it.
 
-**Low light (dark stages).** Four layers, cheapest first — all live in the pose/camera cards and
+**Low light (dark stages).** Five layers, cheapest first — all live in the pose/camera cards and
 `qualia.pose.*` / `qualia.cam.*`:
 
 - **Hardware exposure** (camera card, rows built per-track from `getCapabilities()`;
@@ -61,19 +61,30 @@ and saved in qualems (missing → 0); pose reset re-centres it.
   don't render). Dragging shutter or iso auto-switches exposure to `manual`; exp-comp switches back
   to `continuous`. Persisted (except torch) and re-applied on the next camera open. Fixing light at
   the sensor beats everything below.
-- **Low-light boost** (camera card → *low light* / *auto boost*, `qualia.pose.lowLight`). Brightens
-  the frames **the detector sees** — the preview and camera quale read the raw `<video>` and stay
-  untouched. Runs in the pose worker on the already-transferred bitmap (canvas-filter
-  brightness+contrast; a screen-blend fallback where `ctx.filter` doesn't exist); hands see the same
-  lifted frame. Auto mode meters mean luma via a 32×18 probe ~1×/s and EMA-settles the gain (≤3.5×)
-  so lighting changes don't pump the skeleton; the applied gain is readable
-  (`qualia.pose.lowLightGain()`, shown live in the card).
+- **Low-light boost** (camera card → *low light* / *auto boost*; pose card → *night boost*, same
+  switch; `qualia.pose.lowLight`). Brightens the frames **the detector sees** — the preview and
+  camera quale read the raw `<video>` and stay untouched. Runs in the pose worker on the
+  already-transferred bitmap; hands get their own RAW frame (see *Hands in the dark*). Manual
+  *amount* is a linear canvas-filter brightness+contrast (screen-blend fallback where `ctx.filter`
+  doesn't exist). **Auto is a tone map** ("night boost"): a 64×36 probe ~1×/s measures per-channel
+  means and a luma histogram, and a per-channel LUT (a) partially neutralises a coloured wash
+  (grey-world, strength 0.35, gains clamped 0.75–1.6 — a purple stage leaves green nearly empty),
+  (b) stretches levels (black ≈ 1st percentile, white ≈ 99.5th but floored at 112 so a black room
+  isn't stretched into noise), and (c) gamma-lifts until the median sits near 0.32 (γ ≥ 0.45).
+  Every parameter EMA-settles so lighting changes don't pump the skeleton. The LUT pass is a
+  `getImageData` loop on a ≤960 px copy, in the worker. The readout
+  (`qualia.pose.lowLightGain()`, shown live in both cards) is the effective midtone gain.
+- **Detect zoom** (pose card → *detect zoom*, `qualia.pose.detectZoom`). Crowd-phone case: the band
+  is small figures mid-frame and BlazePose's 224² letterboxed detector input leaves each body a few
+  dozen pixels tall. A centre crop (1 = off … 3×) hands the model the stage at more pixels; the
+  probe meters the crop, not the dark room around it. Detector-only — the preview stays wide and
+  landmarks map back through the same affine as the selfie pad. Persisted.
 - **Model quality** (pose card → *model*, `qualia.pose.model`). `lite` (default) / `full` / `heavy`,
   URLs pinned like everything else. `full` is markedly more robust in low light for ~2–3× the
   inference cost — still off the main thread, so on a capable machine it's the honest fix; `heavy`
   wants a lower detect rate. Rebuilds the landmarker in place, linger holds through the swap.
-- **Dark stage** (pose card toggle, `qualia.pose.darkStage`). One switch: linger 1600 ms, smoothing
-  0.7, detect 12 fps, auto boost on. Previous values are stored (and persisted) so *off* returns
+- **Dark stage** (pose card toggle, `qualia.pose.darkStage`). One switch: model `full` (only steps
+  up from `lite`), linger 1600 ms, smoothing 0.7, detect 12 fps, night boost on. Previous values are stored (and persisted) so *off* returns
   exactly where you were. Thresholds are left alone — they already default to 0.05, the floor.
 
 The pose card also shows a live **confidence** readout (per-person mean landmark visibility, the
@@ -83,7 +94,7 @@ of eyeballed.
 **Resets.** Sliders reset individually on double-click (the app-wide idiom — back to the markup
 default; exposure compensation resets to 0 EV via `data-reset`). Each card also has a *defaults*
 button: the pose card's (`qualia.pose.reset()`) returns every pose setting to factory — smoothing,
-rate, thresholds, linger, scale, model lite, dark stage off; the camera card's
+rate, thresholds, linger, scale, detect zoom, model lite, dark stage off; the camera card's
 (`qualia.cam.reset()`) resets the light pipeline only — boost off, hardware overrides cleared,
 exposure handed back to `continuous`, torch off — leaving zoom/facing/rotation (framing choices
 with their own reset paths) alone.
