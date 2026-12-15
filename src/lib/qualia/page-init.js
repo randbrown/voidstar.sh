@@ -10026,8 +10026,63 @@ export function initQualiaPage() {
     btnMidi.classList.toggle('active', on);
     btnMidi.setAttribute('aria-pressed', String(on));
     btnMidi.textContent = note || (on ? 'midi on' : 'midi off');
+    if (midiMon) midiMon.hidden = !on;
+    if (on) { midiMonDevices(); midiMonDraw(); }
   }
+
+  // MIDI monitor (controls panel): connected inputs + the last few messages and
+  // what each one maps to — enough to debug a controller without a DAW. A CC
+  // sweep is hundreds of messages, so a repeat of the newest line's control
+  // overwrites it instead of scrolling the rest away, and the DOM is only
+  // touched once per frame while the panel is actually open.
+  const MIDI_CC_LABELS = { 1: 'delay mix', 2: 'reverb mix', 7: 'rig master', 11: 'volume pedal', 21: 'volume pedal' };
+  const MIDI_MON_LINES = 6;
+  const midiMon     = document.getElementById('midi-mon');
+  const midiMonDevs = document.getElementById('midi-mon-devs');
+  const midiMonLog  = document.getElementById('midi-mon-log');
+  const midiMonBuf = [];          // newest first: { key, text }
+  let midiMonRaf = 0;
+  function midiMonDevices() {
+    if (!midiMonDevs) return;
+    const names = midiAccess ? [...midiAccess.inputs.values()].map((i) => i.name || 'unnamed') : [];
+    midiMonDevs.textContent = names.length ? `// ${names.join(' · ')}` : '// no inputs connected';
+  }
+  function midiMonDraw() {
+    midiMonRaf = 0;
+    if (!midiMonLog || !midiOn || !controlsPanel?.classList.contains('visible')) return;
+    midiMonLog.textContent = midiMonBuf.length
+      ? midiMonBuf.map((l) => l.text).join('\n')
+      : 'waiting — move a pedal / knob or press a pad…';
+  }
+  function midiMonPush(e) {
+    const [status, d1 = 0, d2 = 0] = e.data;
+    if (status >= 0xf0) return;                    // clock / active sensing / sysex — would flood
+    const type = status & 0xf0, ch = (status & 0x0f) + 1;
+    let what, val, maps = '';
+    switch (type) {
+      case 0xb0: what = `CC${d1}`;   val = d2; maps = MIDI_CC_LABELS[d1] || ''; break;
+      case 0x90: what = `note ${d1}${d2 ? '' : ' off'}`; val = d2; maps = d2 ? (MIDI_NOTE_ACTIONS[d1] || '') : 'ignored'; break;
+      case 0x80: what = `note ${d1} off`; val = d2; maps = 'ignored'; break;
+      case 0xe0: what = 'pitch bend'; val = (d2 << 7) | d1; break;
+      case 0xc0: what = 'program';    val = d1; break;
+      case 0xd0: what = 'pressure';   val = d1; break;
+      default:   what = 'aftertouch'; val = d2; break;
+    }
+    const dev = (e.target?.name || 'midi').slice(0, 14);
+    const key = `${dev}|${ch}|${what}`;
+    const text = `${dev.padEnd(14)} ${what.padEnd(12)} ${String(val).padStart(5)}  ch${String(ch).padEnd(2)} → ${maps || 'unmapped'}`;
+    if (midiMonBuf[0]?.key === key) midiMonBuf[0].text = text;
+    else { midiMonBuf.unshift({ key, text }); midiMonBuf.length = Math.min(midiMonBuf.length, MIDI_MON_LINES); }
+    if (!midiMonRaf && controlsPanel?.classList.contains('visible')) midiMonRaf = requestAnimationFrame(midiMonDraw);
+  }
+
+  // Messages that arrived while the panel was shut show up when it opens.
+  if (controlsPanel && midiMonLog) {
+    new MutationObserver(midiMonDraw).observe(controlsPanel, { attributes: true, attributeFilter: ['class'] });
+  }
+
   function onMIDIMessage(e) {
+    midiMonPush(e);
     const [status, d1, d2] = e.data;
     const type = status & 0xf0;
     // Note-On (buttons) — fire the mapped pad action on press. A Note-On
@@ -10043,7 +10098,8 @@ export function initQualiaPage() {
       case 1:  looper.setStripParam?.('delay', 'mix', norm);  break;  // CC1 — delay mix
       case 2:  looper.setStripParam?.('reverb', 'mix', norm); break;  // CC2 — reverb mix
       case 7:  looper.setRigLevel?.(norm);                    break;  // CC7 (volume) — rig master
-      case 11: looper.setStripParam?.('vol', 'level', norm);  break;  // CC11 (expression) — post-drive volume pedal
+      case 11:                                                        // CC11 (expression) — post-drive volume pedal
+      case 21: looper.setStripParam?.('vol', 'level', norm);  break;  // CC21 — same; what a DOREMIDI MPC-10 sends out of the box
     }
   }
   function bindMidiInputs(handler) {
@@ -10059,6 +10115,7 @@ export function initQualiaPage() {
       bindMidiInputs(onMIDIMessage);
       midi.onstatechange = () => {
         if (midiOn) bindMidiInputs(onMIDIMessage);
+        midiMonDevices();
       };
       setMidiButton(true);
     }).catch(() => {

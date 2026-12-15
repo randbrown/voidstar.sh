@@ -1274,6 +1274,14 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       border: 1px solid var(--border); border-radius: 3px;
       padding: 0 5px; font-size: 0.66rem; justify-self: end;
     }
+    #midi-mon-log {
+      margin: 0.25rem 0 0; padding: 0.3rem 0.4rem;
+      min-height: 4.4em; max-height: 9.5em; overflow: hidden;
+      font: inherit; font-size: 0.64rem; line-height: 1.4;
+      color: var(--text); white-space: pre;
+      background: rgba(45,45,80,0.3);
+      border: 1px solid var(--border); border-radius: 3px;
+    }
     .ctrls-note {
       color: var(--muted); font-size: 0.64rem; line-height: 1.45;
       padding: 0.5rem 0.1rem 0;
@@ -4850,6 +4858,12 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     <button class="ctrl-btn" id="controls-close" title="Close (Esc)">×</button>
   </div>
   <div id="controls-body">
+    <!-- MIDI monitor — shown while midi is on: connected inputs + the last few
+         messages and what each maps to. Filled by page-init.js. -->
+    <div id="midi-mon" hidden>
+      <div class="ctrls-sec">midi monitor <span class="ctrls-tag" id="midi-mon-devs"></span></div>
+      <pre id="midi-mon-log" aria-live="off"></pre>
+    </div>
     <div class="ctrls-sec">visuals</div>
     <div class="ctrls-grid">
       <div class="ctrl-row"><span class="ctrl-keys"><kbd>V</kbd><kbd>⇧V</kbd></span><span class="ctrl-lbl">fx next / prev</span></div>
@@ -4976,8 +4990,9 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     <div class="ctrls-note">
       Mapped for a DOIO / macro-pad that sends these keystrokes — knob turns
       nudge ±0.05 per detent, pushes toggle. A MIDI controller can instead drive
-      <b>CC1</b> delay · <b>CC2</b> reverb · <b>CC7</b> volume (absolute 0–1, any
-      channel; Chromium only) once <b>midi</b> is switched on above. Keys pause only while you're typing in a code
+      <b>CC1</b> delay · <b>CC2</b> reverb · <b>CC7</b> volume · <b>CC11</b>/<b>CC21</b>
+      volume pedal (absolute 0–1, any channel; Chromium only) once <b>midi</b> is
+      switched on above — the monitor at the top shows what's arriving. Keys pause only while you're typing in a code
       editor or text field — the rig panel's sliders stay live to the knobs.
     </div>
   </div>

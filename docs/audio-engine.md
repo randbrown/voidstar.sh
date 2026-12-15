@@ -186,7 +186,7 @@ in → trim → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) �
 - **`vol`** — a virtual volume pedal **after the drives**, before the boosts/spring/amp: the spot
   a steel player's volume pedal has on an analog board (guitar → drives → volume → fx → amp), so a
   swell rides the level of the already-driven tone instead of changing how hard the drives are
-  hit. MIDI **CC11** (expression) drives it; squared taper; 1 = unity. No toggle — leave it at 1
+  hit. MIDI **CC11** (expression) drives it, as does **CC21** (a DOREMIDI MPC-10's default); squared taper; 1 = unity. No toggle — leave it at 1
   when there's no expression pedal.
 - **Pedal sense** (utility → input → `pedal`; `looper-audio.js`, prototype) — drives `vol` from a
   **real analog volume pedal** with no MIDI: a quiet pilot sine (2 kHz, −24 dBFS) leaves a spare
