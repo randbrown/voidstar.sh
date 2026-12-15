@@ -179,6 +179,11 @@ them on the pad. The solo's keystroke is `` ` `` (backquote) and the octave's is
 | **CC7** | rig master volume |
 | **CC11** / **CC21** | rig volume pedal (`vol`, post-drive) — CC21 is what a DOREMIDI MPC-10 expression input sends by default |
 
+**MIDI monitor.** While midi is on, the top of the controls panel (`?`) lists the
+connected inputs and the last few messages — device, CC/note number, value, channel
+and what it maps to (`unmapped` if nothing) — so a new controller can be checked
+without a DAW. A sweep of one control updates its line in place.
+
 Notes 60–75 map the 16-key grid in reading order (row 1 left→right, then row 2…),
 76–78 are the three knob-pushes, and 79 is blackout (not on the 16-key pad by
 default). The numbers live in `MIDI_NOTE_ACTIONS` in `page-init.js` — change them
