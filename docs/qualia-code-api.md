@@ -788,6 +788,9 @@ qualia.cam.show(false)             // hide the PREVIEW only — the camera keeps
 qualia.cam.size('full')            // preview size: small | large | full | hidden
 qualia.cam.split('right')          // camera beside the visualizer: off | right |
                                    // left | below | above
+qualia.cam.dual(true)              // duo sets: 2nd camera in the same frame, pose on
+                                   // both (camera 2 → pose.b.*); laptop/desktop only
+qualia.cam.dualLayout('pip')       // side | stack | pip | blend
 qualia.cam.zoom(2)                 // hardware zoom where supported
 qualia.cam.caps()                  // hardware controls the track reports (exposure,
                                    // shutter, iso, torch, …) — null when none

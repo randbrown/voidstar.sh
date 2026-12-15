@@ -3988,6 +3988,39 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
         <label>facing<span class="qp-val" id="cam-facing-val">user</span></label>
         <button class="qp-toggle" id="btn-cam-flip" title="Flip front/back camera">flip</button>
       </div>
+      <!-- Dual camera (duo sets): two feeds composited into the one camera
+           frame, pose run on each. Wired in page-init.js → dual-cam.js. -->
+      <div class="qp-row" data-qp="cam-dual" title="Dual camera — show two cameras in one frame (duo sets), with pose tracked on each. Needs two cameras that can run at once: laptop/desktop with two webcams (built-in + USB, or a Continuity Camera iPhone). Most phones can't run two lenses at once from the browser.">
+        <label>dual cam<span class="qp-val" id="cam-dual-val"></span></label>
+        <button class="qp-toggle" id="btn-cam-dual">off</button>
+      </div>
+      <div class="qp-row" id="cam-dual-note" style="display:none">
+        <label style="color:var(--muted); font-size:0.65rem; white-space:normal;"></label>
+        <span></span>
+      </div>
+      <div id="cam-dual-rows" style="display:none">
+        <div class="qp-row" data-qp="cam-dual-cam2" title="Second camera — camera 1 is the one picked in the top bar.">
+          <label>2nd camera</label>
+          <select class="qp-select" id="cam-dual-cam2" style="max-width:11rem"></select>
+        </div>
+        <div class="qp-row" data-qp="cam-dual-layout" title="How the two feeds share the frame. Pose runs on each raw feed, so inset and blend track as well as side-by-side.">
+          <label>layout</label>
+          <select class="qp-select" id="cam-dual-layout">
+            <option value="side" selected>side by side</option>
+            <option value="stack">stacked</option>
+            <option value="pip">picture-in-picture</option>
+            <option value="blend">blend</option>
+          </select>
+        </div>
+        <div class="qp-row" data-qp="cam-dual-swap" title="Swap which camera is left/top (or which is the inset).">
+          <label>swap</label>
+          <button class="qp-toggle" id="btn-cam-dual-swap">off</button>
+        </div>
+        <div class="qp-row" data-qp="cam-dual-pose" title="Pose tracking on camera 2 (its own detector, same pose settings as camera 1). Camera 1's performer drives pose.*, camera 2's drives pose.b.*; both skeletons are drawn. Off halves the pose cost.">
+          <label>pose on cam 2</label>
+          <button class="qp-toggle" id="btn-cam-dual-pose">on</button>
+        </div>
+      </div>
       <div class="qp-row" data-qp="cam-zoom" style="display:none">
         <label>zoom<span class="qp-val">1.0×</span></label>
         <input type="range" min="1" max="4" step="0.1" value="1">

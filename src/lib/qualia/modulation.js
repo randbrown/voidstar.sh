@@ -78,6 +78,21 @@ const POSE_CHANNELS = {
   'pose.confidence':    poseConfidence,
 };
 
+// ── Second-performer channels (dual camera; camera 2's first person) ────
+// Same features as pose.*, read from the first person tagged person.cam === 1
+// (see dual-cam.js). 0 (identity) whenever dual camera is off, so a quale can
+// declare pose.b.* modulators and still behave on a solo set.
+const POSE_B_CHANNELS = {
+  'pose.b.head.x':       poseHeadX,
+  'pose.b.head.y':       poseHeadY,
+  'pose.b.shoulderSpan': poseShoulderSpan,
+  'pose.b.shoulderRoll': poseShoulderRoll,
+  'pose.b.headPitch':    poseHeadPitch,
+  'pose.b.wristSpread':  poseWristSpread,
+  'pose.b.wristMidY':    poseWristMidY,
+  'pose.b.confidence':   poseConfidence,
+};
+
 // ── Crowd channels (Entanglement — aggregated audience input) ──────────
 // Read from `field.crowd`, a snapshot the host fills once per react-tick by
 // reducing every connected participant down to these few scalars (O(N), and
@@ -113,6 +128,7 @@ const TIME_CHANNELS = {
 export const CHANNEL_IDS = [
   ...Object.keys(AUDIO_CHANNELS),
   ...Object.keys(POSE_CHANNELS),
+  ...Object.keys(POSE_B_CHANNELS),
   ...Object.keys(CROWD_CHANNELS),
   ...Object.keys(TIME_CHANNELS),
 ];
@@ -121,8 +137,13 @@ export const CHANNEL_IDS = [
 export function computeChannels(field, out) {
   const a = field.audio;
   for (const id in AUDIO_CHANNELS) out[id] = AUDIO_CHANNELS[id](a);
-  const p0 = field.pose?.people?.[0] ?? null;
+  const people = field.pose?.people;
+  const p0 = people?.[0] ?? null;
   for (const id in POSE_CHANNELS) out[id] = POSE_CHANNELS[id](p0);
+  // Camera 2's performer, if dual camera is on (a plain loop — no allocation).
+  let pB = null;
+  if (people) for (let i = 0; i < people.length; i++) if (people[i].cam === 1) { pB = people[i]; break; }
+  for (const id in POSE_B_CHANNELS) out[id] = POSE_B_CHANNELS[id](pB);
   const c = field.crowd || EMPTY_CROWD;
   for (const id in CROWD_CHANNELS) out[id] = CROWD_CHANNELS[id](c);
   const t = field.time;

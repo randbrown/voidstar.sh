@@ -517,6 +517,12 @@ export function installCodeApi(deps) {
       /** Split screen (live camera beside the visualizer):
        *  'off' | 'right' | 'left' | 'below' | 'above'. */
       split: gs(() => page.getCamSplit(), (v) => page.setCamSplit(v)),
+      /** Dual camera (duo sets): two cameras in one frame, pose on each.
+       *  dual(true) opens a 2nd camera (laptop/desktop with two webcams —
+       *  most phones can't run two lenses at once). Async on set. */
+      dual: gsBool(() => page.getCamDual(), (on) => { safe(() => page.setCamDual(on)); }),
+      /** Dual layout: 'side' | 'stack' | 'pip' | 'blend'. */
+      dualLayout: gs(() => page.getCamDualLayout(), (v) => page.setCamDualLayout(v)),
       /** Hardware camera zoom where supported; zoom() reads caps' value. */
       zoom: (v) => {
         if (isPattern(v)) return knobLane(v, (x) => pose.setZoom(+x));
