@@ -636,6 +636,7 @@ export function initQualiaPage() {
     poseOffsetY:    pose.getOffsetY(),
     poseFps:        pose.getDetectFps(),
     poseModel:      pose.getModelQuality(),
+    poseDetectZoom: pose.getDetectZoom(),
     lowLight:       pose.getLowLight(),
     darkStage:      darkStageOn,
     darkStagePrev,
@@ -818,6 +819,7 @@ export function initQualiaPage() {
   // buildLandmarker already loads the chosen model (no rebuild needed).
   if (typeof stored.poseModel === 'string') pose.setModelQuality(stored.poseModel);
   if (stored.lowLight && typeof stored.lowLight === 'object') pose.setLowLight(stored.lowLight);
+  if (typeof stored.poseDetectZoom === 'number') pose.setDetectZoom(stored.poseDetectZoom);
   darkStageOn = stored.darkStage === true;
   if (stored.darkStagePrev && typeof stored.darkStagePrev === 'object') {
     darkStagePrev = stored.darkStagePrev;
@@ -1753,6 +1755,7 @@ export function initQualiaPage() {
     paint('pose-track',    th.track,    (+th.track).toFixed(2));
     const pm = document.getElementById('pose-max');
     if (pm) pm.value = String(pose.getNumPoses());
+    if (poseModelSelect) poseModelSelect.value = pose.getModelQuality();
     paintLowLight();
   }
 
@@ -1762,7 +1765,9 @@ export function initQualiaPage() {
   // low-light boost lifts what the detector sees. Thresholds are left alone —
   // they already default to 0.05, effectively the floor. Previous values are
   // stored (and persisted) so off = exactly where you were.
-  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 0.7, fps: 12 };
+  // The full model is markedly more robust than lite on dark / low-contrast
+  // stages; 12fps keeps its ~2-3× cost comfortable on a phone (worker CPU).
+  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 0.7, fps: 12, model: 'full' };
   const btnDarkStage = document.getElementById('btn-dark-stage');
   function paintDarkStage() {
     btnDarkStage?.classList.toggle('active', darkStageOn);
@@ -1778,7 +1783,10 @@ export function initQualiaPage() {
         smoothing: pose.getSmoothing(),
         fps:       pose.getDetectFps(),
         lowLight:  pose.getLowLight(),
+        model:     pose.getModelQuality(),
       };
+      // Only step UP to full — never downgrade someone already on heavy.
+      if (pose.getModelQuality() === 'lite') pose.setModelQuality(DARK_STAGE_PRESET.model);
       pose.setLingerMs(DARK_STAGE_PRESET.lingerMs);
       pose.setSmoothing(DARK_STAGE_PRESET.smoothing);
       pose.setDetectFps(DARK_STAGE_PRESET.fps);
@@ -1789,6 +1797,7 @@ export function initQualiaPage() {
       pose.setSmoothing(typeof p.smoothing === 'number' ? p.smoothing : 0.5);
       pose.setDetectFps(typeof p.fps === 'number' ? p.fps : 15);
       pose.setLowLight(p.lowLight || { auto: false });
+      if (typeof p.model === 'string') pose.setModelQuality(p.model);
       darkStagePrev = null;
     }
     syncPoseTuningUI();
@@ -1837,6 +1846,7 @@ export function initQualiaPage() {
   // this is a diagnostics readout, not a render-loop consumer.
   const poseConfVal  = document.getElementById('pose-conf-val');
   const camLLGainVal = document.getElementById('cam-lowlight-gain');
+  const poseNightGain = document.getElementById('pose-night-gain');
   setInterval(() => {
     if (poseConfVal && poseCard && poseCard.style.display !== 'none'
         && !poseCard.classList.contains('collapsed')) {
@@ -1844,6 +1854,11 @@ export function initQualiaPage() {
       poseConfVal.textContent = people.length
         ? people.map(p => `${Math.round((p.confidence || 0) * 100)}%`).join(' · ')
         : '—';
+    }
+    if (poseNightGain && poseCard && poseCard.style.display !== 'none'
+        && !poseCard.classList.contains('collapsed')) {
+      poseNightGain.textContent = pose.getLowLight().auto
+        ? `${pose.getLowLightGain().toFixed(1)}×` : '';
     }
     if (camLLGainVal && cameraCard && cameraCard.style.display !== 'none'
         && !cameraCard.classList.contains('collapsed')) {
@@ -2531,6 +2546,8 @@ export function initQualiaPage() {
   const camLLInput = camLLRow?.querySelector('input[type=range]');
   const camLLVal   = camLLRow?.querySelector('.qp-val');
   const camLLAutoBtn = document.getElementById('btn-lowlight-auto');
+  // Pose-card mirror of the auto boost ("night boost") — same engine state.
+  const poseNightBtn = document.getElementById('btn-pose-night');
   function paintLowLight() {
     const ll = pose.getLowLight();
     if (camLLInput) camLLInput.value = String(ll.amount);
@@ -2538,8 +2555,10 @@ export function initQualiaPage() {
       camLLVal.textContent = ll.auto ? 'auto'
         : (ll.amount > 0 ? `${Math.round(ll.amount * 100)}%` : 'off');
     }
-    camLLAutoBtn?.classList.toggle('active', ll.auto);
-    if (camLLAutoBtn) camLLAutoBtn.textContent = ll.auto ? 'on' : 'off';
+    for (const btn of [camLLAutoBtn, poseNightBtn]) {
+      btn?.classList.toggle('active', ll.auto);
+      if (btn) btn.textContent = ll.auto ? 'on' : 'off';
+    }
   }
   camLLInput?.addEventListener('input', () => {
     pose.setLowLight({ amount: parseFloat(camLLInput.value) });
@@ -2547,14 +2566,33 @@ export function initQualiaPage() {
     paintLowLight();
     settings.save();
   });
-  camLLAutoBtn?.addEventListener('click', () => {
-    const on = !pose.getLowLight().auto;
-    echo.log(`qualia.pose.lowLight({ auto: ${on} })`);
-    pose.setLowLight({ auto: on });
-    paintLowLight();
+  for (const btn of [camLLAutoBtn, poseNightBtn]) {
+    btn?.addEventListener('click', () => {
+      const on = !pose.getLowLight().auto;
+      echo.log(`qualia.pose.lowLight({ auto: ${on} })`);
+      pose.setLowLight({ auto: on });
+      paintLowLight();
+      settings.save();
+    });
+  }
+  paintLowLight();
+
+  // ── Detect zoom (pose card) — detector-only centre crop for a far stage ──
+  const detZoomRow   = document.querySelector('[data-qp="pose-detect-zoom"]');
+  const detZoomInput = detZoomRow?.querySelector('input[type=range]');
+  const detZoomVal   = detZoomRow?.querySelector('.qp-val');
+  function paintDetectZoom() {
+    const z = pose.getDetectZoom();
+    if (detZoomInput) detZoomInput.value = String(z);
+    if (detZoomVal) detZoomVal.textContent = z > 1 ? `${z.toFixed(1)}×` : 'off';
+  }
+  detZoomInput?.addEventListener('input', () => {
+    pose.setDetectZoom(parseFloat(detZoomInput.value));
+    echo.log(`qualia.pose.detectZoom(${fmtVal(pose.getDetectZoom())})`, 'pose.detectZoom');
+    paintDetectZoom();
     settings.save();
   });
-  paintLowLight();
+  paintDetectZoom();
 
   // ── Hardware camera rows (exposure / shutter / iso / torch …) ────────────
   // Built from the active track's reported capabilities on every card
@@ -9741,6 +9779,12 @@ export function initQualiaPage() {
         paintLowLight();
         settings.save();
         return pose.getLowLight();
+      },
+      setDetectZoom: (v) => {
+        pose.setDetectZoom(v);
+        paintDetectZoom();
+        settings.save();
+        return pose.getDetectZoom();
       },
       setDarkStage,
       getDarkStage: () => darkStageOn,

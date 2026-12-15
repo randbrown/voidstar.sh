@@ -811,10 +811,14 @@ qualia.pose.model('full')          // 'lite' fast · 'full' low-light robust · 
 qualia.pose.lowLight({ auto: true })
                                    // software boost on the frames the DETECTOR sees
                                    // (preview stays raw): {amount 0..1, auto}; auto
-                                   // meters the room ~1×/s (≤3.5×)
-qualia.pose.lowLightGain()         // gain the boost is applying right now (1 = off)
-qualia.pose.darkStage(true)        // one-switch low-light preset: longer linger, heavier
-                                   // smoothing, slower rate, auto boost; off restores
+                                   // meters the room ~1×/s and tone-maps (white
+                                   // balance + levels + shadow lift) = "night boost"
+qualia.pose.lowLightGain()         // midtone gain the boost is applying now (1 = off)
+qualia.pose.detectZoom(2)          // detector-only centre crop for a far stage (1..3,
+                                   // 1 = off); preview stays wide
+qualia.pose.darkStage(true)        // one-switch low-light preset: full model, longer
+                                   // linger, heavier smoothing, slower rate, night
+                                   // boost; off restores
 qualia.pose.people()               // currently tracked count
 qualia.pose.confidence()           // per-person mean landmark visibility 0..1
 qualia.pose.reset()                // every pose setting back to its default —

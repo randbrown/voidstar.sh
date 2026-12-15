@@ -555,12 +555,16 @@ export function installCodeApi(deps) {
        *  'heavy' (accurate, slow). Rebuilds the landmarker on change. */
       model:      gs(() => pose.getModelQuality(), (q) => page.setPoseModel?.(q)),
       /** Software boost for the frames the DETECTOR sees (preview stays
-       *  raw): {amount 0..1, auto}. lowLight({auto:true}) meters the room. */
+       *  raw): {amount 0..1, auto}. lowLight({auto:true}) meters the room
+       *  and tone-maps (white balance + levels + shadow lift). */
       lowLight:   gsConfig(() => pose.getLowLight(), (c) => page.setLowLight?.(c)),
       /** Gain the low-light boost is applying right now (1 = passthrough). */
       lowLightGain: () => pose.getLowLightGain(),
-      /** Dark stage — one switch: longer linger, heavier smoothing, slower
-       *  detect rate, auto low-light boost. Off restores previous values. */
+      /** Detector-only centre-crop zoom for a far stage, 1..3 (1 = off).
+       *  The preview stays wide; landmarks map back to the full frame. */
+      detectZoom: gs(() => pose.getDetectZoom(), (v) => page.setDetectZoom?.(+v)),
+      /** Dark stage — one switch: full model, longer linger, heavier
+       *  smoothing, slower detect rate, auto low-light boost. Off restores previous values. */
       darkStage:  gsBool(() => !!page.getDarkStage?.(), (on) => page.setDarkStage?.(on)),
       /** Number of people currently tracked. */
       people: () => core.field.pose.people.length,

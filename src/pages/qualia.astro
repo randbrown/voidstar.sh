@@ -3951,9 +3951,17 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
           <option value="heavy">heavy · slow</option>
         </select>
       </div>
-      <div class="qp-row" data-qp="pose-dark" title="Dark stage — one switch that hardens tracking for low light: longer linger, heavier smoothing, slower detect rate, auto low-light boost. Turning it off restores your previous values.">
+      <div class="qp-row" data-qp="pose-dark" title="Dark stage — one switch that hardens tracking for low light: full model, longer linger, heavier smoothing, slower detect rate, night boost. Turning it off restores your previous values.">
         <label>dark stage</label>
         <button class="qp-toggle" id="btn-dark-stage">off</button>
+      </div>
+      <div class="qp-row" data-qp="pose-night" title="Night boost — tone-maps the frames the pose detector sees (the preview stays untouched): meters the room ~1×/s, neutralises coloured stage wash (purple / red light), stretches levels and lifts the shadows. Same switch as camera ▸ auto boost. The readout is the midtone gain applied.">
+        <label>night boost<span class="qp-val" id="pose-night-gain"></span></label>
+        <button class="qp-toggle" id="btn-pose-night">off</button>
+      </div>
+      <div class="qp-row" data-qp="pose-detect-zoom" title="Detect zoom — the detector looks at a centre crop of the frame (2× = middle half) so a far-off stage gets more of the model's pixels. Detector only: the preview stays wide and the skeleton lands in the right place. Point the centre of the frame at the stage. Double-click to reset to 1× (off).">
+        <label>detect zoom<span class="qp-val">off</span></label>
+        <input type="range" min="1" max="3" step="0.1" value="1">
       </div>
       <div class="qp-row" data-qp="pose-conf" title="Live tracking confidence — mean landmark visibility per tracked person. Watch it at soundcheck to see what lighting / exposure / boost changes actually buy.">
         <label>confidence<span class="qp-val" id="pose-conf-val">—</span></label>
@@ -3996,7 +4004,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
         <label>low light<span class="qp-val">off</span></label>
         <input type="range" min="0" max="1" step="0.05" value="0">
       </div>
-      <div class="qp-row" data-qp="cam-lowlight-auto" title="Auto low-light: measures frame brightness (~1×/s) and picks the boost itself, up to 3.5×. The readout shows the gain currently applied.">
+      <div class="qp-row" data-qp="cam-lowlight-auto" title="Auto low-light (night boost): meters the room (~1×/s) and tone-maps the detector frames — neutralises coloured stage wash, stretches levels, lifts the shadows. The readout shows the midtone gain currently applied. Same switch as pose ▸ night boost.">
         <label>auto boost<span class="qp-val" id="cam-lowlight-gain"></span></label>
         <button class="qp-toggle" id="btn-lowlight-auto">off</button>
       </div>

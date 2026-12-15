@@ -16,7 +16,7 @@
 //   → { type:'detect', bitmap, t, source } run inference on a transferred bmp
 //   ← { type:'result', landmarks, t, source[, gain][, face] }
 //   → { type:'lowlight', amount, auto }    configure the pre-inference boost
-//   → { type:'input', pad }                letterbox pad (selfie framing)
+//   → { type:'input', pad, zoom }          letterbox pad (selfie) / centre-crop zoom (far stage)
 //   → { type:'face', on }                  build/close the face anchor detector
 //   ← { type:'face-ready'|'face-error' }   face detector state (pose unaffected)
 //   ← result.face                          largest face | null (only while armed)
@@ -59,52 +59,116 @@ let opts = { numPoses: 3, detectConf: 0.05, presenceConf: 0.05, trackConf: 0.05,
 // ── Low-light boost ──────────────────────────────────────────────────────────
 // Brightens the frames the DETECTOR sees before inference — the on-screen
 // preview reads the raw <video> and stays untouched. Manual: amount 0..1 maps
-// to a fixed gain. Auto: a 32×18 luma probe (~1 Hz) picks the gain, EMA-
-// smoothed so stage lighting changes settle over a few seconds instead of
-// pumping the skeleton. KEEP THE MATH IN SYNC with the fallback copy in
-// pose.js (this file is a deliberately import-free classic worker, so the
-// logic is mirrored rather than shared — don't add a third copy).
+// to a fixed linear gain (cheap ctx.filter). Auto: a "night vision" tone map —
+// a 64×36 probe (~1 Hz) measures the room and builds a per-channel LUT that
+//   1. partially neutralises a coloured wash (grey-world white balance — a
+//      purple/red-lit stage leaves the green channel nearly empty, and the
+//      model was trained on daylight-ish colour),
+//   2. stretches levels (black point → 0, ~99th-percentile → 255, white point
+//      floored so a black room isn't stretched into noise), and
+//   3. gamma-lifts the midtones until the median sits near 0.32 — lifts dim
+//      bodies far more than a linear gain can without blowing out the lights.
+// Every parameter is EMA-smoothed so lighting changes settle over a few
+// seconds instead of pumping the skeleton. KEEP THE MATH IN SYNC with the
+// fallback copy in pose.js (this file is a deliberately import-free classic
+// worker, so the logic is mirrored rather than shared — don't add a third copy).
 let lowLight = { amount: 0, auto: false };
-let prepCanvas = null, prepCtx = null;     // padded / lifted frame copy
-let lumaCanvas = null,  lumaCtx = null;    // 32×18 probe for auto gain
-let autoGain = 1, lumaTick = 0;
-const LL_TARGET_LUMA = 110;  // mean 8-bit luma auto aims for (~0.43)
-const LL_MAX_GAIN    = 3.5;
+let prepCanvas = null, prepCtx = null;     // padded / zoomed / lifted frame copy
+let lumaCanvas = null,  lumaCtx = null;    // 64×36 probe for the auto tone map
+let lumaTick = 0;
 const LL_LUMA_EVERY  = 15;   // probe cadence in detect ticks (~1 Hz @ 15fps)
+const LL_PROBE_W = 64, LL_PROBE_H = 36;
+const LL_TARGET_MID  = 0.32; // where auto puts the median luma (0..1)
+const LL_MIN_GAMMA   = 0.45; // strongest midtone lift (noise floor)
+const LL_WB_STRENGTH = 0.35; // 0 = keep the wash, 1 = full grey-world
+const TONE_MAX_SIDE  = 960;  // LUT pass runs on a copy capped to this long side
+// Smoothed tone state (identity until the first probe lands).
+let tone = { black: 0, white: 255, gamma: 1, gr: 1, gg: 1, gb: 1, mid: 128, gain: 1, fresh: true };
+let toneLut = null;          // Uint8Array(768): R | G | B
 
 function lowLightActive() { return lowLight.auto || lowLight.amount > 0; }
 
-function currentBoostGain(bitmap) {
-  if (!lowLight.auto) return 1 + lowLight.amount * 1.5;
-  if (--lumaTick <= 0) {
-    lumaTick = LL_LUMA_EVERY;
-    try {
-      if (!lumaCanvas) {
-        lumaCanvas = new OffscreenCanvas(32, 18);
-        lumaCtx = lumaCanvas.getContext('2d', { willReadFrequently: true });
-      }
-      lumaCtx.drawImage(bitmap, 0, 0, 32, 18);
-      const d = lumaCtx.getImageData(0, 0, 32, 18).data;
-      let sum = 0;
-      for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
-      const mean = sum / (d.length * 0.75);
-      const want = Math.max(1, Math.min(LL_MAX_GAIN, LL_TARGET_LUMA / Math.max(mean, 8)));
-      autoGain += (want - autoGain) * 0.25;   // settle over ~4s, no pumping
-    } catch { /* keep the last gain */ }
+// Probe the (cropped) source and fold the measurement into `tone`.
+function probeTone(bitmap, sx, sy, sw, sh) {
+  if (!lumaCanvas) {
+    lumaCanvas = new OffscreenCanvas(LL_PROBE_W, LL_PROBE_H);
+    lumaCtx = lumaCanvas.getContext('2d', { willReadFrequently: true });
   }
-  return autoGain;
+  lumaCtx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, LL_PROBE_W, LL_PROBE_H);
+  const d = lumaCtx.getImageData(0, 0, LL_PROBE_W, LL_PROBE_H).data;
+  const hist = new Uint32Array(256);
+  let r = 0, g = 0, b = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    r += d[i]; g += d[i + 1]; b += d[i + 2];
+    hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
+  }
+  const n = d.length / 4;
+  const pct = (q) => { let acc = 0; const k = n * q; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= k) return v; } return 255; };
+  const lo = pct(0.01), mid = pct(0.5), hi = pct(0.995);
+  // Grey-world gains, softened and clamped (a near-empty channel must not be
+  // multiplied into pure noise).
+  const L = (r + g + b) / 3 + 1;
+  const wb = (c) => Math.max(0.75, Math.min(1.6, Math.pow(L / (c + 1), LL_WB_STRENGTH)));
+  const black = Math.min(24, lo * 0.6);
+  // Floor the white point at 112 so a near-black room isn't stretched 5×
+  // into flat noise; the gamma does the rest of the lift.
+  const white = Math.max(black + 48, 112, Math.min(255, hi * 1.1));
+  const m = Math.max(0.01, Math.min(0.99, (mid - black) / (white - black)));
+  const gamma = Math.max(LL_MIN_GAMMA, Math.min(1, Math.log(LL_TARGET_MID) / Math.log(m)));
+  const want = { black, white, gamma, gr: wb(r / n), gg: wb(g / n), gb: wb(b / n), mid };
+  const k = tone.fresh ? 1 : 0.25;   // first probe snaps; then settle over ~4s
+  for (const key in want) tone[key] += (want[key] - tone[key]) * k;
+  tone.fresh = false;
+  // Effective midtone gain — what the readout shows.
+  const mOut = Math.pow(Math.max(0.01, (tone.mid - tone.black) / (tone.white - tone.black)), tone.gamma);
+  tone.gain = Math.max(1, (mOut * 255) / Math.max(4, tone.mid));
+  buildToneLut();
 }
 
-// ── Input framing (selfie pad) ───────────────────────────────────────────────
+function buildToneLut() {
+  if (!toneLut) toneLut = new Uint8Array(768);
+  const { black, white, gamma } = tone;
+  const span = Math.max(1, white - black);
+  const gains = [tone.gr, tone.gg, tone.gb];
+  for (let c = 0; c < 3; c++) {
+    const gc = gains[c], off = c * 256;
+    for (let v = 0; v < 256; v++) {
+      const x = Math.max(0, Math.min(1, (v * gc - black) / span));
+      toneLut[off + v] = Math.round(255 * Math.pow(x, gamma));
+    }
+  }
+}
+
+function applyToneLut(ctx, w, h) {
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data, lut = toneLut;
+  for (let i = 0; i < d.length; i += 4) {
+    d[i]     = lut[d[i]];
+    d[i + 1] = lut[256 + d[i + 1]];
+    d[i + 2] = lut[512 + d[i + 2]];
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// ── Input framing (selfie pad / detect zoom) ─────────────────────────────────
 // A close-up selfie puts the face in most of the frame and the shoulders /
 // elbows on (or past) the edges. BlazePose's detector keys on the head and
 // then wants room to place the torso — with none it hallucinates a sideways
 // skeleton. Letterboxing the frame in a black border (`inputPad` = fraction of
 // the frame added on EACH side) shrinks the person relative to the model's
-// input and gives the out-of-frame joints somewhere to land; landmarks are
-// mapped back into original-frame coords (unpadLandmarks) before they leave
-// the worker, so nothing downstream knows. 0 (performer default) = untouched.
+// input and gives the out-of-frame joints somewhere to land. 0 (performer
+// default) = untouched.
+//
+// `detectZoom` is the opposite case: a phone in the crowd sees the band as
+// small figures in the middle of a mostly-dark frame, and the detector's
+// 224² letterboxed input leaves each body only a few dozen pixels tall. A
+// centre crop (1 = off, 2 = middle half of each axis) hands the model the
+// stage at 2× the pixels. Detector-only — the preview stays wide.
+//
+// Landmarks are mapped back into original-frame coords (unpadLandmarks)
+// before they leave the worker, so nothing downstream knows about either.
 let inputPad = 0;
+let detectZoom = 1;
 const PREP_MAX_SIDE = 960;   // padded canvas long-side cap (model input is 256²)
 
 // Returns {src, gain, map}. When it draws, src is a NEW ImageBitmap the caller
@@ -113,21 +177,34 @@ const PREP_MAX_SIDE = 960;   // padded canvas long-side cap (model input is 256�
 // prepped-normalized landmark back to original-frame normalized coords:
 // x = x' * sx + ox, y = y' * sy + oy.
 function prepFrame(bitmap) {
-  const boosting = lowLightActive();
-  const gain = boosting ? currentBoostGain(bitmap) : 1;
-  const rounded = boosting ? Math.round(gain * 100) / 100 : undefined;
-  const lift = gain >= 1.05;                       // below that: not worth a copy
-  if (!lift && inputPad <= 0) return { src: bitmap, gain: rounded, map: null };
+  const w = bitmap.width, h = bitmap.height;
+  const z = detectZoom;
+  const sw = w / z, sh = h / z;                    // source crop (centre)
+  const sx0 = (w - sw) / 2, sy0 = (h - sh) / 2;
+  const toneMap = lowLight.auto;
+  let gain = 1;
+  if (toneMap) {
+    if (--lumaTick <= 0 || !toneLut) {
+      lumaTick = LL_LUMA_EVERY;
+      try { probeTone(bitmap, sx0, sy0, sw, sh); } catch { /* keep the last tone */ }
+    }
+    gain = toneLut ? tone.gain : 1;
+  } else if (lowLight.amount > 0) {
+    gain = 1 + lowLight.amount * 1.5;
+  }
+  const rounded = lowLightActive() ? Math.round(gain * 100) / 100 : undefined;
+  const lift = toneMap ? !!toneLut : gain >= 1.05;  // below that: not worth a copy
+  if (!lift && inputPad <= 0 && z <= 1) return { src: bitmap, gain: rounded, map: null };
   try {
-    const w = bitmap.width, h = bitmap.height;
-    const pw = w * (1 + 2 * inputPad), ph = h * (1 + 2 * inputPad);
-    const s = inputPad > 0 ? Math.min(1, PREP_MAX_SIDE / Math.max(pw, ph)) : 1;
+    const pw = sw * (1 + 2 * inputPad), ph = sh * (1 + 2 * inputPad);
+    const cap = toneMap ? Math.min(PREP_MAX_SIDE, TONE_MAX_SIDE) : PREP_MAX_SIDE;
+    const s = (inputPad > 0 || toneMap) ? Math.min(1, cap / Math.max(pw, ph)) : 1;
     const cw = Math.max(1, Math.round(pw * s)), ch = Math.max(1, Math.round(ph * s));
-    const dw = Math.max(1, Math.round(w * s)),  dh = Math.max(1, Math.round(h * s));
+    const dw = Math.max(1, Math.round(sw * s)), dh = Math.max(1, Math.round(sh * s));
     const dx = Math.round((cw - dw) / 2),       dy = Math.round((ch - dh) / 2);
     if (!prepCanvas) {
       prepCanvas = new OffscreenCanvas(cw, ch);
-      prepCtx = prepCanvas.getContext('2d');
+      prepCtx = prepCanvas.getContext('2d', { willReadFrequently: true });
     }
     if (prepCanvas.width !== cw || prepCanvas.height !== ch) {
       prepCanvas.width = cw; prepCanvas.height = ch;
@@ -135,27 +212,34 @@ function prepFrame(bitmap) {
     const ctx = prepCtx;
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
+    ctx.filter = 'none';
     if (inputPad > 0) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cw, ch); }
     if (!lift) {
-      ctx.drawImage(bitmap, dx, dy, dw, dh);
+      ctx.drawImage(bitmap, sx0, sy0, sw, sh, dx, dy, dw, dh);
+    } else if (toneMap) {
+      ctx.drawImage(bitmap, sx0, sy0, sw, sh, dx, dy, dw, dh);
+      applyToneLut(ctx, cw, ch);
     } else if (typeof ctx.filter === 'string') {
       // Chrome/Firefox: GPU-accelerated canvas filter. Mild contrast rides
       // along so the lifted image doesn't wash flat.
       ctx.filter = `brightness(${gain}) contrast(${1 + (gain - 1) * 0.25})`;
-      ctx.drawImage(bitmap, dx, dy, dw, dh);
+      ctx.drawImage(bitmap, sx0, sy0, sw, sh, dx, dy, dw, dh);
       ctx.filter = 'none';
     } else {
       // No ctx.filter (Safari): approximate with a screen-blend of the frame
       // over itself — screen(a,a) = 2a − a², a gamma-ish midtone lift, with
       // the blend alpha standing in for gain.
-      ctx.drawImage(bitmap, dx, dy, dw, dh);
+      ctx.drawImage(bitmap, sx0, sy0, sw, sh, dx, dy, dw, dh);
       ctx.globalCompositeOperation = 'screen';
       ctx.globalAlpha = Math.min(1, (gain - 1) / 1.5);
-      ctx.drawImage(bitmap, dx, dy, dw, dh);
+      ctx.drawImage(bitmap, sx0, sy0, sw, sh, dx, dy, dw, dh);
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
     }
-    const map = inputPad > 0 ? { sx: cw / dw, ox: -dx / dw, sy: ch / dh, oy: -dy / dh } : null;
+    // prepped-normalized → crop-normalized → original-normalized
+    const map = (inputPad > 0 || z > 1)
+      ? { sx: cw / dw / z, ox: -dx / dw / z + sx0 / w, sy: ch / dh / z, oy: -dy / dh / z + sy0 / h }
+      : null;
     return { src: prepCanvas.transferToImageBitmap(), gain: rounded, map };
   } catch {
     return { src: bitmap, gain: rounded, map: null };
@@ -270,7 +354,7 @@ self.onmessage = async (e) => {
     }
     if (msg.type === 'lowlight') {
       lowLight = { amount: +msg.amount || 0, auto: !!msg.auto };
-      if (!lowLight.auto) autoGain = 1;   // fresh ramp next time auto turns on
+      if (!lowLight.auto) { tone.fresh = true; toneLut = null; }  // fresh meter next time
       lumaTick = 0;                       // re-probe immediately
       return;
     }
@@ -291,6 +375,11 @@ self.onmessage = async (e) => {
     if (msg.type === 'input') {
       const p = +msg.pad;
       inputPad = Math.max(0, Math.min(0.5, Number.isFinite(p) ? p : 0));
+      if (msg.zoom != null) {
+        const z = +msg.zoom;
+        detectZoom = Math.max(1, Math.min(3, Number.isFinite(z) ? z : 1));
+        lumaTick = 0;                     // re-meter the new crop
+      }
       return;
     }
     if (msg.type === 'detect') {
