@@ -105,6 +105,7 @@ import scanQuale      from './fx/scan.js';
 import friston        from './fx/friston.js';
 import innerSpeech    from './fx/inner-speech.js';
 import thread         from './fx/thread.js';
+import deathLogo      from './fx/death-logo.js';
 
 // Auto-phase: walks modes/presets WITHIN the active qfx (one quale's
 // internal phases — palettes, modes, etc.). The qfx declares the steps via
@@ -249,6 +250,7 @@ export function initQualiaPage() {
   mesh.register(scanQuale);
   mesh.register(innerSpeech);
   mesh.register(thread);
+  mesh.register(deathLogo);
 
   // ── Topbar refs ───────────────────────────────────────────────────────────
   const topbarEl   = document.getElementById('topbar');
