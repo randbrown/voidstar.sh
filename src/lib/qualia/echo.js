@@ -1,7 +1,7 @@
 // API echo ("training mode") — a virtual console strip at the bottom of the
 // stage that prints the `qualia.*` expression equivalent to each UI action
 // as the performer makes it: move a slider → `qualia.set('thickness', 0.72)`,
-// switch the quale → `qualia.quale('no_mans_land_2')`, toggle the walk →
+// switch the quale → `qualia.quale('no_mans_land')`, toggle the walk →
 // `qualia.cam.walk(true)`.
 //
 // Why: every UI control already routes through the same setters as the code
@@ -20,10 +20,13 @@
 import { getBool, setBool } from './prefs.js';
 
 const KEY = 'voidstar.qualia.echo';
+const TETHER_KEY = 'voidstar.qualia.echo.tether';
+const TETHER_ZEN_KEY = 'voidstar.qualia.echo.tetherZen';
 const MAX_LINES = 3;
 const IDLE_FADE_MS = 8000;   // strip dims after a quiet spell
 const BURST_MAX = 16;        // a burst (code mode) can show this many lines at once
 const BURST_TTL_MS = 30000;  // burst shown with training mode OFF clears after this
+const TETHER_TTL_MS = 20000; // tether transmissions (training mode OFF) clear after a quiet spell
 
 /** Format a JS value the way the docs write it: numbers rounded to ≤3
  *  decimals, strings single-quoted, booleans/others literal. */
@@ -39,7 +42,16 @@ export function fmtVal(v) {
 export function createEcho() {
   const strip = document.getElementById('api-echo');
   let enabled = getBool(KEY, false);
-  /** @type {{key: string, el: HTMLElement}[]} newest last */
+  // Tether echo (tether-echo.js): the phone remote's commands print as
+  // "tether transmission" lines with their code — its own toggle, shown
+  // whether or not training mode is on.
+  let tetherOn = getBool(TETHER_KEY, false);
+  // Keep transmissions visible in zen mode (CSS: #api-echo.zen.zen-tether).
+  let tetherZen = getBool(TETHER_ZEN_KEY, false);
+  strip?.classList.toggle('zen-tether', tetherZen);
+  let hushDepth = 0;
+  let tetherT = null;
+  /** @type {{key: string, el: HTMLElement, tether?: boolean}[]} newest last */
   const lines = [];
   let fadeT = null;
   // A burst is a block of lines printed together (live-coding mode's
@@ -50,7 +62,8 @@ export function createEcho() {
   let burstT = null;
 
   function applyVisibility() {
-    if (strip) strip.style.display = (enabled || burstOn) && lines.length ? '' : 'none';
+    const show = enabled || burstOn || (tetherOn && lines.some(l => l.tether));
+    if (strip) strip.style.display = show && lines.length ? '' : 'none';
   }
 
   function makeLine(expr) {
@@ -93,7 +106,7 @@ export function createEcho() {
    * defaults to the function path (text before the first paren).
    */
   function log(expr, key) {
-    if (!enabled || !strip) return;
+    if (!enabled || !strip || hushDepth) return;
     if (burstOn) endBurst();
     const k = key || expr.slice(0, expr.indexOf('(') + 1 || expr.length);
     const last = lines[lines.length - 1];
@@ -137,6 +150,97 @@ export function createEcho() {
     poke();
   }
 
+  function pushLine(k, el, extra) {
+    strip.appendChild(el);
+    lines.push({ key: k, el, ...extra });
+    while (lines.length > MAX_LINES) {
+      const dead = lines.shift();
+      dead.el.remove();
+    }
+  }
+
+  function dropTetherLines() {
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (lines[i].tether) { lines[i].el.remove(); lines.splice(i, 1); }
+    }
+  }
+
+  function fillTransmission(el, label, code) {
+    el.replaceChildren();
+    const head = document.createElement('span');
+    head.className = 'tx-head';
+    head.textContent = `⌁ tether transmission: ${label}`;
+    el.appendChild(head);
+    if (code) {
+      const c = document.createElement('span');
+      c.className = 'tx-code';
+      c.textContent = code;
+      el.appendChild(c);
+    }
+    el.dataset.copy = code || '';
+    el.title = code ? 'click to copy the code' : 'no code equivalent';
+  }
+
+  /**
+   * Print one tether transmission: a headline (`label`, plain words) plus
+   * the equivalent code. Successive transmissions with the same `key`
+   * rewrite one line (a slider drag). Click copies the code.
+   */
+  function transmit(label, code, key) {
+    if (!tetherOn || !strip) return;
+    if (burstOn) endBurst();
+    const k = key || `tether:${label}`;
+    const last = lines[lines.length - 1];
+    if (last && last.key === k) {
+      fillTransmission(last.el, label, code);
+    } else {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'api-echo-line tether';
+      fillTransmission(el, label, code);
+      el.addEventListener('click', () => {
+        const txt = el.dataset.copy;
+        if (!txt) return;
+        try { navigator.clipboard?.writeText(txt); } catch {}
+        el.classList.add('copied');
+        setTimeout(() => el.classList.remove('copied'), 600);
+      });
+      pushLine(k, el, { tether: true });
+    }
+    // With training mode off the strip exists only for transmissions, so
+    // let it empty itself after a quiet spell instead of lingering.
+    if (tetherT) clearTimeout(tetherT);
+    tetherT = setTimeout(() => {
+      tetherT = null;
+      if (!enabled) { dropTetherLines(); applyVisibility(); }
+    }, TETHER_TTL_MS);
+    applyVisibility();
+    poke();
+  }
+
+  /** Run fn with ordinary log() lines suppressed (only while tether echo is
+   *  on) — a tether command's transmission replaces its training line. */
+  function hush(fn) {
+    if (!tetherOn) return fn();
+    hushDepth++;
+    try { return fn(); } finally { hushDepth--; }
+  }
+
+  function setTetherEnabled(on) {
+    tetherOn = !!on;
+    setBool(TETHER_KEY, tetherOn);
+    if (tetherOn) transmit('echo on', 'qualia.tetherEcho(true)', 'tether:echo');
+    else { dropTetherLines(); applyVisibility(); }
+    return tetherOn;
+  }
+
+  function setTetherZen(on) {
+    tetherZen = !!on;
+    setBool(TETHER_ZEN_KEY, tetherZen);
+    strip?.classList.toggle('zen-tether', tetherZen);
+    return tetherZen;
+  }
+
   function setEnabled(on) {
     enabled = !!on;
     setBool(KEY, enabled);
@@ -148,5 +252,9 @@ export function createEcho() {
   }
 
   applyVisibility();
-  return { log, burst, setEnabled, isEnabled: () => enabled };
+  return {
+    log, burst, setEnabled, isEnabled: () => enabled,
+    transmit, hush, setTetherEnabled, isTetherEnabled: () => tetherOn,
+    setTetherZen, isTetherZen: () => tetherZen,
+  };
 }

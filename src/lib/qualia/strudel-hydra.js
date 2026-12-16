@@ -391,6 +391,21 @@ function saveLineNumbers(on) {
   try { localStorage.setItem(LINES_KEY, on ? '1' : '0'); } catch {}
 }
 
+// Line wrapping — on by default at phone widths (a long pattern line otherwise
+// runs off the right edge and needs sideways scrolling under a thumb), off on
+// desktop where the editor is wide. An explicit choice is stored and wins.
+const WRAP_KEY = 'voidstar.qualia.strudel.lineWrap';
+function loadLineWrap() {
+  try {
+    const v = localStorage.getItem(WRAP_KEY);
+    if (v === '1' || v === '0') return v === '1';
+    return typeof matchMedia === 'function' && matchMedia('(max-width: 640px)').matches;
+  } catch { return false; }
+}
+function saveLineWrap(on) {
+  try { localStorage.setItem(WRAP_KEY, on ? '1' : '0'); } catch {}
+}
+
 // Editor font size (px) — driven by the header slider, double-click resets.
 // Persisted so projector/large-display sizing survives reloads.
 const FONT_KEY = 'voidstar.qualia.strudel.fontSize';
@@ -474,6 +489,7 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
   const elFont     = document.getElementById('strudel-font-size');
   const btnNewline = document.getElementById('btn-strudel-newline');
   const btnLines   = document.getElementById('btn-strudel-lines');
+  const btnWrap    = document.getElementById('btn-strudel-wrap');
   const btnAuto    = document.getElementById('btn-strudel-autocomplete');
   const btnPerf    = document.getElementById('btn-strudel-perf');
   const btnBlur    = document.getElementById('btn-strudel-blur');
@@ -616,10 +632,11 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
     return code;
   }
 
-  // ── Live-lane chip ────────────────────────────────────────────────────────
+  // ── Live-lane indicator ───────────────────────────────────────────────────
   // The q* control lanes are silent by design, so a buffer that's quietly
-  // driving the visuals looks identical in the UI to one that isn't. The chip
-  // names the lanes the current buffer declares, which is what "why did my
+  // driving the visuals looks identical in the UI to one that isn't. The
+  // header's "// REPL" tag lights up while the current buffer declares any
+  // lane and names them in its tooltip, which is what "why did my
   // quale stop cycling?" actually needs answered mid-set — including the case
   // where the answer is "the roller parked that lane because auto-cycle is on".
   //
@@ -633,17 +650,12 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
     const key = lanes.join(' ');
     if (key === _lastLaneKey) return;
     _lastLaneKey = key;
-    if (!lanes.length) {
-      laneEl.style.display = 'none';
-      laneEl.textContent = '';
-      laneEl.removeAttribute('title');
-      return;
-    }
-    laneEl.style.display = '';
-    laneEl.textContent = `⇢ ${lanes.join(' · ')}`;
-    laneEl.title = `Qualia control lanes live in this buffer: ${lanes.join(', ')}. `
-      + 'They drive the visuals silently — a quale() or qphase() lane also '
-      + 'stands the matching auto mode down (qualia.autoYield(false) to keep both).';
+    laneEl.classList.toggle('live', lanes.length > 0);
+    // data-tip feeds the CSS hover tip (see .sp-lanes) — no native title, so
+    // the two don't stack.
+    laneEl.dataset.tip = lanes.length
+      ? `qualia lanes live: ${lanes.join(' · ')}`
+      : 'no qualia lanes in this buffer';
   }
 
   // Eval error indicator. Strudel reports syntax/runtime eval failures only to
@@ -763,6 +775,7 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
   // qualia.setStrudelEditorPerf(true) from the console.
   let _editorPerfMode = loadPerfMode();
   let _lineNumbers = loadLineNumbers();   // opt-in; default off (CDN default)
+  let _lineWrap    = loadLineWrap();      // default on at phone widths only
   let _autocomplete = loadAutocomplete(); // built-in intellisense; default on
   let _fontSize    = loadFontSize();      // editor font px; slider + dblclick-reset
   function applyEditorSettings() {
@@ -786,6 +799,7 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
         isPatternHighlightingEnabled: !_editorPerfMode,
         isFlashEnabled: !_editorPerfMode,
         isLineNumbersDisplayed: _lineNumbers,
+        isLineWrappingEnabled: _lineWrap,
         // Strudel's own CodeMirror intellisense — the same function-name
         // completion + doc tooltips as strudel.cc. Both ride this settings
         // call so they re-apply on every editor re-mount. Independent of
@@ -846,6 +860,24 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
   if (btnLines) {
     refreshLinesBtn();
     btnLines.addEventListener('click', () => setLineNumbers(!_lineNumbers));
+  }
+
+  // Line wrapping — same shape as line numbers (the ↩ toggle beside it).
+  function refreshWrapBtn() {
+    if (!btnWrap) return;
+    btnWrap.classList.toggle('active', _lineWrap);
+    btnWrap.setAttribute('aria-pressed', _lineWrap ? 'true' : 'false');
+  }
+  function setLineWrap(on) {
+    _lineWrap = !!on;
+    saveLineWrap(_lineWrap);
+    applyEditorSettings();
+    refreshWrapBtn();
+    return _lineWrap;
+  }
+  if (btnWrap) {
+    refreshWrapBtn();
+    btnWrap.addEventListener('click', () => setLineWrap(!_lineWrap));
   }
 
   // Editor font size — a manual setting. A CSS var on :root drives the
@@ -981,6 +1013,16 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
   // CodeMirror's own caret-tracking then keeps the cursor in the shrunken
   // scroller. Inline max-height only — the panel's height/geometry prefs are
   // untouched, and desktop never trips the threshold.
+  //
+  // That clamp alone still leaves a phone with a handful of code lines: the
+  // topbar and the panel's own header/tabs sit between the screen top and
+  // the editor. So when the keyboard is up BECAUSE OF this panel (the caret
+  // is in it), go further — KEYBOARD MODE (CSS `.osk` in qualia.astro): the
+  // panel takes the whole visible area above the keyboard, over the topbar,
+  // with the chrome collapsed to ▶ ■ ↵ ×. It is sticky until the keyboard
+  // closes: tapping ▶ must not drop the mode (and re-flow the layout under
+  // the finger) just because focus left the editor for a moment. The plain
+  // clamp remains for a keyboard some OTHER panel's input raised.
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
   if (vv && panel) {
     const OSK_MIN_PX = 90;   // height loss that reads as "keyboard", not chrome
@@ -993,11 +1035,30 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
       panel.style.maxHeight = oskPrevMax;
       oskClamped = false; oskPrevMax = '';
     };
+    let oskMode = false;
+    const setOskMode = (on) => {
+      if (on === oskMode) return;
+      oskMode = on;
+      panel.classList.toggle('osk', on);
+      if (!on) {
+        panel.style.removeProperty('--osk-top');
+        panel.style.removeProperty('--osk-h');
+      }
+    };
     const syncOSK = () => {
-      if (panel.style.display === 'none') { release(); return; }
+      if (panel.style.display === 'none') { setOskMode(false); release(); return; }
       const zoomed = Math.abs((vv.scale || 1) - 1) > 0.02;   // pinch-zoom also shrinks vv
       const lost = window.innerHeight - vv.height;
-      if (!zoomed && lost > OSK_MIN_PX) {
+      const kbUp = !zoomed && lost > OSK_MIN_PX;
+      if (kbUp && (oskMode || panel.contains(document.activeElement))) {
+        release();
+        panel.style.setProperty('--osk-top', `${Math.round(vv.offsetTop)}px`);
+        panel.style.setProperty('--osk-h', `${Math.round(vv.height)}px`);
+        setOskMode(true);
+        return;
+      }
+      setOskMode(false);
+      if (kbUp) {
         if (!oskClamped) { oskPrevMax = panel.style.maxHeight; oskClamped = true; }
         const kbTop = vv.offsetTop + vv.height;   // keyboard's top edge in layout coords
         const top = panel.getBoundingClientRect().top;
@@ -1008,6 +1069,17 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
     };
     vv.addEventListener('resize', syncOSK);
     vv.addEventListener('scroll', syncOSK);
+    // The keyboard can already be up (raised by another field) when the caret
+    // moves into the editor — no viewport event fires for that.
+    panel.addEventListener('focusin', syncOSK);
+    // Keep the caret (and so the keyboard) when a header button is tapped in
+    // keyboard mode: a tap would otherwise move focus to the button, the
+    // keyboard would fold, and the layout would jump mid-tap. Focus moves on
+    // mousedown — the compat one included — so cancelling it is enough; the
+    // click still fires.
+    panel.querySelector('#strudel-header')?.addEventListener('mousedown', (e) => {
+      if (oskMode && e.target instanceof Element && e.target.closest('button')) e.preventDefault();
+    });
   }
 
   // Initial code: a freshly-rolled random pattern by default. If the panel
@@ -1754,7 +1826,7 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
   // ── Drag / reposition / persist (shared helper) ────────────────────────
   // locked: fullscreen owns the geometry — a grab must not rewrite the
   // inline left/top/width/height the panel returns to on exit.
-  const reposition = makeDraggablePanel('strudel', panel, { locked: () => _fs });
+  const reposition = makeDraggablePanel('strudel', panel, { locked: () => _fs || panel.classList.contains('osk') });
 
   // Sticky in-session "this panel has been revealed at least once" flag.
   // Cross-panel sync (transport/CPS/title) waits until BOTH the strudel

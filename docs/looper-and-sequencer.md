@@ -13,7 +13,7 @@ All paths under `src/lib/qualia/`.
 A Reaper-style multi-track looper built into the rig panel. Captures the instrument and **snaps each
 take to the Strudel cycle grid**: the IN point locks to the next grid downbeat, OUT rounds to the
 nearest boundary, so every loop is an integer number of cycles and plays back phase-locked. Supports
-multiple tracks (one "armed"), per-track snap (grid, labelled `snap` — the IN/OUT grid, not the loop length) / length / volume / mute / fit / stretch, a retroactive **grab**
+multiple tracks (one "armed"), per-track snap (grid, labelled `snap` — the IN/OUT grid, not the loop length) / length / volume / pan / mute / fit / stretch, a retroactive **grab**
 (pull the last N cycles from an always-on ~40 s lookback ring without having armed record), the full
 guitar channel strip, a tuner, and a rig master with limiter. Loops persist to IndexedDB and
 round-trip through `.qualem.zip`.
@@ -64,9 +64,21 @@ channel toggle is an *input*-routing mode only (mono = sum a single-input instru
 stereo = pass L/R, ch 1/ch 2 = take one input of a stereo interface so e.g. the rig uses input 1
 while the vox mic takes input 2 of the same 2-in device). Playback:
 per-track channel (gain + optional stretch node) + transient voice (looping `BufferSource` for
-varispeed, or stretch node for fit + preserve-pitch) → loop master → rig master → limiter →
-destination, with the analyser adopted into `audio.js` as `'looper'`. Sync uses only **relative**
+varispeed, or stretch node for fit + preserve-pitch) → loop master → loop limiter → rig master →
+rig limiter → destination, with the analyser (post loop limiter) adopted into `audio.js` as `'looper'`. Sync uses only **relative**
 durations `(boundary − pos)/cps`, so it's portable across the two AudioContexts.
+
+**Auto level** (`looper-level.js`, the `auto lvl` prop, on by default; checked by
+`scripts/check-qualia-looper-level.mjs`). Every take is its own track summing on the loop bus, so
+a stack grows ~√N in RMS (up to N× for parts in time with each other). With auto level on, the
+loop master carries an extra trim of `1/N^0.35` over the N *audible* voices (playing, unmuted,
+fader up) — gentler than the freeze stack's `1/√N`, so 4 layers net ≈ +1.8 dB instead of +6 dB
+and a new part still adds lift. The trim glides over 250 ms and, for a take queued on a
+boundary, waits until it actually enters. Behind it the loop bus has its **own** lookahead
+limiter at −4 dBFS (1.5 ms lookahead, pre-compensated in `effLoopStartFrame` so loops stay on
+the grid), so a coherent pile-up is caught there instead of driving the shared rig limiter and
+ducking the live instrument. Off = trim 1 and the loop limiter goes transparent (its delay stays,
+so timing never shifts).
 
 **Phrase lock + lock watchdog** (`looper-lock.js`, pure math, checked by
 `scripts/check-qualia-looper-lock.mjs`). Every synced take stores `anchorCycle` — the Strudel cycle
@@ -119,7 +131,10 @@ layers add ~√N in RMS, so the total loudness stays roughly steady as you stack
 remaining layers swell back up) — then a lookahead **brickwall limiter** on the bus catches
 coherent overshoot so a deep stack can never clip the rig sum (`makeLimiter`, always engaged
 on the freeze bus). Graph: `pad.source → pad.gain (fade) → freezeBus (level/√N) → freezeLimiter →
-rigMaster`.
+rigMaster`, with an analyser teed off the limiter and adopted into `audio.js` as the **`'freeze'`**
+source (a member of `'mix'`/`'all'`), so the pads drive reactivity and land in the screen-recording
+mix like the `'rig'` and `'looper'` taps (it shares the mixer's rig meter). Without that tap the
+stack summed past both of them — `rigMaster`'s own `outputAnalyser` only feeds the scope/GR meter.
 
 The **▾ settings row** holds *level* (live, whole stack), *grain* (loop length grabbed, 0.5–4 s;
 applies on the next grab), *release* (0.3–8 s, default 2 s), plus *pop* / *re-frz* / *clear*.
@@ -436,6 +451,12 @@ clean fx output is what you want.
   showtime** — see the canvas warning below for why that rule exists. The button label, timer and
   toast are driven from OBS's own `RecordStateChanged`, and `GetRecordStatus` syncs on connect so
   attaching to an already-recording OBS doesn't show "stopped".
+- **`stream` mode** (the `stream` item in the rec menu) is the same remote pointed at OBS's stream
+  output: same connect → scene → restart-captures sequence, then `StartStream` / `StopStream`. The
+  idle button reads `stream`, the live label `live ● mm:ss`, and both are driven from
+  `StreamStateChanged` (`GetStreamStatus` syncs on connect). The destination (service + key) is
+  whatever OBS → Settings → Stream says. Deck "rec with play" never starts a stream — streaming is
+  manual only, and stream mode won't fall back to an in-page take either.
 - **Auto "Restart Capture"** (`restartCaptures`, on by default). macOS ScreenCaptureKit sources come
   back from a display sleep, a Space switch or a permission re-grant *alive but dead* — the source is
   active, OBS reports no error, and the take is black and/or silent. The only cure is the source's own

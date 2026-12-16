@@ -209,7 +209,8 @@ export function installCodeApi(deps) {
   function resolveQualeId(q) {
     if (typeof q !== 'string' || !q.trim()) return null;
     const want = q.trim();
-    if (mesh.get(want)) return want;
+    const exact = mesh.get(want);          // also follows retired-id aliases
+    if (exact) return exact.id;
     const mods = mesh.list();
     const lower = want.toLowerCase();
     const byName = mods.find(m => m.name.toLowerCase() === lower)
@@ -433,6 +434,11 @@ export function installCodeApi(deps) {
     /** Training mode: UI actions echo their qualia.* call in a console strip
      *  at the bottom of the stage (click a line to copy). Persisted. */
     echo:       gsBool(() => !!echoCtl?.isEnabled(), (on) => echoCtl?.setEnabled(on)),
+    /** Tether echo: commands from the tether phone remote print on stage as
+     *  "tether transmission" lines + their qualia.* code. Persisted. */
+    tetherEcho: gsBool(() => !!echoCtl?.isTetherEnabled?.(), (on) => echoCtl?.setTetherEnabled?.(on)),
+    /** Keep tether transmissions on screen through zen mode. Persisted. */
+    tetherEchoZen: gsBool(() => !!echoCtl?.isTetherZen?.(), (on) => echoCtl?.setTetherZen?.(on)),
     pause:      gsBool(() => core.isPaused(), (on) => page.setPaused(on)),
     fullscreen: gsBool(
       () => !!(document.fullscreenElement || document.webkitFullscreenElement),
@@ -549,12 +555,16 @@ export function installCodeApi(deps) {
        *  'heavy' (accurate, slow). Rebuilds the landmarker on change. */
       model:      gs(() => pose.getModelQuality(), (q) => page.setPoseModel?.(q)),
       /** Software boost for the frames the DETECTOR sees (preview stays
-       *  raw): {amount 0..1, auto}. lowLight({auto:true}) meters the room. */
+       *  raw): {amount 0..1, auto}. lowLight({auto:true}) meters the room
+       *  and tone-maps (white balance + levels + shadow lift). */
       lowLight:   gsConfig(() => pose.getLowLight(), (c) => page.setLowLight?.(c)),
       /** Gain the low-light boost is applying right now (1 = passthrough). */
       lowLightGain: () => pose.getLowLightGain(),
-      /** Dark stage — one switch: longer linger, heavier smoothing, slower
-       *  detect rate, auto low-light boost. Off restores previous values. */
+      /** Detector-only centre-crop zoom for a far stage, 1..3 (1 = off).
+       *  The preview stays wide; landmarks map back to the full frame. */
+      detectZoom: gs(() => pose.getDetectZoom(), (v) => page.setDetectZoom?.(+v)),
+      /** Dark stage — one switch: full model, longer linger, heavier
+       *  smoothing, slower detect rate, auto low-light boost. Off restores previous values. */
       darkStage:  gsBool(() => !!page.getDarkStage?.(), (on) => page.setDarkStage?.(on)),
       /** Number of people currently tracked. */
       people: () => core.field.pose.people.length,
@@ -735,6 +745,13 @@ export function installCodeApi(deps) {
        *  boostSat are the four boost pedals, each independent of solo. `octave` is the polyphonic
        *  octave pedal (params direct/sub1/sub2/up/range/tone, 0–1). */
       toggle: (stage) => safe(() => looper.toggleStripStage(stage)),
+      /** Read or set a stage's on/off: stage('delay') → bool; stage('delay',
+       *  true) engages it (idempotent, unlike toggle — what the tether echo
+       *  prints, so a pasted line always lands in the state it shows). */
+      stage: (name, on) => safe(() => {
+        if (on !== undefined && !!on !== !!looper.isStripStageOn(name)) looper.toggleStripStage(name);
+        return !!looper.isStripStageOn(name);
+      }, false),
       /** Set one stage param, e.g. param('delay','mix',0.4). */
       param:  (stage, name, v) => safe(() => looper.setStripParam(stage, name, +v)),
       /** Tone presets — the amp+eq+cab trio saved in the rig's tone zone.

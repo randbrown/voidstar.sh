@@ -605,8 +605,9 @@ fires and auto-cycle yields.
 ### Which lanes are live?
 
 Silent lanes leave no trace in the UI, which is a problem three songs into a
-set. The Strudel panel header shows a chip — `⇢ quale · qphase · qset` — naming
-the lanes the current buffer declares. Patterned knobs count too, listed
+set. The Strudel panel header's `// REPL` tag turns cyan while the current
+buffer declares any lane, and its tooltip names them (`quale, qphase, qset`).
+Patterned knobs count too, listed
 collectively as `qualia.*` (a scalar-knob `qualia.…(` call with a
 double-quoted argument; imperative-only calls like `qualia.quale(…)` /
 `qualia.set(…)` are excluded). It's read from the buffer text, so a
@@ -693,6 +694,8 @@ qualia.pause(true)                 // brake visuals + transports
 qualia.fullscreen(true)
 qualia.theme("phosphor")           // qualia.themes() lists; cycleTheme(±1)
 qualia.echo(true)                  // training mode: UI actions echo their API call
+qualia.tetherEcho(true)            // tether remote commands print on stage + their code
+qualia.tetherEchoZen(true)         // …and keep them on screen in zen mode
 
 qualia.fadeOut(20)                 // slow close: ALL audio buses + stage → black over 20 s
 qualia.fadeIn(30)                  // slow open back to full (recordings fade too)
@@ -808,10 +811,14 @@ qualia.pose.model('full')          // 'lite' fast · 'full' low-light robust · 
 qualia.pose.lowLight({ auto: true })
                                    // software boost on the frames the DETECTOR sees
                                    // (preview stays raw): {amount 0..1, auto}; auto
-                                   // meters the room ~1×/s (≤3.5×)
-qualia.pose.lowLightGain()         // gain the boost is applying right now (1 = off)
-qualia.pose.darkStage(true)        // one-switch low-light preset: longer linger, heavier
-                                   // smoothing, slower rate, auto boost; off restores
+                                   // meters the room ~1×/s and tone-maps (white
+                                   // balance + levels + shadow lift) = "night boost"
+qualia.pose.lowLightGain()         // midtone gain the boost is applying now (1 = off)
+qualia.pose.detectZoom(2)          // detector-only centre crop for a far stage (1..3,
+                                   // 1 = off); preview stays wide
+qualia.pose.darkStage(true)        // one-switch low-light preset: full model, longer
+                                   // linger, heavier smoothing, slower rate, night
+                                   // boost; off restores
 qualia.pose.people()               // currently tracked count
 qualia.pose.confidence()           // per-person mean landmark visibility 0..1
 qualia.pose.reset()                // every pose setting back to its default —
@@ -913,6 +920,8 @@ qualia.rig.stopAll()               // the header ■ — whole-rig stop: signal 
                                    // all loops + the freeze stack (+ closes a
                                    // running take)
 qualia.rig.toggle("delay")         // flip a pedalboard stage
+qualia.rig.stage("delay")          // is it engaged? stage("delay", true) sets it
+                                   // (idempotent — what the tether echo prints)
 qualia.rig.toggle("boost")         // the solo switch (lift + delay nudge)
 qualia.rig.toggle("boostSat")      // boost pedals, each independent of solo:
                                    // boostMid · boostBloom · boostEp · boostSat
@@ -1018,7 +1027,7 @@ toggles, `mixer.*`) all still exist unchanged.
 - **api echo (training mode)**: `qualia.echo(true)` (or the diagnostics-card
   toggle) prints each UI action's `qualia.*` equivalent in a console strip at
   the bottom of the stage — move a slider and read off its param id, switch a
-  quale and see `qualia.quale('no_mans_land_2')`. Click a line to copy it.
+  quale and see `qualia.quale('no_mans_land')`. Click a line to copy it.
   Every camera and pose control echoes too: camera on/off, camera picker,
   size / rotate / mirror / split / flip, zoom, low light, hardware rows, and
   each pose-card slider (`qualia.pose.thresholds({ detect: 0.3 })`, …).
@@ -1028,6 +1037,16 @@ toggles, `mixer.*`) all still exist unchanged.
   controls (one-key config patches like `qualia.mosh({ smear: 0.4 })`),
   auto-phase / auto-cycle / transition / quantize pickers, and the deck's
   loop / speed / pitch-lock / transpose / level.
+- **tether echo**: `qualia.tetherEcho(true)` (or the diagnostics-card
+  **tether echo** row) prints each command sent from the tether phone remote
+  as an amber `⌁ tether transmission: earth drive on` headline with its code
+  under it (`qualia.rig.stage('earth', true)`) — so the audience sees what the
+  phone just did, and the line pastes straight into Strudel or the console.
+  Independent of training mode; with training mode off, transmissions clear
+  after ~20 s of quiet. Commands with no code equivalent (tuner, camera
+  step, rec-delay, drum taps, set-clock reset) show the headline only.
+  `qualia.tetherEchoZen(true)` (diag card **tether echo in zen**) keeps
+  transmissions on screen through zen mode; training lines still hide.
 - **hover ids**: every param label and fx-dropdown option shows its
   programmatic id (and the call that drives it) in its hover tooltip;
   `qualia.quales()`, `qualia.params()`, `qualia.preset()` and

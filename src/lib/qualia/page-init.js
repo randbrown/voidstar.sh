@@ -2,7 +2,7 @@
 // resolves the ESM import graph correctly — inline <script type="module"> in
 // .astro pages is served verbatim and would 404 on the relative paths.
 
-import { createMesh }    from './registry.js';
+import { createMesh, canonQualeId, migrateQualeIds } from './registry.js';
 import { createCore }    from './core.js';
 import { initEntangleUI } from './entangle-ui.js';
 import { createAudio }   from './audio.js';
@@ -27,6 +27,7 @@ import { createStrudelHydra } from './strudel-hydra.js';
 import { installCodeApi } from './code-api.js';
 import { createFader } from './fade.js';
 import { createEcho, fmtVal } from './echo.js';
+import { wrapTetherDeps } from './tether-echo.js';
 import { filterFunctions, groupByCategory, STRUDEL_FUNCTIONS } from './strudel-reference.js';
 import { groupSounds, filterGroups, SOUND_VIEWS } from './sound-groups.js';
 import { COLLECTIONS, GENRES, GENRE_DESCS, getActiveCollectionId, onActiveCollectionChange } from './samples-manifest.js';
@@ -69,7 +70,7 @@ import nullQuale       from './fx/null.js';
 import chladni         from './fx/chladni.js';
 import singularityLens from './fx/singularity-lens.js';
 import neuralField     from './fx/neural-field.js';
-import gargantuaVoid   from './fx/gargantua-void.js';
+import gargantua       from './fx/gargantua.js';
 import voidstarLogo    from './fx/voidstar-logo.js';
 import fractal         from './fx/fractal.js';
 import maths           from './fx/maths.js';
@@ -99,9 +100,11 @@ import fire           from './fx/fire.js';
 import wake           from './fx/wake.js';
 import iconism        from './fx/iconism.js';
 import conway         from './fx/conway.js';
-import noMansLand2    from './fx/no-mans-land-2.js';
+import noMansLand     from './fx/no-mans-land-2.js';
 import scanQuale      from './fx/scan.js';
 import friston        from './fx/friston.js';
+import innerSpeech    from './fx/inner-speech.js';
+import thread         from './fx/thread.js';
 import deathLogo      from './fx/death-logo.js';
 
 // Auto-phase: walks modes/presets WITHIN the active qfx (one quale's
@@ -199,24 +202,29 @@ const HARD_KICK_LIMITS = {
 };
 
 export function initQualiaPage() {
+  // Carry state saved under retired quale ids over before anything reads it.
+  migrateQualeIds();
   // ── Registry ──────────────────────────────────────────────────────────────
   const mesh = createMesh();
   // Registration order drives the fx-select dropdown order AND the new-user
   // default (mesh.ids()[0] — see initialFx in boot). Null leads both: the
   // blank quale is what shows when nothing else has been specified.
+  // Null first, then the source/utility quales (camera, video, telemetry,
+  // spectrum), then the main acts.
   mesh.register(nullQuale);
+  mesh.register(camera);
+  mesh.register(video);
+  mesh.register(telemetry);
   mesh.register(spectrum);
   mesh.register(chladni);
   mesh.register(singularityLens);
-  mesh.register(gargantuaVoid);
+  mesh.register(gargantua);
   mesh.register(voidstarLogo);
   mesh.register(neuralField);
   mesh.register(fractal);
   mesh.register(maths);
   mesh.register(vintageAnalog);
   mesh.register(synthwave);
-  mesh.register(telemetry);
-  mesh.register(camera);
   mesh.register(nullPortal);
   mesh.register(darkSpace);
   mesh.register(code);
@@ -231,7 +239,6 @@ export function initQualiaPage() {
   mesh.register(textQuale);
   mesh.register(nightcall);
   mesh.register(chaos);
-  mesh.register(video);
   mesh.register(arcade);
   mesh.register(gear);
   mesh.register(fire);
@@ -239,14 +246,14 @@ export function initQualiaPage() {
   mesh.register(iconism);
   mesh.register(conway);
   mesh.register(friston);
-  mesh.register(noMansLand2);
+  mesh.register(noMansLand);
   mesh.register(scanQuale);
+  mesh.register(innerSpeech);
+  mesh.register(thread);
   mesh.register(deathLogo);
 
   // ── Topbar refs ───────────────────────────────────────────────────────────
   const topbarEl   = document.getElementById('topbar');
-  const fpsEl      = document.getElementById('fps');
-  const lvlEl      = document.getElementById('lvl');
   const fxSelect   = document.getElementById('fx-select');
   const micSelect  = document.getElementById('mic-select');
   const camSelect  = document.getElementById('cam-select');
@@ -631,6 +638,7 @@ export function initQualiaPage() {
     poseOffsetY:    pose.getOffsetY(),
     poseFps:        pose.getDetectFps(),
     poseModel:      pose.getModelQuality(),
+    poseDetectZoom: pose.getDetectZoom(),
     lowLight:       pose.getLowLight(),
     darkStage:      darkStageOn,
     darkStagePrev,
@@ -688,7 +696,9 @@ export function initQualiaPage() {
   // which for a live-coding set are the show rather than chrome around it.
   // It captures nothing itself, so it's available on every browser that has
   // WebSocket + WebCrypto (i.e. any secure context).
-  let captureMode = stored.captureMode === 'obs' ? 'obs'
+  // 'stream' is the same OBS remote, but the rec button drives OBS's Start /
+  // Stop Streaming instead of its recording.
+  let captureMode = (stored.captureMode === 'obs' || stored.captureMode === 'stream') ? stored.captureMode
                   : (stored.captureMode === 'tab' && tabCaptureSupported) ? 'tab'
                   : 'viewport';
   // Auto-save (default on): qfx recordings save with a default filename and
@@ -811,6 +821,7 @@ export function initQualiaPage() {
   // buildLandmarker already loads the chosen model (no rebuild needed).
   if (typeof stored.poseModel === 'string') pose.setModelQuality(stored.poseModel);
   if (stored.lowLight && typeof stored.lowLight === 'object') pose.setLowLight(stored.lowLight);
+  if (typeof stored.poseDetectZoom === 'number') pose.setDetectZoom(stored.poseDetectZoom);
   darkStageOn = stored.darkStage === true;
   if (stored.darkStagePrev && typeof stored.darkStagePrev === 'object') {
     darkStagePrev = stored.darkStagePrev;
@@ -1041,6 +1052,15 @@ export function initQualiaPage() {
     echo.log(`qualia.player.loop(${filePlayer.getLoop()})`);
   });
   fpMute?.addEventListener('click', () => { filePlayer.setMuted(!filePlayer.getMuted()); settings.save(); });
+
+  // ── Video quale clip audio ─────────────────────────────────────────────────
+  // The video fx taps its own <video> element (video-audio-tap.js) once a clip
+  // is audible; this is the bridge that registers it as the 'video' source —
+  // reactivity + recording, gated like 'file' by the audio mode's filter.
+  globalThis.__qualiaVideoAudio = {
+    adopt:   (ctx, an) => audio.adoptAnalyser(ctx, an, 'video'),
+    release: () => audio.releaseAdopted('video'),
+  };
 
   // ── App audio capture ──────────────────────────────────────────────────────
   // Another app's audio (Spotify, a YouTube tab, …) as the 'app' source, via the
@@ -1737,6 +1757,7 @@ export function initQualiaPage() {
     paint('pose-track',    th.track,    (+th.track).toFixed(2));
     const pm = document.getElementById('pose-max');
     if (pm) pm.value = String(pose.getNumPoses());
+    if (poseModelSelect) poseModelSelect.value = pose.getModelQuality();
     paintLowLight();
   }
 
@@ -1746,7 +1767,9 @@ export function initQualiaPage() {
   // low-light boost lifts what the detector sees. Thresholds are left alone —
   // they already default to 0.05, effectively the floor. Previous values are
   // stored (and persisted) so off = exactly where you were.
-  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 0.7, fps: 12 };
+  // The full model is markedly more robust than lite on dark / low-contrast
+  // stages; 12fps keeps its ~2-3× cost comfortable on a phone (worker CPU).
+  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 0.7, fps: 12, model: 'full' };
   const btnDarkStage = document.getElementById('btn-dark-stage');
   function paintDarkStage() {
     btnDarkStage?.classList.toggle('active', darkStageOn);
@@ -1762,7 +1785,10 @@ export function initQualiaPage() {
         smoothing: pose.getSmoothing(),
         fps:       pose.getDetectFps(),
         lowLight:  pose.getLowLight(),
+        model:     pose.getModelQuality(),
       };
+      // Only step UP to full — never downgrade someone already on heavy.
+      if (pose.getModelQuality() === 'lite') pose.setModelQuality(DARK_STAGE_PRESET.model);
       pose.setLingerMs(DARK_STAGE_PRESET.lingerMs);
       pose.setSmoothing(DARK_STAGE_PRESET.smoothing);
       pose.setDetectFps(DARK_STAGE_PRESET.fps);
@@ -1773,6 +1799,7 @@ export function initQualiaPage() {
       pose.setSmoothing(typeof p.smoothing === 'number' ? p.smoothing : 0.5);
       pose.setDetectFps(typeof p.fps === 'number' ? p.fps : 15);
       pose.setLowLight(p.lowLight || { auto: false });
+      if (typeof p.model === 'string') pose.setModelQuality(p.model);
       darkStagePrev = null;
     }
     syncPoseTuningUI();
@@ -1821,6 +1848,7 @@ export function initQualiaPage() {
   // this is a diagnostics readout, not a render-loop consumer.
   const poseConfVal  = document.getElementById('pose-conf-val');
   const camLLGainVal = document.getElementById('cam-lowlight-gain');
+  const poseNightGain = document.getElementById('pose-night-gain');
   setInterval(() => {
     if (poseConfVal && poseCard && poseCard.style.display !== 'none'
         && !poseCard.classList.contains('collapsed')) {
@@ -1828,6 +1856,11 @@ export function initQualiaPage() {
       poseConfVal.textContent = people.length
         ? people.map(p => `${Math.round((p.confidence || 0) * 100)}%`).join(' · ')
         : '—';
+    }
+    if (poseNightGain && poseCard && poseCard.style.display !== 'none'
+        && !poseCard.classList.contains('collapsed')) {
+      poseNightGain.textContent = pose.getLowLight().auto
+        ? `${pose.getLowLightGain().toFixed(1)}×` : '';
     }
     if (camLLGainVal && cameraCard && cameraCard.style.display !== 'none'
         && !cameraCard.classList.contains('collapsed')) {
@@ -2256,12 +2289,74 @@ export function initQualiaPage() {
   window.matchMedia('(max-width: 768px), (pointer: coarse)')
     .addEventListener?.('change', setTabsVar);
 
+  // ── Lens gap ────────────────────────────────────────────────────────────
+  // A clip-on wide-angle lens over the laptop's built-in camera hangs down
+  // over the centre of the topbar. The camera card's "lens gap" slider reserves
+  // that band: CSS caps the title row's two halves (body.lens-gap +
+  // --lens-gap), and here a spacer goes into the control row in front of the
+  // first chip that would land under the lens, pushing it and the rest clear.
+  // First row only — a wrapped second row sits below the lens. Per-device
+  // (the lens is hardware), so it has its own key rather than riding the
+  // synced settings blob.
+  const LENS_GAP_KEY = 'voidstar.qualia.lensGap';
+  const lensRow    = document.getElementById('topbar-right');
+  const lensGapRow = document.querySelector('[data-qp="cam-lens-gap"]');
+  const lensSpacer = document.createElement('span');
+  lensSpacer.id = 'lens-gap-spacer';
+  lensSpacer.setAttribute('aria-hidden', 'true');
+  let lensGap = 0;
+  try { lensGap = Math.max(0, parseInt(localStorage.getItem(LENS_GAP_KEY), 10) || 0); } catch {}
+  let _lensRaf = 0;
+  function layoutLensGap() {
+    _lensRaf = 0;
+    if (!lensRow) return;
+    lensSpacer.style.display = 'none';      // measure the row as if ungapped
+    if (!lensGap) { lensSpacer.remove(); return; }
+    const zl = window.innerWidth / 2 - lensGap / 2;
+    const zr = zl + lensGap;
+    let rowTop = null, hit = null, hitLeft = 0;
+    for (const el of lensRow.children) {
+      if (el === lensSpacer) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width) continue;               // display:none chips
+      if (rowTop === null) rowTop = r.top;
+      else if (r.top > rowTop + r.height / 2) break;   // wrapped — past row one
+      if (r.right > zl) { if (r.left < zr) { hit = el; hitLeft = r.left; } break; }
+    }
+    if (!hit) { lensSpacer.remove(); return; }
+    if (lensSpacer.nextSibling !== hit) lensRow.insertBefore(lensSpacer, hit);
+    lensSpacer.style.width = `${Math.ceil(zr - hitLeft)}px`;
+    lensSpacer.style.display = '';
+  }
+  const queueLensGap = () => { if (!_lensRaf) _lensRaf = requestAnimationFrame(layoutLensGap); };
+  function setLensGap(px, persist = true) {
+    lensGap = Math.max(0, Math.round(px) || 0);
+    document.body.classList.toggle('lens-gap', lensGap > 0);
+    document.documentElement.style.setProperty('--lens-gap', `${lensGap}px`);
+    const input = lensGapRow?.querySelector('input[type=range]');
+    const val   = lensGapRow?.querySelector('.qp-val');
+    if (input) input.value = String(lensGap);
+    if (val) val.textContent = lensGap ? `${lensGap}px` : 'off';
+    if (persist) { try { localStorage.setItem(LENS_GAP_KEY, String(lensGap)); } catch {} }
+    queueLensGap();
+  }
+  lensGapRow?.querySelector('input[type=range]')
+    ?.addEventListener('input', e => setLensGap(parseInt(e.target.value, 10)));
+  setLensGap(lensGap, false);
+  window.addEventListener('resize', queueLensGap);
+  if (lensRow && typeof ResizeObserver !== 'undefined') {
+    // Chip widths move with theme fonts and late webfont loads.
+    const ro = new ResizeObserver(queueLensGap);
+    for (const el of lensRow.children) ro.observe(el);
+  }
+
   // ── Audio source mode (off / mic / mix / all) ──────────────────────────
   // The button is a 4-state selector matching real-world usage:
   //   off → audio-panel mic stopped, audio.setSourceFilter([])
   //   mic → audio-panel mic running, filter ['mic']  (its own casual input)
   //   mix → audio-panel mic stopped, filter ['rig', 'strudel', 'sequencer',
-  //          'vocoder', 'looper'] — the rig (signal + looper) is mixed in like
+  //          'vocoder', 'looper', 'freeze', 'modem', 'file', 'app', 'video']
+  //          — the rig (signal + looper + freeze stack) is mixed in like
   //          the engines (drives the visualizers AND the recording). The rig
   //          owns its own capture, so 'rig' appears only when the rig is engaged.
   //   all → audio-panel mic running, filter adds 'mic' on top of mix (both)
@@ -2289,8 +2384,8 @@ export function initQualiaPage() {
     switch (audioMode) {
       case 'off': audio.setSourceFilter([]);                                                            break;
       case 'mic': audio.setSourceFilter(['mic']);                                                       break;
-      case 'mix': audio.setSourceFilter(['rig', 'strudel', 'sequencer', 'vocoder', 'looper', 'modem', 'file', 'app']);         break;
-      case 'all': audio.setSourceFilter(['mic', 'rig', 'strudel', 'sequencer', 'vocoder', 'looper', 'modem', 'file', 'app']);  break;
+      case 'mix': audio.setSourceFilter(['rig', 'strudel', 'sequencer', 'vocoder', 'looper', 'freeze', 'modem', 'file', 'app', 'video']);         break;
+      case 'all': audio.setSourceFilter(['mic', 'rig', 'strudel', 'sequencer', 'vocoder', 'looper', 'freeze', 'modem', 'file', 'app', 'video']);  break;
     }
   }
 
@@ -2453,6 +2548,8 @@ export function initQualiaPage() {
   const camLLInput = camLLRow?.querySelector('input[type=range]');
   const camLLVal   = camLLRow?.querySelector('.qp-val');
   const camLLAutoBtn = document.getElementById('btn-lowlight-auto');
+  // Pose-card mirror of the auto boost ("night boost") — same engine state.
+  const poseNightBtn = document.getElementById('btn-pose-night');
   function paintLowLight() {
     const ll = pose.getLowLight();
     if (camLLInput) camLLInput.value = String(ll.amount);
@@ -2460,8 +2557,10 @@ export function initQualiaPage() {
       camLLVal.textContent = ll.auto ? 'auto'
         : (ll.amount > 0 ? `${Math.round(ll.amount * 100)}%` : 'off');
     }
-    camLLAutoBtn?.classList.toggle('active', ll.auto);
-    if (camLLAutoBtn) camLLAutoBtn.textContent = ll.auto ? 'on' : 'off';
+    for (const btn of [camLLAutoBtn, poseNightBtn]) {
+      btn?.classList.toggle('active', ll.auto);
+      if (btn) btn.textContent = ll.auto ? 'on' : 'off';
+    }
   }
   camLLInput?.addEventListener('input', () => {
     pose.setLowLight({ amount: parseFloat(camLLInput.value) });
@@ -2469,14 +2568,33 @@ export function initQualiaPage() {
     paintLowLight();
     settings.save();
   });
-  camLLAutoBtn?.addEventListener('click', () => {
-    const on = !pose.getLowLight().auto;
-    echo.log(`qualia.pose.lowLight({ auto: ${on} })`);
-    pose.setLowLight({ auto: on });
-    paintLowLight();
+  for (const btn of [camLLAutoBtn, poseNightBtn]) {
+    btn?.addEventListener('click', () => {
+      const on = !pose.getLowLight().auto;
+      echo.log(`qualia.pose.lowLight({ auto: ${on} })`);
+      pose.setLowLight({ auto: on });
+      paintLowLight();
+      settings.save();
+    });
+  }
+  paintLowLight();
+
+  // ── Detect zoom (pose card) — detector-only centre crop for a far stage ──
+  const detZoomRow   = document.querySelector('[data-qp="pose-detect-zoom"]');
+  const detZoomInput = detZoomRow?.querySelector('input[type=range]');
+  const detZoomVal   = detZoomRow?.querySelector('.qp-val');
+  function paintDetectZoom() {
+    const z = pose.getDetectZoom();
+    if (detZoomInput) detZoomInput.value = String(z);
+    if (detZoomVal) detZoomVal.textContent = z > 1 ? `${z.toFixed(1)}×` : 'off';
+  }
+  detZoomInput?.addEventListener('input', () => {
+    pose.setDetectZoom(parseFloat(detZoomInput.value));
+    echo.log(`qualia.pose.detectZoom(${fmtVal(pose.getDetectZoom())})`, 'pose.detectZoom');
+    paintDetectZoom();
     settings.save();
   });
-  paintLowLight();
+  paintDetectZoom();
 
   // ── Hardware camera rows (exposure / shutter / iso / torch …) ────────────
   // Built from the active track's reported capabilities on every card
@@ -5121,36 +5239,59 @@ export function initQualiaPage() {
   // Nothing here touches the composite canvas, the MediaRecorder, or the
   // save/OPFS plumbing; OBS owns the file. The only state we keep is enough
   // to drive the button label + timer off OBS's own RecordStateChanged.
+  //
+  // 'stream' mode is the same remote pointed at OBS's stream output: the rec
+  // button calls StartStream / StopStream and mirrors StreamStateChanged. The
+  // destination (service, key) is whatever OBS → Settings → Stream says.
   let obsCfg = loadObsConfig();
-  let obsRecStartedAt = 0;
+  let obsRecStartedAt = 0;   // when the live OBS output (record OR stream) started
+  // The OBS-driven modes: the rec button is a remote for one of OBS's outputs.
+  function isObsMode(m = captureMode) { return m === 'obs' || m === 'stream'; }
+  // Is the output the current mode drives live, per a state snapshot?
+  function obsOutputLive(s) {
+    return captureMode === 'stream' ? !!s?.streaming
+         : captureMode === 'obs'    ? !!s?.recording
+         : false;
+  }
   const obsClient = createObsClient({
     onState: (s) => {
       refreshObsDialog(s);
-      if (captureMode !== 'obs') return;
-      if (s.recording && !obsRecStartedAt) {
+      if (!isObsMode()) return;
+      const live = obsOutputLive(s);
+      if (live && !obsRecStartedAt) {
         obsRecStartedAt = performance.now();
-        // In this mode the pill counts from OBS's own RecordStateChanged, so
-        // that's what τ gets anchored to.
+        // In this mode the pill counts from OBS's own Record/StreamStateChanged,
+        // so that's what τ gets anchored to.
         chronResetForTake(obsRecStartedAt);
       }
-      if (!s.recording) obsRecStartedAt = 0;
+      if (!live) obsRecStartedAt = 0;
       refreshObsRecUi(s);
     },
   });
 
-  function obsRecording() { return captureMode === 'obs' && obsClient.isRecording(); }
+  // True while the OBS output the current mode drives is live (OBS recording
+  // in 'obs' mode, OBS streaming in 'stream' mode).
+  function obsRecording() { return obsOutputLive(obsClient.getState()); }
+
+  // Idle rec-button label. In stream mode the button says what it'll do.
+  function recBtnIdleText() { return captureMode === 'stream' ? 'stream' : 'rec'; }
 
   function refreshObsRecUi(s) {
+    const live = obsOutputLive(s);
     if (btnRecord) {
-      btnRecord.classList.toggle('active-audio', !!s.recording);
-      if (!s.recording) {
-        btnRecord.textContent = 'rec';
+      btnRecord.classList.toggle('active-audio', live);
+      if (!live) {
+        btnRecord.textContent = recBtnIdleText();
         btnRecord.title = recBtnTitle();
       }
     }
-    if (btnRecordMode) btnRecordMode.disabled = !!s.recording;
-    if (s.recording) {
+    if (btnRecordMode) btnRecordMode.disabled = live;
+    if (live) {
       showRecToastActive('obs', 'obs');
+    } else if (captureMode === 'stream') {
+      // No file to point at — just drop the live pill (and only that; see the
+      // note on the last branch below).
+      if (recToast?.classList.contains('rec-active')) hideRecToast();
     } else if (s.outputPath) {
       // OBS wrote the file itself — there's nothing for us to save, so this is
       // purely "here's where it went".
@@ -5168,13 +5309,18 @@ export function initQualiaPage() {
   // Connect (if needed), apply the configured scene/resolution, and start.
   // Kept separate from the button handler so a failure can report the real
   // reason instead of a generic recording error.
-  async function obsStartRecording() {
+  async function obsStartRecording() { return obsStartOutput('record'); }
+  async function obsStartStreaming() { return obsStartOutput('stream'); }
+  // The record and stream starts share every showtime step (scene switch,
+  // capture restart); only the final request differs.
+  async function obsStartOutput(kind) {
+    const isLive = kind === 'stream' ? () => obsClient.isStreaming() : () => obsClient.isRecording();
     if (!obsClient.isConnected()) {
       await obsClient.connect(obsCfg);
-      await obsClient.syncRecordState();
+      await obsClient.syncOutputState();
       obsClient.refreshScenes();
     }
-    if (obsClient.isRecording()) return;   // OBS was already rolling
+    if (isLive()) return;   // OBS was already rolling
     if (obsCfg.scene) { try { await obsClient.setScene(obsCfg.scene); } catch (e) { console.warn('[obs] scene switch failed:', e); } }
     // Restart the scene's captures. This runs AFTER the scene switch on
     // purpose: a source only captures while it's active, so restarting one
@@ -5187,7 +5333,8 @@ export function initQualiaPage() {
     // and SetVideoSettings crashed OBS outright (obs_reset_video from a pooled
     // request thread — obsproject/obs-studio#10946). Showtime is for StartRecord
     // and nothing else; canvas setup lives behind a button in the obs… dialog.
-    await obsClient.startRecord();
+    if (kind === 'stream') await obsClient.startStream();
+    else await obsClient.startRecord();
   }
 
   // Press "Restart Capture" on the scene's capture sources. Shared by the rec
@@ -5233,6 +5380,10 @@ export function initQualiaPage() {
   async function obsStopRecording() {
     if (!obsClient.isConnected()) return;
     await obsClient.stopRecord();
+  }
+  async function obsStopStreaming() {
+    if (!obsClient.isConnected()) return;
+    await obsClient.stopStream();
   }
 
   // ── OBS settings dialog ──────────────────────────────────────────────────
@@ -5303,7 +5454,9 @@ export function initQualiaPage() {
       // don't print it twice in a dialog this small.
       const err = st.error && st.error === obsUrlNoteMsg ? '' : st.error;
       obsDlgStatus.textContent = st.connecting ? 'connecting…'
-        : st.connected ? (st.recording ? 'connected · recording' : 'connected')
+        : st.connected ? (st.streaming && st.recording ? 'connected · recording + streaming'
+                          : st.streaming ? 'connected · streaming'
+                          : st.recording ? 'connected · recording' : 'connected')
         : err || '';
     }
     // Repopulate the scene picker, preserving the stored choice even when it
@@ -5449,7 +5602,7 @@ export function initQualiaPage() {
     // cheapest place to surface "OBS isn't running" — long before showtime.
     if (!obsClient.isConnected()) {
       obsClient.connect(obsCfg)
-        .then(() => { obsClient.syncRecordState(); return obsClient.refreshScenes(); })
+        .then(() => { obsClient.syncOutputState(); return obsClient.refreshScenes(); })
         .then(() => { refreshObsDialog(); refreshObsCanvas(); })
         .catch(() => refreshObsDialog());
     } else {
@@ -5535,7 +5688,7 @@ export function initQualiaPage() {
     refreshObsUrlNote();
     obsClient.disconnect();
     obsClient.connect(obsCfg)
-      .then(() => { obsClient.syncRecordState(); return obsClient.refreshScenes(); })
+      .then(() => { obsClient.syncOutputState(); return obsClient.refreshScenes(); })
       .then(() => { refreshObsDialog(); refreshObsCanvas(); })
       .catch(() => refreshObsDialog());
   });
@@ -5575,6 +5728,11 @@ export function initQualiaPage() {
   // that apply on a qfx take (auto-⛶ → fullscreen, auto-zen → HUD hidden).
   // Single source of truth so refreshRecordModeBtn + onStateChange agree.
   function recBtnTitle() {
+    if (captureMode === 'stream') {
+      const fs = autoFullscreenRec ? ' (fullscreen first)' : '';
+      const conn = obsClient.isConnected() ? '' : ' — will connect on press';
+      return `Start / stop streaming via OBS${fs} (Shift+R)${conn}`;
+    }
     if (captureMode === 'obs') {
       // auto-zen is deliberately NOT offered here: the HUD is the reason to
       // use OBS at all. auto-⛶ still applies — fullscreen removes the window
@@ -5600,7 +5758,7 @@ export function initQualiaPage() {
       // Meaningless in obs mode — zen hides the HUD, which is the whole reason
       // to be recording through OBS. Dim it rather than let it silently
       // sabotage a take.
-      const zenNA = captureMode === 'obs';
+      const zenNA = isObsMode();
       btnRecAutoZen.classList.toggle('active', autoZenRec && !zenNA);
       btnRecAutoZen.setAttribute('aria-checked', autoZenRec && !zenNA ? 'true' : 'false');
       btnRecAutoZen.textContent = zenNA ? 'auto-zen n/a' : autoZenRec ? 'auto-zen ✓' : 'auto-zen';
@@ -5612,7 +5770,7 @@ export function initQualiaPage() {
     if (btnRecAutoSave) {
       // OBS owns its own output file + path, so there is nothing for the
       // in-page save plumbing to do.
-      const saveNA = captureMode === 'obs';
+      const saveNA = isObsMode();
       btnRecAutoSave.classList.toggle('active', autoSaveRec && !saveNA);
       btnRecAutoSave.setAttribute('aria-checked', autoSaveRec && !saveNA ? 'true' : 'false');
       btnRecAutoSave.textContent = saveNA ? 'auto-save n/a' : autoSaveRec ? 'auto-save ✓' : 'auto-save';
@@ -5629,7 +5787,9 @@ export function initQualiaPage() {
       const extHint = capExtAvailable
         ? ' Companion capture extension detected: press its shortcut (chrome://extensions/shortcuts) to toggle a banner-free full-tab take.'
         : '';
-      btnRecordMode.title = captureMode === 'obs'
+      btnRecordMode.title = captureMode === 'stream'
+        ? 'Capture mode: OBS stream — the rec button starts/stops OBS Studio\'s streaming over its WebSocket, to whatever service is set in OBS → Settings → Stream. Same capture as obs mode (window/display incl. panels, REPL, QR popups). Configure the connection under "obs…".'
+        : captureMode === 'obs'
         ? 'Capture mode: OBS — the rec button starts/stops OBS Studio over its WebSocket. OBS captures the whole window (or the display this is fullscreened on), so the take includes the topbar, panels, strudel REPL, QR popups and theme. Needs OBS running with its WebSocket server enabled; configure the connection under "obs…".'
         : !tabCaptureSupported
         ? 'Capture mode: qfx — composites the fx + overlay + camera. This browser has no tab capture; for a recording that includes the panels + menus, tap "sys rec" to prep the OS screen recorder.'
@@ -5637,7 +5797,13 @@ export function initQualiaPage() {
         ? 'Capture mode: full tab — share-picker captures the whole tab incl. panels. NOTE: Chrome pins a "Sharing this tab" banner over the page for the whole take (fullscreen included; it is not in the saved file). Some browsers/GPUs capture the WebGL visuals as a frozen still, and the file may not open in macOS Preview. For banner-free panel-inclusive capture use the companion extension (extras/capture-extension) or OBS / ⌘⇧5. Audio comes from the in-page mix bus.' + extHint
         : 'Capture mode: qfx (recommended) — composites the fx + overlay + camera, no share dialog, opens in Preview. Does not include the HUD panels (use the capture extension / OBS / ⌘⇧5 for those).' + extHint;
     }
-    if (btnRecord) btnRecord.title = recBtnTitle();
+    if (btnRecord) {
+      btnRecord.title = recBtnTitle();
+      // Idle label follows the mode ('rec' vs 'stream'); never touch it mid-take,
+      // where the timer owns it. (Reads the live class rather than the
+      // recorder, which is declared further down — this runs before it exists.)
+      if (!btnRecord.classList.contains('active-audio')) btnRecord.textContent = recBtnIdleText();
+    }
   }
   refreshRecordModeBtn();
   captureMenuItems.forEach(item => {
@@ -5654,12 +5820,12 @@ export function initQualiaPage() {
         return;
       }
       const want = item.dataset.capture;
-      captureMode = want === 'tab' ? 'tab' : want === 'obs' ? 'obs' : 'viewport';
+      captureMode = want === 'tab' ? 'tab' : (want === 'obs' || want === 'stream') ? want : 'viewport';
       // Warm the connection on selection so "OBS isn't running" surfaces here
       // rather than on the first rec press mid-set.
-      if (captureMode === 'obs' && !obsClient.isConnected()) {
+      if (isObsMode() && !obsClient.isConnected()) {
         obsClient.connect(obsCfg)
-          .then(() => { obsClient.syncRecordState(); return obsClient.refreshScenes(); })
+          .then(() => { obsClient.syncOutputState(); return obsClient.refreshScenes(); })
           .catch((e) => console.warn('[obs]', e.message || e))
           .finally(refreshRecordModeBtn);
       }
@@ -5825,7 +5991,7 @@ export function initQualiaPage() {
     // remote), but the companion-extension bridge can start a take while
     // captureMode is 'obs' — fall back to the composite rather than hand the
     // recorder a mode it doesn't know.
-    getCaptureMode:      () => { const m = recOverride?.mode ?? captureMode; return m === 'obs' ? 'viewport' : m; },
+    getCaptureMode:      () => { const m = recOverride?.mode ?? captureMode; return isObsMode(m) ? 'viewport' : m; },
     getAutoSave:         () => recOverride?.autoSave ?? autoSaveRec,
     resumeAudio:         () => audio.resumeRecordableMix?.(),
     onCaptureStart:      recordCompositeBegin,
@@ -5837,7 +6003,7 @@ export function initQualiaPage() {
       if (btnRecord) {
         btnRecord.classList.toggle('active-audio', recording);
         if (!recording) {
-          btnRecord.textContent = 'rec';
+          btnRecord.textContent = recBtnIdleText();
           btnRecord.title = recBtnTitle();
         } else {
           btnRecord.title = `Recording ${refreshRecToastBackend(true, backend, sink)}. Shift+R or click to stop.`;
@@ -6007,6 +6173,9 @@ export function initQualiaPage() {
   //                takes — that's inherent to the mode the user picked).
   //   • viewport → the qfx composite, as before.
   async function beginSyncTake() {
+    // Stream mode is a manual remote — deck ▶ never starts or stops a stream,
+    // and it shouldn't silently fall back to an in-page take either.
+    if (captureMode === 'stream') return true;
     if (recorder.isRecording()) return true;                        // manual in-page take already rolling
     if (captureMode === 'obs' && obsClient.isRecording()) return true; // manual OBS take already rolling
     _syncTake = true;
@@ -6189,15 +6358,16 @@ export function initQualiaPage() {
         hideRecToast();
       }
       try {
-        if (captureMode === 'obs') {
+        if (isObsMode()) {
           // OBS mode: the button is a remote, not a recorder. Errors here are
           // connection problems and the message is the useful part — show it
           // in the toast rather than an alert that interrupts a set.
-          if (obsClient.isRecording()) {
-            console.log('[obs] stopping');
-            await obsStopRecording();
+          const streamMode = captureMode === 'stream';
+          if (obsRecording()) {
+            console.log(streamMode ? '[obs] stopping stream' : '[obs] stopping');
+            await (streamMode ? obsStopStreaming() : obsStopRecording());
           } else {
-            console.log('[obs] starting…');
+            console.log(streamMode ? '[obs] starting stream…' : '[obs] starting…');
             // auto-⛶ applies (a fullscreen window makes for a clean display
             // capture) but auto-zen never does — see refreshRecordModeBtn.
             if (autoFullscreenRec && !isFullscreen()) {
@@ -6206,7 +6376,7 @@ export function initQualiaPage() {
               await awaitEvent(window, 'resize', 800);
               try { core.refreshSize?.(); } catch {}
             }
-            await obsStartRecording();
+            await (streamMode ? obsStartStreaming() : obsStartRecording());
           }
           return;
         }
@@ -6227,7 +6397,7 @@ export function initQualiaPage() {
       } catch (err) {
         console.error('[recorder] click failed:', err?.name, err?.message, err);
         if (err?.name === 'NotAllowedError' || err?.name === 'AbortError') return;
-        if (captureMode === 'obs') {
+        if (isObsMode()) {
           // Never alert() mid-set — a modal you have to dismiss is worse than
           // a failed take. The message already names the likely fix.
           const fix = err?.obsProblem?.fix;
@@ -6260,7 +6430,7 @@ export function initQualiaPage() {
       const mm = Math.floor(sec / 60).toString().padStart(2, '0');
       const ss = (sec % 60).toString().padStart(2, '0');
       const text = `${mm}:${ss}`;
-      const label = `rec ● ${text}`;
+      const label = `${captureMode === 'stream' && obsOn ? 'live' : 'rec'} ● ${text}`;
       // Diff against what's on screen (not a cached string) so onStateChange
       // resetting the label to "rec" always repaints on the next take.
       if (btnRecord.textContent === label) return;
@@ -7442,6 +7612,31 @@ export function initQualiaPage() {
   function setEchoEnabled(on) { echo.setEnabled(on); refreshEchoBtn(); return echo.isEnabled(); }
   refreshEchoBtn();
   btnApiEcho?.addEventListener('click', () => setEchoEnabled(!echo.isEnabled()));
+  // Tether echo — the phone remote's commands print as "tether transmission"
+  // lines with their code (tether-echo.js wraps the sync deps below).
+  const btnTetherEcho = document.getElementById('btn-tether-echo');
+  function refreshTetherEchoBtn() {
+    if (!btnTetherEcho) return;
+    const on = echo.isTetherEnabled();
+    btnTetherEcho.textContent = on ? 'on' : 'off';
+    btnTetherEcho.classList.toggle('active', on);
+    btnTetherEcho.setAttribute('aria-pressed', String(on));
+  }
+  function setTetherEchoEnabled(on) { echo.setTetherEnabled(on); refreshTetherEchoBtn(); return echo.isTetherEnabled(); }
+  refreshTetherEchoBtn();
+  btnTetherEcho?.addEventListener('click', () => setTetherEchoEnabled(!echo.isTetherEnabled()));
+  // …and whether transmissions stay on screen through zen mode.
+  const btnTetherEchoZen = document.getElementById('btn-tether-echo-zen');
+  function refreshTetherEchoZenBtn() {
+    if (!btnTetherEchoZen) return;
+    const on = echo.isTetherZen();
+    btnTetherEchoZen.textContent = on ? 'on' : 'off';
+    btnTetherEchoZen.classList.toggle('active', on);
+    btnTetherEchoZen.setAttribute('aria-pressed', String(on));
+  }
+  function setTetherEchoZen(on) { echo.setTetherZen(on); refreshTetherEchoZenBtn(); return echo.isTetherZen(); }
+  refreshTetherEchoZenBtn();
+  btnTetherEchoZen?.addEventListener('click', () => setTetherEchoZen(!echo.isTetherZen()));
 
   // Topbar CLIP indicator — lights whenever ANY track hits full scale, even
   // with the mixer panel closed (event-driven off audio.onClipChange, so no
@@ -8248,8 +8443,9 @@ export function initQualiaPage() {
     // 1. Per-fx state → localStorage. core.setActive() picks them up on rebuild.
     if (q.fx && typeof q.fx === 'object') {
       for (const [fxId, body] of Object.entries(q.fx)) {
-        if (body?.params)     saveFxParams(fxId, body.params);
-        if (body?.modweights) saveFxModWeights(fxId, body.modweights);
+        // canonQualeId: a qualem saved before a quale was renamed.
+        if (body?.params)     saveFxParams(canonQualeId(fxId), body.params);
+        if (body?.modweights) saveFxModWeights(canonQualeId(fxId), body.modweights);
       }
     }
 
@@ -8265,11 +8461,12 @@ export function initQualiaPage() {
     }
 
     // 3. Active fx — clean rebuild that swallows the new fx params.
-    if (q.activeFxId && mesh.get(q.activeFxId)) {
+    const recallFxId = mesh.get(q.activeFxId)?.id;
+    if (recallFxId) {
       runSceneTransition();   // dissolve from the current scene into the recalled one
-      try { await core.setActive(q.activeFxId); }
+      try { await core.setActive(recallFxId); }
       catch (e) { console.warn('[qualia] qualem setActive failed:', e); }
-      fxSelect.value = q.activeFxId;
+      fxSelect.value = recallFxId;
     }
 
     // 4. Audio
@@ -8517,7 +8714,7 @@ export function initQualiaPage() {
         // desktop shouldn't wedge a phone into the dead getDisplayMedia path.
         // 'obs' travels fine — it needs no platform capability beyond a
         // WebSocket, and the connection settings stay machine-local.
-        if (mi.recorder.captureMode === 'viewport' || mi.recorder.captureMode === 'obs'
+        if (mi.recorder.captureMode === 'viewport' || isObsMode(mi.recorder.captureMode)
             || (mi.recorder.captureMode === 'tab' && tabCaptureSupported)) captureMode = mi.recorder.captureMode;
         if (typeof mi.recorder.autoSave === 'boolean')       autoSaveRec = mi.recorder.autoSave;
         if (typeof mi.recorder.autoFullscreen === 'boolean') autoFullscreenRec = mi.recorder.autoFullscreen;
@@ -9431,7 +9628,11 @@ export function initQualiaPage() {
   installCodeApi({
     core, mesh, strudel, audio, sequencer, looper, vocoder, harmonizer, modem, filePlayer,
     pose, overlay, camWalk, logoMark, fader,
-    echoCtl: { isEnabled: () => echo.isEnabled(), setEnabled: setEchoEnabled, burst: (lines) => echo.burst(lines) },
+    echoCtl: {
+      isEnabled: () => echo.isEnabled(), setEnabled: setEchoEnabled, burst: (lines) => echo.burst(lines),
+      isTetherEnabled: () => echo.isTetherEnabled(), setTetherEnabled: setTetherEchoEnabled,
+      isTetherZen: () => echo.isTetherZen(), setTetherZen: setTetherEchoZen,
+    },
     page: {
       applySceneChange: (fn) => quantizedSceneChange(() => { runSceneTransition(); fn(); }),
       qualeStep,
@@ -9580,6 +9781,12 @@ export function initQualiaPage() {
         paintLowLight();
         settings.save();
         return pose.getLowLight();
+      },
+      setDetectZoom: (v) => {
+        pose.setDetectZoom(v);
+        paintDetectZoom();
+        settings.save();
+        return pose.getDetectZoom();
       },
       setDarkStage,
       getDarkStage: () => darkStageOn,
@@ -9821,8 +10028,63 @@ export function initQualiaPage() {
     btnMidi.classList.toggle('active', on);
     btnMidi.setAttribute('aria-pressed', String(on));
     btnMidi.textContent = note || (on ? 'midi on' : 'midi off');
+    if (midiMon) midiMon.hidden = !on;
+    if (on) { midiMonDevices(); midiMonDraw(); }
   }
+
+  // MIDI monitor (controls panel): connected inputs + the last few messages and
+  // what each one maps to — enough to debug a controller without a DAW. A CC
+  // sweep is hundreds of messages, so a repeat of the newest line's control
+  // overwrites it instead of scrolling the rest away, and the DOM is only
+  // touched once per frame while the panel is actually open.
+  const MIDI_CC_LABELS = { 1: 'delay mix', 2: 'reverb mix', 7: 'rig master', 11: 'volume pedal', 21: 'volume pedal' };
+  const MIDI_MON_LINES = 6;
+  const midiMon     = document.getElementById('midi-mon');
+  const midiMonDevs = document.getElementById('midi-mon-devs');
+  const midiMonLog  = document.getElementById('midi-mon-log');
+  const midiMonBuf = [];          // newest first: { key, text }
+  let midiMonRaf = 0;
+  function midiMonDevices() {
+    if (!midiMonDevs) return;
+    const names = midiAccess ? [...midiAccess.inputs.values()].map((i) => i.name || 'unnamed') : [];
+    midiMonDevs.textContent = names.length ? `// ${names.join(' · ')}` : '// no inputs connected';
+  }
+  function midiMonDraw() {
+    midiMonRaf = 0;
+    if (!midiMonLog || !midiOn || !controlsPanel?.classList.contains('visible')) return;
+    midiMonLog.textContent = midiMonBuf.length
+      ? midiMonBuf.map((l) => l.text).join('\n')
+      : 'waiting — move a pedal / knob or press a pad…';
+  }
+  function midiMonPush(e) {
+    const [status, d1 = 0, d2 = 0] = e.data;
+    if (status >= 0xf0) return;                    // clock / active sensing / sysex — would flood
+    const type = status & 0xf0, ch = (status & 0x0f) + 1;
+    let what, val, maps = '';
+    switch (type) {
+      case 0xb0: what = `CC${d1}`;   val = d2; maps = MIDI_CC_LABELS[d1] || ''; break;
+      case 0x90: what = `note ${d1}${d2 ? '' : ' off'}`; val = d2; maps = d2 ? (MIDI_NOTE_ACTIONS[d1] || '') : 'ignored'; break;
+      case 0x80: what = `note ${d1} off`; val = d2; maps = 'ignored'; break;
+      case 0xe0: what = 'pitch bend'; val = (d2 << 7) | d1; break;
+      case 0xc0: what = 'program';    val = d1; break;
+      case 0xd0: what = 'pressure';   val = d1; break;
+      default:   what = 'aftertouch'; val = d2; break;
+    }
+    const dev = (e.target?.name || 'midi').slice(0, 14);
+    const key = `${dev}|${ch}|${what}`;
+    const text = `${dev.padEnd(14)} ${what.padEnd(12)} ${String(val).padStart(5)}  ch${String(ch).padEnd(2)} → ${maps || 'unmapped'}`;
+    if (midiMonBuf[0]?.key === key) midiMonBuf[0].text = text;
+    else { midiMonBuf.unshift({ key, text }); midiMonBuf.length = Math.min(midiMonBuf.length, MIDI_MON_LINES); }
+    if (!midiMonRaf && controlsPanel?.classList.contains('visible')) midiMonRaf = requestAnimationFrame(midiMonDraw);
+  }
+
+  // Messages that arrived while the panel was shut show up when it opens.
+  if (controlsPanel && midiMonLog) {
+    new MutationObserver(midiMonDraw).observe(controlsPanel, { attributes: true, attributeFilter: ['class'] });
+  }
+
   function onMIDIMessage(e) {
+    midiMonPush(e);
     const [status, d1, d2] = e.data;
     const type = status & 0xf0;
     // Note-On (buttons) — fire the mapped pad action on press. A Note-On
@@ -9838,7 +10100,8 @@ export function initQualiaPage() {
       case 1:  looper.setStripParam?.('delay', 'mix', norm);  break;  // CC1 — delay mix
       case 2:  looper.setStripParam?.('reverb', 'mix', norm); break;  // CC2 — reverb mix
       case 7:  looper.setRigLevel?.(norm);                    break;  // CC7 (volume) — rig master
-      case 11: looper.setStripParam?.('vol', 'level', norm);  break;  // CC11 (expression) — post-drive volume pedal
+      case 11:                                                        // CC11 (expression) — post-drive volume pedal
+      case 21: looper.setStripParam?.('vol', 'level', norm);  break;  // CC21 — same; what a DOREMIDI MPC-10 sends out of the box
     }
   }
   function bindMidiInputs(handler) {
@@ -9854,6 +10117,7 @@ export function initQualiaPage() {
       bindMidiInputs(onMIDIMessage);
       midi.onstatechange = () => {
         if (midiOn) bindMidiInputs(onMIDIMessage);
+        midiMonDevices();
       };
       setMidiButton(true);
     }).catch(() => {
@@ -10086,13 +10350,6 @@ export function initQualiaPage() {
   });
 
   core.onFps((fps, field) => {
-    fpsEl.textContent = `${String(fps).padStart(2, '0')} fps`;
-    if (audio.isEnabled()) {
-      const fmt = v => Math.round(v * 99).toString().padStart(2, '0');
-      lvlEl.textContent = `b${fmt(field.audio.bands.bass)} m${fmt(field.audio.bands.mids)} h${fmt(field.audio.bands.highs)}`;
-    } else {
-      lvlEl.textContent = 'audio off';
-    }
     if (diagCard && !diagCard.classList.contains('collapsed')) {
       const a = field.audio;
       const cutoff = performance.now() - 5000;
@@ -10115,7 +10372,7 @@ export function initQualiaPage() {
   // ── Boot ──────────────────────────────────────────────────────────────────
   async function boot(opts = {}) {
     overlayUI.classList.add('hidden');
-    const initialFx = mesh.get(stored.fxId) ? stored.fxId : mesh.ids()[0];
+    const initialFx = mesh.get(stored.fxId)?.id || mesh.ids()[0];
     try {
       await core.setActive(initialFx);
     } catch (err) {
@@ -10125,19 +10382,21 @@ export function initQualiaPage() {
     }
     core.start();
 
-    // Entanglement — audience participation layer. Self-mounts its topbar
-    // launcher, QR/moderation modal, and crowd HUD, and registers the
+    // Entanglement — audience participation layer. Self-mounts its launcher
+    // (stage card), QR/moderation modal, and crowd HUD, and registers the
     // core.onTick glue that folds the crowd snapshot into field.crowd. Runs
     // dormant (no network) until the performer opens a room.
     try { entangleEngine = initEntangleUI({ core, mesh, actions: { phaseNext } }); }
     catch (err) { console.error('[qualia] entangle init failed:', err); }
 
-    // Playback sync + tether remote. Self-mounts its topbar launcher and
+    // Playback sync + tether remote. Self-mounts its launcher (stage card) and
     // modal; dormant (no network) until the performer picks a role. The
     // remote's actions dispatch through the SAME padActions map as the
     // DOIO keystrokes and MIDI notes — three input paths, one behavior.
     try {
-      _syncRef = initSyncUI({
+      // wrapTetherDeps: with tether echo on, each remote command also prints
+      // a "tether transmission" + its code on the api-echo strip.
+      _syncRef = initSyncUI(wrapTetherDeps({
         clock: {
           get:         () => strudel.getClockState?.(),
           setCps:      (v) => strudel.setCps?.(v),
@@ -10202,6 +10461,19 @@ export function initQualiaPage() {
         seqTap: (voice, gain, write) => {
           try { sequencer.tapHit?.(voice, { gain, write }); } catch {}
         },
+        // Tether quale picker: jump straight to a quale by id. The id comes
+        // off the wire, so it only counts if it names a registered quale.
+        setQuale: (id) => {
+          const mod = mesh.get(id);
+          if (!mod || mod.id === core.activeId()) return;
+          echo.log(`qualia.quale('${mod.id}')`);
+          quantizedSceneChange(() => {
+            runSceneTransition();
+            core.setActive(mod.id).catch(err => console.error('[qualia] setActive failed:', err));
+          });
+        },
+        // The picker's list — sent once per tether hello, not every snapshot.
+        getCtlQuales: () => mesh.list().map(m => ({ id: m.id, name: m.name || m.id })),
         getCtlState: () => {
           let model = null;
           try { model = sequencer.patterns?.getCurrent?.() || null; } catch {}
@@ -10249,6 +10521,7 @@ export function initQualiaPage() {
             deckMuted:   !!filePlayer.getMuted?.(),
             deckRecArmed: recWithPlay,
             quale: qualeName,
+            qualeId: activeId || '',
             voices: sequencer.getVoices?.() || [],
             grid: model ? { beats: model.beats, steps: model.steps, cycles: model.cycles } : null,
             tapUndoDepth: tapHist.undo,
@@ -10261,8 +10534,28 @@ export function initQualiaPage() {
             horizonMin: chron.getHorizonMin?.() || 0,
           };
         },
-      });
+      }, echo));
     } catch (err) { console.error('[qualia] sync init failed:', err); }
+
+    // Stage tab "live" dot — the output / entangle / sync launchers moved out
+    // of the topbar into the stage card, so the tab carries their at-a-glance
+    // state: lit while the output window is open, a room is live, or this
+    // device holds a sync role. Attribute observers only — nothing per frame.
+    {
+      const stageTab = document.querySelector('.qp-tab[data-card="stage-card"]');
+      const out = document.getElementById('btn-output');
+      const ent = document.getElementById('entangle-launch');
+      const syn = document.getElementById('qsync-launch');
+      const paint = () => stageTab?.classList.toggle('live',
+        !!out?.classList.contains('active') ||
+        ent?.dataset.live === '1' ||
+        !!syn?.classList.contains('role-leader') || !!syn?.classList.contains('role-follower'));
+      if (stageTab && typeof MutationObserver !== 'undefined') {
+        const mo = new MutationObserver(paint);
+        for (const el of [out, ent, syn]) if (el) mo.observe(el, { attributes: true, attributeFilter: ['class', 'data-live'] });
+      }
+      paint();
+    }
 
     // Restore audio source. `withMic` (from the "enable mic" overlay button)
     // forces audio mode to 'all' even if the persisted mode is 'off' — the

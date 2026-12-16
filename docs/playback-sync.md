@@ -25,7 +25,7 @@ All paths under `src/lib/qualia/` unless noted.
 |---|---|
 | `sync-protocol.js` | Wire contract: topics, room/token/key helpers, action + slider allowlists, the clock math (`projectLeaderPos`, `csyncSample`, `estimateOffset`). **The security gate.** |
 | `sync.js` | `createSync(deps)` — headless engine. Leader: beacon + csync pong + controller ingress. Follower: offset estimation + the lock loop. |
-| `sync-ui.js` | `initSyncUI(deps)` — self-mounting topbar launcher (`⌁ sync`) + modal (role, room, QRs, status, trim, A/V controls). |
+| `sync-ui.js` | `initSyncUI(deps)` — self-mounting launcher (`⌁ sync`, in the **stage** card on `/qualia`) + modal (role, room, QRs, status, trim, A/V controls). |
 | `sync-av.js` | `createSyncAV(deps)` — the WebRTC A/V feed layer: follower publishes fx canvas + recordable mix; leader composites feeds (pip/split/full/blend) and adopts remote audio as source `'remote'`. |
 | `tether-client.js` + `src/pages/lab/tether.astro` | The phone remote page. Loads no viz engine. (`/lab/spooky`, the old name, is a hash-preserving redirect stub.) |
 | `workers/entangle-signal/` | Same relay as entanglement; the sync topics are in its allowlist. **Redeploy the Worker when topics change.** |
@@ -89,6 +89,11 @@ and MIDI notes (`page-init.js`) — three input paths, one behavior, no drift. I
 allowlisted (`CTL_ACTIONS`, `CTL_SLIDERS` + clamps in `sync-protocol.js`), rate-limited
 per peer, and never eval'd — same posture as entangle ingress.
 
+The **quale** tab also has a jump-to picker listing every quale as `Display Name · code_id`.
+The list rides only the targeted `cstate` a controller gets on hello (`quales`, from
+`getCtlQuales`); a pick is sent as `{k, q:<id>}` and the host only acts on an id its registry
+knows (`setQuale` in the sync deps — same quantized scene change as prev/next).
+
 Tabs: **rig** (freeze stack + **grab**, the **octave** pad + drives, the **★ solo** macro pad (lift + delay) with the four
 boost pedal pads under it — mid · bloom · ep · sat, each its own on/off, independent of solo — strip toggles, the **signal ▶/■** state
 pad beside pause — the rig's signal transport is session-local, so after a rig reload
@@ -126,6 +131,13 @@ chron clock `tau`/`horizonMin` behind the τ readout) so the phone reflects real
 every on/off pad on the remote is stateful (lit from the snapshot, flipped
 optimistically on tap). A remote action also triggers a coalesced ~120 ms `cstate`
 echo from the leader, so lit pads track taps at tap speed, not at the 1 Hz cadence.
+**On-stage echo (optional).** With **tether echo** on (diagnostics card, or
+`qualia.tetherEcho(true)`), every remote command also prints on the stage's
+api-echo strip as `⌁ tether transmission: <what happened>` plus the
+equivalent `qualia.*` call, copy-pasteable into Strudel or the console
+(`tether-echo.js` wraps the sync deps in `page-init.js`; the headline reads
+the post-command `cstate` snapshot, so it shows the real state). Off by default;
+**tether echo in zen** (`qualia.tetherEchoZen(true)`) keeps them visible in zen mode.
 The link-status pill is a fixed one-liner ("livecoding station transceiver link
 active" / "(unlinked)" / "(link lost)" …); longer guidance renders under it.
 
@@ -153,6 +165,26 @@ browser tab there's a ⛶ fullscreen toggle instead (hidden when the page runs a
 installed app). Note the qualia PWA's scope is `/qualia`, so tether can never open
 *inside* that install — its own app is the intended path. Old installs and QRs pointing
 at `/lab/spooky` land on a client-side redirect that carries the URL fragment across.
+
+**Version check (rig ⇄ tether).** A phone can end up on an old copy of `/lab/tether` (the
+service worker's cached shell after a slow launch, an old browser tab, or a Cloudflare
+preview URL frozen at some old commit). It still connects and drives the rig, just with
+the pads added since missing (the boosts, octave and set clock went missing this way). So both bundles carry a build stamp
+(`src/lib/qualia/build-stamp.js`: short git commit + commit time, injected as
+`__VOIDSTAR_BUNDLE__` by Vite `define` in `astro.config.mjs`). The tether sends it as `b`
+in `chello`, the leader answers `cwelc` with its own `build` + `origin`, and
+`compareBuilds()` (sync-protocol.js) decides:
+- **tether older** → reload past the caches (its `/lab/tether` entries are dropped from the
+  `voidstar-v*` shell caches first), onto the rig's origin when that differs. At most one
+  automatic reload a minute; after that an **↻ update ready** chip and a note in the pad.
+- **tether newer** → a note to reload qualia on the rig.
+- A `chello` with **no** stamp comes from a tether that predates the check. The leader refuses it
+  (`cwelc {ok:false, why:'stale'}`), so that old page shows its "grab a fresh tether QR" screen,
+  and the ⌁ sync panel counts it as an out-of-date tether.
+
+The footer shows the tether's build. The service worker also posts `voidstar-shell-stale`
+when a cached navigation turns out to differ from the network copy (sw.js v19); tether
+handles it the same way.
 
 ---
 

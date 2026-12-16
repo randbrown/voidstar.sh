@@ -26,6 +26,7 @@
 
 import { createTransport } from './entangle-transport-cf.js';
 import { createSyncAV } from './sync-av.js';
+import { BUILD } from './build-stamp.js';
 import {
   SYNC_APP_ID, ST, CTL_ACTIONS, clampCtlSlider, clampCtlTap,
   getOrCreateLeaderKey, getOrCreateControlToken,
@@ -59,6 +60,7 @@ export function createSync(deps = {}) {
 
   const followers = new Set();   // leader: follower peer ids
   const controllers = new Set(); // leader: authenticated controller peer ids
+  const staleCtl = new Set();    // leader: tethers refused for predating the build check
   const ctlBuckets = new Map();  // leader: peerId → {tokens, ts}
   let timers = [];
   let unsubs = [];
@@ -80,6 +82,7 @@ export function createSync(deps = {}) {
     status.peers = transport ? transport.peers().length : 0;
     status.followers = followers.size;
     status.controllers = controllers.size;
+    status.staleControllers = staleCtl.size;
     status.av = av ? av.getStatus() : null;
     try { onStatus({ ...status }); } catch {}
   }
@@ -165,6 +168,11 @@ export function createSync(deps = {}) {
       if (typeof msg.hit === 'string') {
         const tap = clampCtlTap(msg);
         if (tap) { deps.seqTap?.(tap.voice, tap.gain, tap.write); ctlStateSoon(); }
+        return;
+      }
+      if (typeof msg.q === 'string') {
+        // Quale picker — the host checks the id against its registry.
+        if (msg.q && msg.q.length <= 64) { deps.setQuale?.(msg.q); ctlStateSoon(); }
       }
     } catch (e) { console.warn('[sync] ctl dispatch failed:', e); }
   }
@@ -174,6 +182,10 @@ export function createSync(deps = {}) {
     let state = null;
     try { state = deps.getCtlState?.() || null; } catch {}
     if (!state) return;
+    // The quale list (for the tether's picker) rides only the targeted
+    // snapshot a controller gets on hello — it never changes mid-session, so
+    // the 1 Hz broadcast stays small. The phone merges snapshots, so it keeps.
+    if (target) { try { state = { ...state, quales: deps.getCtlQuales?.() || [] }; } catch {} }
     try { transport.send(ST.CSTATE, state, target); } catch {}
   }
 
@@ -188,7 +200,7 @@ export function createSync(deps = {}) {
     av?.setRole('leader');
     transport.onPeer(() => { later(120, sendBeacon); pushStatus({}); });
     transport.onLeave((id) => {
-      followers.delete(id); controllers.delete(id); ctlBuckets.delete(id);
+      followers.delete(id); controllers.delete(id); ctlBuckets.delete(id); staleCtl.delete(id);
       av?.dropPeer(id);
       pushStatus({});
     });
@@ -202,15 +214,28 @@ export function createSync(deps = {}) {
     }));
     unsubs.push(transport.on(ST.FHELLO, (_d, from) => { followers.add(from); pushStatus({}); }));
     unsubs.push(transport.on(ST.CHELLO, (data, from) => {
-      const ok = !!data && data.k === ctlToken;
-      if (ok) controllers.add(from);
-      try { transport.send(ST.CWELC, { ok }, from); } catch {}
+      const tokenOk = !!data && data.k === ctlToken;
+      // A tether without a build stamp (`b`) predates the version check, so
+      // it is an old cached / preview-pinned copy of /lab/tether: it would
+      // drive the rig with pads missing (the boosts, octave, set clock) and
+      // nothing on it can say so. Refuse it — its denied screen tells the
+      // performer to grab a fresh QR from the ⌁ sync panel, which loads the
+      // current page. Stamped tethers compare builds themselves on welcome.
+      const stale = tokenOk && !(data.b && typeof data.b === 'object');
+      const ok = tokenOk && !stale;
+      if (ok) { controllers.add(from); staleCtl.delete(from); }
+      if (stale) staleCtl.add(from);
+      try {
+        transport.send(ST.CWELC, ok
+          ? { ok, build: BUILD, origin: location.origin }
+          : { ok, why: stale ? 'stale' : 'token' }, from);
+      } catch {}
       if (ok) { sendCtlState(from); later(120, sendBeacon); }
       pushStatus({});
     }));
     unsubs.push(transport.on(ST.CTL, handleCtl));
     unsubs.push(transport.on(ST.SBYE, (_d, from) => {
-      followers.delete(from); controllers.delete(from); pushStatus({});
+      followers.delete(from); controllers.delete(from); staleCtl.delete(from); pushStatus({});
     }));
     every(BEACON_MS, sendBeacon);
     every(CSTATE_MS, () => { if (controllers.size) sendCtlState(); });
@@ -340,7 +365,7 @@ export function createSync(deps = {}) {
       try { transport.close(); } catch {}
     }
     transport = null;
-    followers.clear(); controllers.clear(); ctlBuckets.clear();
+    followers.clear(); controllers.clear(); ctlBuckets.clear(); staleCtl.clear();
     samples = []; estimate = null; beacon = null; slewing = false;
     role = 'off'; roomId = null; ctlToken = '';
     pushStatus({ role: 'off', room: null, offsetMs: null, rttMs: null, errMs: null, locked: false, playing: false });

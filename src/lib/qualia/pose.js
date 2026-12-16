@@ -134,6 +134,9 @@ export function createPose() {
   // shoulders/elbows (see pose-worker.js prepFrame). Landmarks come back in
   // original-frame coords. 0 = untouched (performer default).
   let inputPad = 0;
+  // Detector-only centre crop for a far stage (1 = off, 2 = middle half of
+  // each axis) — see pose-worker.js. Preview stays wide; landmarks map back.
+  let detectZoom = 1;
   // EMA of worker round-trip per detection (ms) — lets a caller notice that a
   // heavier model is too slow for this device and step down.
   let inferMs = 0;
@@ -207,7 +210,7 @@ export function createPose() {
     }
   }
   function pushInputPad() {
-    if (worker && useWorker) worker.postMessage({ type: 'input', pad: inputPad });
+    if (worker && useWorker) worker.postMessage({ type: 'input', pad: inputPad, zoom: detectZoom });
   }
   function hasLandmarker() { return useWorker ? workerReady : !!landmarker; }
   // ── Hands (opt-in, own worker) ───────────────────────────────────────────
@@ -443,7 +446,7 @@ export function createPose() {
       });
       // A fresh worker starts with defaults — restore the low-light boost state.
       if (lowLightAmount > 0 || lowLightAuto) pushLowLight();
-      if (inputPad > 0) pushInputPad();
+      if (inputPad > 0 || detectZoom > 1) pushInputPad();
       if (faceWanted) worker?.postMessage({ type: 'face', on: true });
       return;
     }
@@ -958,55 +961,110 @@ export function createPose() {
   // deliberately import-free classic worker, so these ~40 lines are mirrored
   // there rather than shared (don't add a third copy). Normally the boost
   // runs in the worker; this copy only serves the fallback path.
-  let boostCanvas = null, boostCtx = null;   // padded / lifted frame copy
-  let lumaCanvas = null,  lumaCtx = null;    // 32×18 probe for auto gain
-  let autoGain = 1, lumaTick = 0;
-  const LL_TARGET_LUMA = 110;  // mean 8-bit luma auto aims for (~0.43)
-  const LL_MAX_GAIN    = 3.5;
+  let boostCanvas = null, boostCtx = null;   // padded / zoomed / lifted copy
+  let lumaCanvas = null,  lumaCtx = null;    // 64×36 probe for the tone map
+  let lumaTick = 0;
   const LL_LUMA_EVERY  = 15;   // probe cadence in detect ticks (~1 Hz @ 15fps)
+  const LL_PROBE_W = 64, LL_PROBE_H = 36;
+  const LL_TARGET_MID  = 0.32; // where auto puts the median luma (0..1)
+  const LL_MIN_GAMMA   = 0.45; // strongest midtone lift (noise floor)
+  const LL_WB_STRENGTH = 0.35; // 0 = keep the wash, 1 = full grey-world
+  const TONE_MAX_SIDE  = 960;
+  let tone = { black: 0, white: 255, gamma: 1, gr: 1, gg: 1, gb: 1, mid: 128, gain: 1, fresh: true };
+  let toneLut = null;          // Uint8Array(768): R | G | B
 
   function lowLightActive() { return lowLightAuto || lowLightAmount > 0; }
 
-  function currentBoostGain(source) {
-    if (!lowLightAuto) return 1 + lowLightAmount * 1.5;
-    if (--lumaTick <= 0) {
-      lumaTick = LL_LUMA_EVERY;
-      try {
-        if (!lumaCanvas) {
-          lumaCanvas = document.createElement('canvas');
-          lumaCanvas.width = 32; lumaCanvas.height = 18;
-          lumaCtx = lumaCanvas.getContext('2d', { willReadFrequently: true });
-        }
-        lumaCtx.drawImage(source, 0, 0, 32, 18);
-        const d = lumaCtx.getImageData(0, 0, 32, 18).data;
-        let sum = 0;
-        for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
-        const mean = sum / (d.length * 0.75);
-        const want = Math.max(1, Math.min(LL_MAX_GAIN, LL_TARGET_LUMA / Math.max(mean, 8)));
-        autoGain += (want - autoGain) * 0.25;   // settle over ~4s, no pumping
-      } catch { /* zero-sized frame — keep the last gain */ }
+  function probeTone(source, sx, sy, sw, sh) {
+    if (!lumaCanvas) {
+      lumaCanvas = document.createElement('canvas');
+      lumaCanvas.width = LL_PROBE_W; lumaCanvas.height = LL_PROBE_H;
+      lumaCtx = lumaCanvas.getContext('2d', { willReadFrequently: true });
     }
-    return autoGain;
+    lumaCtx.drawImage(source, sx, sy, sw, sh, 0, 0, LL_PROBE_W, LL_PROBE_H);
+    const d = lumaCtx.getImageData(0, 0, LL_PROBE_W, LL_PROBE_H).data;
+    const hist = new Uint32Array(256);
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      r += d[i]; g += d[i + 1]; b += d[i + 2];
+      hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
+    }
+    const n = d.length / 4;
+    const pct = (q) => { let acc = 0; const k = n * q; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= k) return v; } return 255; };
+    const lo = pct(0.01), mid = pct(0.5), hi = pct(0.995);
+    const L = (r + g + b) / 3 + 1;
+    const wb = (c) => Math.max(0.75, Math.min(1.6, Math.pow(L / (c + 1), LL_WB_STRENGTH)));
+    const black = Math.min(24, lo * 0.6);
+    // Floor the white point at 112 so a near-black room isn't stretched 5×
+    // into flat noise; the gamma does the rest of the lift.
+    const white = Math.max(black + 48, 112, Math.min(255, hi * 1.1));
+    const m = Math.max(0.01, Math.min(0.99, (mid - black) / (white - black)));
+    const gamma = Math.max(LL_MIN_GAMMA, Math.min(1, Math.log(LL_TARGET_MID) / Math.log(m)));
+    const want = { black, white, gamma, gr: wb(r / n), gg: wb(g / n), gb: wb(b / n), mid };
+    const k = tone.fresh ? 1 : 0.25;
+    for (const key in want) tone[key] += (want[key] - tone[key]) * k;
+    tone.fresh = false;
+    const mOut = Math.pow(Math.max(0.01, (tone.mid - tone.black) / (tone.white - tone.black)), tone.gamma);
+    tone.gain = Math.max(1, (mOut * 255) / Math.max(4, tone.mid));
+    buildToneLut();
   }
 
-  // Pad + lift into one copy — mirrors prepFrame in pose-worker.js (same
-  // geometry, so the landmark map-back is identical on both paths).
+  function buildToneLut() {
+    if (!toneLut) toneLut = new Uint8Array(768);
+    const { black, white, gamma } = tone;
+    const span = Math.max(1, white - black);
+    const gains = [tone.gr, tone.gg, tone.gb];
+    for (let c = 0; c < 3; c++) {
+      const gc = gains[c], off = c * 256;
+      for (let v = 0; v < 256; v++) {
+        const x = Math.max(0, Math.min(1, (v * gc - black) / span));
+        toneLut[off + v] = Math.round(255 * Math.pow(x, gamma));
+      }
+    }
+  }
+
+  function applyToneLut(ctx, w, h) {
+    const img = ctx.getImageData(0, 0, w, h);
+    const d = img.data, lut = toneLut;
+    for (let i = 0; i < d.length; i += 4) {
+      d[i]     = lut[d[i]];
+      d[i + 1] = lut[256 + d[i + 1]];
+      d[i + 2] = lut[512 + d[i + 2]];
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // Pad / zoom + lift into one copy — mirrors prepFrame in pose-worker.js
+  // (same geometry, so the landmark map-back is identical on both paths).
   const PREP_MAX_SIDE = 960;
   function prepFrame(source, w, h) {
-    const boosting = lowLightActive();
-    const gain = boosting ? currentBoostGain(source) : 1;
+    const z = detectZoom;
+    const sw = w / z, sh = h / z;
+    const sx0 = (w - sw) / 2, sy0 = (h - sh) / 2;
+    const toneMap = lowLightAuto;
+    let gain = 1;
+    if (toneMap) {
+      if (--lumaTick <= 0 || !toneLut) {
+        lumaTick = LL_LUMA_EVERY;
+        try { probeTone(source, sx0, sy0, sw, sh); } catch { /* keep the last tone */ }
+      }
+      gain = toneLut ? tone.gain : 1;
+    } else if (lowLightAmount > 0) {
+      gain = 1 + lowLightAmount * 1.5;
+    }
     lowLightGain = Math.round(gain * 100) / 100;
-    const lift = gain >= 1.05;                     // below that: not worth a copy
-    if (!lift && inputPad <= 0) return { src: source, map: null };
+    const lift = toneMap ? !!toneLut : gain >= 1.05;
+    if (!lift && inputPad <= 0 && z <= 1) return { src: source, map: null };
     try {
-      const pw = w * (1 + 2 * inputPad), ph = h * (1 + 2 * inputPad);
-      const s = inputPad > 0 ? Math.min(1, PREP_MAX_SIDE / Math.max(pw, ph)) : 1;
+      const pw = sw * (1 + 2 * inputPad), ph = sh * (1 + 2 * inputPad);
+      const cap = toneMap ? Math.min(PREP_MAX_SIDE, TONE_MAX_SIDE) : PREP_MAX_SIDE;
+      const s = (inputPad > 0 || toneMap) ? Math.min(1, cap / Math.max(pw, ph)) : 1;
       const cw = Math.max(1, Math.round(pw * s)), ch = Math.max(1, Math.round(ph * s));
-      const dw = Math.max(1, Math.round(w * s)),  dh = Math.max(1, Math.round(h * s));
+      const dw = Math.max(1, Math.round(sw * s)), dh = Math.max(1, Math.round(sh * s));
       const dx = Math.round((cw - dw) / 2),       dy = Math.round((ch - dh) / 2);
       if (!boostCanvas) {
         boostCanvas = document.createElement('canvas');
-        boostCtx = boostCanvas.getContext('2d');
+        boostCtx = boostCanvas.getContext('2d', { willReadFrequently: true });
       }
       if (boostCanvas.width !== cw || boostCanvas.height !== ch) {
         boostCanvas.width = cw; boostCanvas.height = ch;
@@ -1014,27 +1072,33 @@ export function createPose() {
       const ctx = boostCtx;
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
+      if (typeof ctx.filter === 'string') ctx.filter = 'none';
       if (inputPad > 0) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cw, ch); }
       if (!lift) {
-        ctx.drawImage(source, dx, dy, dw, dh);
+        ctx.drawImage(source, sx0, sy0, sw, sh, dx, dy, dw, dh);
+      } else if (toneMap) {
+        ctx.drawImage(source, sx0, sy0, sw, sh, dx, dy, dw, dh);
+        applyToneLut(ctx, cw, ch);
       } else if (typeof ctx.filter === 'string') {
         // Chrome/Firefox: GPU-accelerated canvas filter. Mild contrast rides
         // along so the lifted image doesn't wash flat.
         ctx.filter = `brightness(${gain}) contrast(${1 + (gain - 1) * 0.25})`;
-        ctx.drawImage(source, dx, dy, dw, dh);
+        ctx.drawImage(source, sx0, sy0, sw, sh, dx, dy, dw, dh);
         ctx.filter = 'none';
       } else {
         // Safari never shipped ctx.filter: approximate with a screen-blend of
         // the frame over itself — screen(a,a) = 2a − a², a gamma-ish midtone
         // lift, with the blend alpha standing in for gain.
-        ctx.drawImage(source, dx, dy, dw, dh);
+        ctx.drawImage(source, sx0, sy0, sw, sh, dx, dy, dw, dh);
         ctx.globalCompositeOperation = 'screen';
         ctx.globalAlpha = Math.min(1, (gain - 1) / 1.5);
-        ctx.drawImage(source, dx, dy, dw, dh);
+        ctx.drawImage(source, sx0, sy0, sw, sh, dx, dy, dw, dh);
         ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = 1;
       }
-      const map = inputPad > 0 ? { sx: cw / dw, ox: -dx / dw, sy: ch / dh, oy: -dy / dh } : null;
+      const map = (inputPad > 0 || z > 1)
+        ? { sx: cw / dw / z, ox: -dx / dw / z + sx0 / w, sy: ch / dh / z, oy: -dy / dh / z + sy0 / h }
+        : null;
       return { src: boostCanvas, map };
     } catch {
       return { src: source, map: null };
@@ -1060,7 +1124,7 @@ export function createPose() {
       let det = source, map = null;
       const w = source.videoWidth || source.width || 0;
       const h = source.videoHeight || source.height || 0;
-      if (w && h && (lowLightActive() || inputPad > 0)) ({ src: det, map } = prepFrame(source, w, h));
+      if (w && h && (lowLightActive() || inputPad > 0 || detectZoom > 1)) ({ src: det, map } = prepFrame(source, w, h));
       if (!lowLightActive()) lowLightGain = 1;
       const result = landmarker.detectForVideo(det, t);
       const fresh = unpadLandmarks(result.landmarks ?? [], map);
@@ -1131,7 +1195,12 @@ export function createPose() {
       const a = Number(cfg.amount);
       lowLightAmount = Math.max(0, Math.min(1, Number.isFinite(a) ? a : 0));
     }
-    if (cfg.auto != null) lowLightAuto = !!cfg.auto;
+    if (cfg.auto != null) {
+      const on = !!cfg.auto;
+      if (!on && lowLightAuto) { tone.fresh = true; toneLut = null; }   // fresh meter next time
+      lowLightAuto = on;
+      lumaTick = 0;
+    }
     if (!lowLightAuto && lowLightAmount === 0) lowLightGain = 1;
     pushLowLight();
     return getLowLight();
@@ -1146,6 +1215,15 @@ export function createPose() {
     inputPad = Math.max(0, Math.min(0.5, Number.isFinite(p) ? p : 0));
     pushInputPad();
     return inputPad;
+  }
+
+  /** Detector-only centre-crop zoom for a far stage (1..3, 1 = off). */
+  function setDetectZoom(v) {
+    const z = Number(v);
+    detectZoom = Math.max(1, Math.min(3, Number.isFinite(z) ? z : 1));
+    lumaTick = 0;
+    pushInputPad();
+    return detectZoom;
   }
 
   function setSmoothing(v) { smoothing = Math.max(0, Math.min(1, v)); }
@@ -1210,6 +1288,8 @@ export function createPose() {
     setBodyEnabled,
     isBodyEnabled: () => bodyWanted,
     getInputPad:   () => inputPad,
+    setDetectZoom,
+    getDetectZoom: () => detectZoom,
     getInferMs:    () => Math.round(inferMs),
     setHandsEnabled,
     isHandsEnabled: () => handsWanted,

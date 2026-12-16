@@ -1,4 +1,4 @@
-// Gargantua Void — cinematic relativistic black hole. Fakes Schwarzschild
+// Gargantua — cinematic relativistic black hole. Fakes Schwarzschild
 // lensing + a tilted accretion disk seen near edge-on. Three disk
 // components compose the iconic look:
 //   1. Front disk: thin horizontal band crossing IN FRONT of the horizon.
@@ -422,8 +422,8 @@ const PALETTES = ['gold', 'voidblue', 'inferno'];
 
 /** @type {import('../types.js').QFXModule} */
 export default {
-  id: 'gargantua_void',
-  name: 'Gargantua Void',
+  id: 'gargantua',
+  name: 'Gargantua',
   contextType: 'webgl2',
 
   params: [

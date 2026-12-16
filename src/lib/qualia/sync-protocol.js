@@ -32,8 +32,8 @@ export const ST = {
   CLOCK:  'clock',   // leader → all: {cps, pos, tw, playing, n} cycle-clock beacon
   CSYNC:  'csync',   // follower/controller → leader: {t1}; leader → (targeted) {t1,t2,t3}
   FHELLO: 'fhello',  // follower → leader: {name?} I'm a follower rig
-  CHELLO: 'chello',  // controller → leader: {k, name?} request to drive
-  CWELC:  'cwelc',   // leader → (targeted) controller: {ok, why?} + first state
+  CHELLO: 'chello',  // controller → leader: {k, b, name?} request to drive (b = build stamp)
+  CWELC:  'cwelc',   // leader → (targeted) controller: {ok, why?, build, origin} + first state
   CTL:    'ctl',     // controller → leader: {k, a?|s?/v?|hit?/g?/w?} action/slider/tap
   CSTATE: 'cstate',  // leader → all: controller state snapshot (small JSON)
   SBYE:   'sbye',    // any → counterpart: leaving (best-effort)
@@ -182,6 +182,18 @@ export function getOrCreateControlToken(roomId) {
 /** Build the tether remote URL the private QR encodes. */
 export function buildControllerUrl(roomId, token, origin = location.origin) {
   return `${origin}${CONTROLLER_PATH}#r=${encodeURIComponent(roomId)}&k=${encodeURIComponent(token)}`;
+}
+
+/** Compare two build stamps ({id, t} — see build-stamp.js) from the point of
+ *  view of `mine`: 'same' | 'older' (mine is the stale one) | 'newer' (theirs
+ *  is) | 'unknown' (either side has no usable stamp — never act on it). */
+export function compareBuilds(mine, theirs) {
+  if (!mine || !theirs || typeof mine !== 'object' || typeof theirs !== 'object') return 'unknown';
+  if (mine.id && mine.id === theirs.id) return 'same';
+  const a = +mine.t, b = +theirs.t;
+  if (!(a > 0) || !(b > 0)) return 'unknown';
+  if (a === b) return 'same';
+  return a < b ? 'older' : 'newer';
 }
 
 /** Build the follower join URL (a second rig opens /qualia with this). */

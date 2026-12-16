@@ -210,7 +210,7 @@ export default {
     // it overflows the screen. Bass + expansion drive growth rate.
     let growR = 0.05;
 
-    // Centre drift (autonomous + pose-driven). Like gargantua-void this is
+    // Centre drift (autonomous + pose-driven). Like gargantua this is
     // smoothed so pose noise doesn't snap.
     let cx = 0.5, cy = 0.5;
     let proximity = 0;

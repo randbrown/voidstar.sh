@@ -1,0 +1,162 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { qualeCredits, homages, instrument, site } from '../data/credits';
+import { press } from '../data/press';
+
+const photos = press.files.photos.filter((p) => p.credit);
+const groups = [
+  { id: 'instrument', label: 'the instrument runs on', items: instrument },
+  { id: 'site',       label: 'the labs and the site',  items: site },
+];
+---
+<BaseLayout title="Credits" description="Who made what in voidstar.sh — guest-designed quales, homages, photographers, and the open-source work the instrument runs on.">
+  <div class="credits-wrap">
+    <div class="container">
+      <header class="credits-header">
+        <div class="credits-label">// credits</div>
+        <h1 class="credits-title">Nobody builds an instrument alone.</h1>
+        <p class="credits-lede">
+          voidstar.sh is designed, played and maintained by Randy Brown, and written with AI coding
+          agents — Claude Code (Anthropic) and Codex (OpenAI). Everything below is work by someone
+          else that the instrument carries, in their words where they chose them.
+        </p>
+      </header>
+
+      <section class="credits-section" aria-labelledby="c-quales">
+        <h2 id="c-quales">guest quales</h2>
+        <p class="credits-note">
+          Each was an open invitation: design a quale of your own. The credit line is the
+          designer's wording.
+        </p>
+        <ul class="quale-list">
+          {qualeCredits.map(({ id, line, when }) => (
+            <li id={id}>
+              <p class="quale-line">{line}</p>
+              <span class="quale-when">{when}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section class="credits-section" aria-labelledby="c-homage">
+        <h2 id="c-homage">homage</h2>
+        <dl class="credit-list">
+          {homages.map(({ name, note }) => (
+            <div class="credit-row">
+              <dt>{name}</dt>
+              <dd>{note}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      {photos.length > 0 && (
+        <section class="credits-section" aria-labelledby="c-photos">
+          <h2 id="c-photos">photographs</h2>
+          <dl class="credit-list">
+            {photos.map(({ label, credit }) => (
+              <div class="credit-row">
+                <dt>{credit}</dt>
+                <dd>{label} — in the <a href="/press">press kit</a>.</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+
+      {groups.map(({ id, label, items }) => (
+        <section class="credits-section" aria-labelledby={`c-${id}`}>
+          <h2 id={`c-${id}`}>{label}</h2>
+          <dl class="credit-list">
+            {items.map(({ name, note, href, license }) => (
+              <div class="credit-row">
+                <dt>
+                  {href ? <a href={href} target="_blank" rel="noopener noreferrer">{name}</a> : name}
+                  {license && <span class="credit-license">{license}</span>}
+                </dt>
+                <dd>{note}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ))}
+
+      <p class="credits-foot">
+        Missing or miscredited? <a href="/about">Tell me</a> and it gets fixed.
+      </p>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+.credits-wrap { padding: 4rem 0 6rem; }
+.credits-header { margin-bottom: 3rem; max-width: 62ch; }
+.credits-label {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  letter-spacing: 0.12em;
+  margin-bottom: 1rem;
+}
+.credits-title {
+  font-size: clamp(1.75rem, 4vw, 3rem);
+  line-height: 1.2;
+  margin-bottom: 1.25rem;
+  background: linear-gradient(135deg, var(--text) 50%, var(--accent));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+.credits-lede { color: var(--text-muted); line-height: 1.7; }
+
+.credits-section { margin-bottom: 3rem; max-width: 78ch; }
+.credits-section h2 {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  padding-bottom: 0.6rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+.credits-note { color: var(--text-muted); font-size: 0.9rem; margin-bottom: 1.25rem; }
+
+.quale-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
+.quale-list li {
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 1rem 1.15rem;
+  scroll-margin-top: 6rem;
+}
+.quale-line { margin: 0 0 0.35rem; font-size: 1.05rem; line-height: 1.5; color: var(--text); }
+.quale-when { font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-muted); }
+
+.credit-list { margin: 0; }
+.credit-row {
+  display: grid;
+  grid-template-columns: minmax(0, 17rem) minmax(0, 1fr);
+  gap: 0.25rem 1.5rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.credit-row dt { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
+.credit-row dd { margin: 0; color: var(--text-muted); font-size: 0.92rem; line-height: 1.6; }
+.credit-license {
+  margin-left: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0.05rem 0.35rem;
+  white-space: nowrap;
+}
+.credits-foot { color: var(--text-muted); font-size: 0.9rem; }
+
+@media (max-width: 640px) {
+  .credit-row { grid-template-columns: 1fr; }
+}
+</style>

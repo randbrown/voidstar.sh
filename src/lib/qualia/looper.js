@@ -12,7 +12,7 @@
 //
 // Multi-track: a list of loop tracks, ONE armed at a time. Recording targets
 // the armed track (replace). Each track has its own cycles (grid), length,
-// stretch (÷2/×2), volume, and mute, mixed independently into one summed
+// stretch (÷2/×2), volume, pan, and mute, mixed independently into one summed
 // 'looper' output adopted into audio.js (so the mix feeds reactivity AND the
 // recordable screen-recording bus). Capture/playback live in looper-audio.js
 // (multi-voice); each row's waveform canvas lives in looper-render.js.
@@ -47,6 +47,7 @@ const SYNC_KEY       = `${NS}.sync`;
 const GRID_KEY       = `${NS}.grid`;       // default "cycles" (grid) for new tracks
 const OFFSET_KEY     = `${NS}.offsetMs`;
 const IMMEDIATE_KEY  = `${NS}.immediate`;  // "start now" (drop in mid-cycle) vs wait for boundary
+const AUTOLEVEL_KEY  = `${NS}.autoLevel`;  // loop-bus auto trim + limiter (default '1')
 const RECNEW_KEY     = `${NS}.recordNewTrack`; // record lands in a fresh track (default '1') vs replaces the armed take
 const RETRO_KEY      = `${NS}.retroCycles`;// cycles the retro "grab" captures
 const BUFFER_KEY     = `${NS}.buffer`;     // keep the live lookback buffer filling
@@ -413,6 +414,29 @@ function volSlider(value, onInput, title, def) {
   return sl;
 }
 
+// Per-track pan: −1 … +1, detent at centre so a drag can land on 0 without
+// a double-click. Shares the volume fader's look (panel-gain-slider).
+const clampPan = (v) => Math.max(-1, Math.min(1, Number(v) || 0));
+function panTitle(p) {
+  const v = Math.round(clampPan(p) * 100);
+  const where = v === 0 ? 'C' : (v < 0 ? `L${-v}` : `R${v}`);
+  return `Track pan: ${where} (double-click to centre)`;
+}
+function panSlider(value, onInput) {
+  const sl = document.createElement('input');
+  sl.type = 'range'; sl.min = '-1'; sl.max = '1'; sl.step = '0.01';
+  sl.setAttribute('value', '0');                    // double-click resets to centre
+  sl.value = String(clampPan(value));
+  sl.className = 'panel-gain-slider looper-pan-slider';
+  sl.title = panTitle(value);
+  sl.addEventListener('input', () => {
+    let v = parseFloat(sl.value);
+    if (Math.abs(v) < 0.04) { v = 0; sl.value = '0'; }
+    onInput(v);
+  });
+  return sl;
+}
+
 export function createLooper({ audio, syncStrudel } = {}) {
   const panel       = document.getElementById('looper-panel');
   const propsEl     = document.getElementById('looper-props');
@@ -510,6 +534,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   const model = {
     syncStrudel: lsGet(SYNC_KEY, '1') !== '0',
     immediate: lsGet(IMMEDIATE_KEY, '0') === '1',   // "start now" vs wait for boundary
+    autoLevel: lsGet(AUTOLEVEL_KEY, '1') !== '0',   // loop-bus auto trim + limiter (looper-level.js)
     recordNewTrack: lsGet(RECNEW_KEY, '1') !== '0', // record lands in a fresh track (default) vs replaces the armed take
     cps: 0.5,                       // used when sync is off / Strudel idle
     offsetMs: (() => { const v = parseInt(lsGet(OFFSET_KEY, '0'), 10); return Number.isFinite(v) ? Math.max(-200, Math.min(500, v)) : 0; })(),
@@ -578,6 +603,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // Freeze pad settings — persisted; applied before any freeze can start.
   try { looperAudio.setFreezeConfig(JSON.parse(lsGet(FREEZE_KEY, 'null')) || {}); } catch {}
   looperAudio.setMaster(model.master);
+  looperAudio.setAutoLevel(model.autoLevel);
   looperAudio.setOffsetMs(model.offsetMs);
   if (model.rigLevel > 1) model.rigLimiter = true;   // boosted ⇒ limiter forced on (see setRigLevel)
   looperAudio.primeRig(model.rigLevel, model.rigMuted);             // rig master output level + mute
@@ -590,7 +616,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
 
   // Per-track renderers + DOM handles, keyed by track id.
   const renderers = new Map();      // id -> renderer
-  const rowEls = new Map();         // id -> { row, canvas, gridIn, lengthIn, half, dbl, volSl, muteBtn, armBtn, ppBtn }
+  const rowEls = new Map();         // id -> { row, canvas, gridIn, lengthIn, half, dbl, volSl, panSl, muteBtn, armBtn, ppBtn }
   let _addWrap = null;              // the "+ track" container
   let inputVolSl = null, inputMuteBtn = null, syncStatusEl = null;
   let _orderSeq = 0;                // stable per-track order (persisted, append-only)
@@ -609,6 +635,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       length: null,                                 // cycles the take occupies
       fitMode: prev ? prev.fitMode : 'once',        // once | tile | fit (how the take fills the bar)
       volume: 0.5,                                  // Ditto-centre default
+      pan: 0,                                       // −1 left … 0 centre … +1 right
       muted: false,
       preservePitch: false,                         // varispeed by default (only used in "fit")
       code: null,                                   // name given by Strudel's track('name', …), else null
@@ -668,7 +695,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       sampleRate: t.sampleRate, regionFrames: t.regionFrames, contentFrames: t.contentFrames,
       loopStartBase: t.loopStartBase, naturalSeconds: t.naturalSeconds,
       recordedCycles: t.recordedCycles, anchorCycle: t.anchorCycle ?? null,
-      grid: t.grid, length: t.length, fitMode: t.fitMode, volume: t.volume, muted: t.muted, preservePitch: t.preservePitch,
+      grid: t.grid, length: t.length, fitMode: t.fitMode, volume: t.volume, pan: t.pan, muted: t.muted, preservePitch: t.preservePitch,
       code: t.code || null, codeSig: t.codeSig || null,
     };
   }
@@ -727,6 +754,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
         // the new natural-rate "once".
         fitMode: r.fitMode || ((r.recordedCycles && r.length && r.length !== r.recordedCycles) ? 'fit' : 'once'),
         volume: clamp01(r.volume == null ? 0.5 : r.volume),
+        pan: clampPan(r.pan),
         muted: !!r.muted,
         preservePitch: !!r.preservePitch,
         code: typeof r.code === 'string' && r.code ? r.code : null,
@@ -1356,6 +1384,15 @@ export function createLooper({ audio, syncStrudel } = {}) {
     looperAudio.setTrackVolume(id, t.volume);
     persistSoon(id);
   }
+  function setTrackPan(id, v) {
+    const t = getTrack(id);
+    if (!t) return;
+    t.pan = clampPan(v);
+    looperAudio.setTrackPan(id, t.pan);
+    const sl = rowEls.get(id)?.panSl;
+    if (sl) sl.title = panTitle(t.pan);
+    persistSoon(id);
+  }
   function setTrackMuted(id, on) {
     const t = getTrack(id);
     if (!t) return;
@@ -1567,6 +1604,15 @@ export function createLooper({ audio, syncStrudel } = {}) {
     notifyMix();
   }
   function setMuted(on) { _muted = !!on; looperAudio.setMuted(_muted); refreshMuteBtn(); refreshLooperBtn(); notifyMix(); }
+  // Auto level — trims the loop bus as layers stack + its own limiter, so a deep
+  // stack doesn't need the master pulled down (see looper-level.js).
+  let autoLevelCb = null;
+  function setAutoLevel(on) {
+    model.autoLevel = !!on;
+    looperAudio.setAutoLevel(model.autoLevel);
+    lsSet(AUTOLEVEL_KEY, model.autoLevel ? '1' : '0');
+    if (autoLevelCb) autoLevelCb.checked = model.autoLevel;
+  }
   function setMaster(v) {
     model.master = clamp01(v);
     looperAudio.setMaster(model.master);
@@ -1731,6 +1777,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       sync:        !!model.syncStrudel,
       immediate:   !!model.immediate,
       recordNewTrack: !!model.recordNewTrack,
+      autoLevel:   !!model.autoLevel,
       recDelaySec: model.recDelaySec,
       recCountIn:  !!model.recCountIn,
       recTransient: !!model.recTransient,
@@ -1769,6 +1816,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       model.recordNewTrack = cfg.recordNewTrack;
       lsSet(RECNEW_KEY, model.recordNewTrack ? '1' : '0');
     }
+    if (typeof cfg.autoLevel === 'boolean') setAutoLevel(cfg.autoLevel);
     if (typeof cfg.recDelaySec === 'number')   setRecDelay(cfg.recDelaySec);
     if (typeof cfg.recCountIn === 'boolean')   setRecCountIn(cfg.recCountIn);
     if (typeof cfg.recTransient === 'boolean') setRecTransient(cfg.recTransient);
@@ -1897,6 +1945,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     const r3 = document.createElement('div');
     r3.className = 'looper-track-row';
     const volSl = volSlider(track.volume, (v) => setTrackVolume(track.id, v), 'Track playback volume (double-click to reset)', 0.5);
+    const panSl = panSlider(track.pan, (v) => setTrackPan(track.id, v));
     const fillBtn = document.createElement('button');
     fillBtn.type = 'button'; fillBtn.className = 'ctrl-btn looper-fill';
     fillBtn.addEventListener('click', () => cycleTrackFitMode(track.id));
@@ -1905,6 +1954,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     ppBtn.addEventListener('click', () => setTrackPreserve(track.id, !track.preservePitch));
     const rateEl = document.createElement('span'); rateEl.className = 'looper-track-rate';
     r3.append(mk('vol', volSl),
+              mk('pan', panSl, 'Pan this track left / right in the loop mix (double-click to centre). Takes are stereo, so this is a balance: hard left fades the right side out.'),
               mk('fill', fillBtn, 'How the take fills the bar (click to cycle): "once" plays it once at natural pitch then rests; "tile" repeats it (trailing silence trimmed) at natural pitch; "fit" time-stretches it to the length (this is where the pitch vari/keep choice applies).'),
               mk('pitch', ppBtn, 'Only used in "fit": "vari" = varispeed (pitch follows speed); "keep" = pitch-preserving time-stretch (Signalsmith).'),
               mk('speed', rateEl, 'Playback speed vs the recorded take. 1.00× plays at its natural length (once/tile). In "fit" + "vari", anything off 1.00× is pitch-shifted by the shown semitones; "keep" stretches without pitch shift.'));
@@ -1924,7 +1974,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       getRecordView: () => (recording && model.armedTrackId === track.id) ? looperAudio.getLiveView() : { recording: false },
     });
     renderers.set(track.id, renderer);
-    rowEls.set(track.id, { row, canvas, gridIn, lengthIn, half, dbl, volSl, muteBtn, armBtn, ppBtn, fillBtn, rateEl });
+    rowEls.set(track.id, { row, canvas, gridIn, lengthIn, half, dbl, volSl, panSl, muteBtn, armBtn, ppBtn, fillBtn, rateEl });
 
     return row;
   }
@@ -1987,6 +2037,16 @@ export function createLooper({ audio, syncStrudel } = {}) {
     const recNewLabel = document.createElement('span'); recNewLabel.className = 'seq-prop-label'; recNewLabel.textContent = 'rec → new';
     recNewWrap.append(recNewCb, recNewLabel);
 
+    // "auto lvl" — loop-bus auto trim + limiter (on by default).
+    autoLevelCb = document.createElement('input');
+    autoLevelCb.type = 'checkbox'; autoLevelCb.checked = !!model.autoLevel;
+    autoLevelCb.addEventListener('change', () => setAutoLevel(autoLevelCb.checked));
+    const autoLevelWrap = document.createElement('label');
+    autoLevelWrap.className = 'seq-prop seq-prop-check';
+    autoLevelWrap.title = 'Auto level: as loops stack, gently trim the loop bus (1/N^0.35 over the audible tracks) and catch peaks on the loop bus\'s own limiter, so a deep stack stays level and never ducks the live instrument. Off = raw sum (the rig limiter still guards clipping).';
+    const autoLevelLabel = document.createElement('span'); autoLevelLabel.className = 'seq-prop-label'; autoLevelLabel.textContent = 'auto lvl';
+    autoLevelWrap.append(autoLevelCb, autoLevelLabel);
+
     propsEl.append(
       mk('cps', stepper(cpsIn, 'input'), 'Cycles per second when sync is off (Strudel\'s clock drives it when synced).'),
       mk('nudge ms', stepper(nudgeIn, 'change'), 'Slide all loops into the pocket. + pulls a late take earlier to compensate record latency.'),
@@ -1994,6 +2054,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       syncWrap,
       immWrap,
       recNewWrap,
+      autoLevelWrap,
     );
     refreshSyncStatus();
   }
@@ -3943,7 +4004,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
           meta: {
             order: r.order, regionFrames: r.regionFrames, contentFrames: r.contentFrames, loopStartBase: r.loopStartBase,
             naturalSeconds: r.naturalSeconds, recordedCycles: r.recordedCycles, anchorCycle: r.anchorCycle ?? null,
-            grid: r.grid, length: r.length, fitMode: r.fitMode, volume: r.volume, muted: r.muted, preservePitch: r.preservePitch,
+            grid: r.grid, length: r.length, fitMode: r.fitMode, volume: r.volume, pan: r.pan ?? 0, muted: r.muted, preservePitch: r.preservePitch,
             code: r.code || null, codeSig: r.codeSig || null,
           },
         });
@@ -3989,7 +4050,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
             pcm: l.channels, sampleRate: l.sampleRate || 48000,
             regionFrames: m.regionFrames, contentFrames: m.contentFrames, loopStartBase: m.loopStartBase,
             naturalSeconds: m.naturalSeconds, recordedCycles: m.recordedCycles, anchorCycle: m.anchorCycle ?? null,
-            grid: m.grid, length: m.length, fitMode: m.fitMode, volume: m.volume, muted: m.muted, preservePitch: m.preservePitch,
+            grid: m.grid, length: m.length, fitMode: m.fitMode, volume: m.volume, pan: m.pan ?? 0, muted: m.muted, preservePitch: m.preservePitch,
             code: m.code || null, codeSig: m.codeSig || null,
           });
         }
@@ -5170,6 +5231,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     el.muteBtn.title = track.muted ? 'Unmute this track' : 'Mute this track (keeps looping in time)';
     el.gridIn.value = String(track.grid);
     if (el.volSl) el.volSl.value = String(track.volume);
+    if (el.panSl) { el.panSl.value = String(track.pan || 0); el.panSl.title = panTitle(track.pan); }
     const mode = track.fitMode || 'once';
     if (el.fillBtn) {
       el.fillBtn.textContent = mode;

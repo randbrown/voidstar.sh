@@ -37,6 +37,7 @@ import octaveWorkletUrl from './worklets/octave.js?url&no-inline';
 import { createStretchNode } from './looper-stretch.js';
 import { createRigStrip } from './rig-strip.js';
 import { makeLimiter, makeRigLimiter, setLimiterEngaged, softLimiterReductionDb, RIG_LEVEL_MAX } from './limiter.js';
+import { loopAutoTrim, LOOP_LIMITER_CEILING_DB, LOOP_LIMITER_LOOKAHEAD_MS, LOOP_LIMITER_RELEASE_MS } from './looper-level.js';
 import { autoCorrelate } from './pitch.js';
 import { planLock, lockErrorSec, retroOutCycle, recordInCycle, countAudibleBlocks } from './looper-lock.js';
 import { registerContext, resumeContext } from './audio-unlock.js';
@@ -174,8 +175,19 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   let liveTotalFrames = 0;
 
   // ── playback graph (multi-voice) ──
-  //   each track:  bufferSource | stretchNode → chan.gain (vol × mute) → loopMaster (master × mute)
-  //   loopMaster → destination + analyser('looper')
+  //   each track:  bufferSource | stretchNode → chan.gain (vol × mute) → chan.pan → loopMaster (master × mute × trim)
+  //   loopMaster → loopLimiter → rigMaster + tap gate → analyser('looper')
+  //
+  // AUTO LEVEL (on by default, the `auto lvl` prop): layers stack the way the
+  // freeze pads do, so the loop bus is trimmed by 1/N^LOOP_TRIM_EXP over the
+  // N audible voices (playing, not muted, fader up) — gentler than the freeze
+  // stack's 1/√N, so a new layer still lifts the mix a little instead of
+  // dipping the others to hold RMS flat. Behind the trim the loop bus has its
+  // OWN lookahead limiter a few dB under the rig ceiling, so a coherent stack
+  // is caught here instead of driving the shared rig limiter — which would
+  // duck the live guitar along with the loops. Off = trim 1 and the limiter
+  // goes transparent (its short delay stays, so timing never jumps; the nudge
+  // math pre-compensates it, see effLoopStartFrame).
   // Only recorded loops run through the looper. Live-input monitoring +
   // recording are a page-level concern (the audio.js 'mic' input channel), so
   // the input is never routed here and can't be double-counted.
@@ -186,11 +198,14 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   // node isn't re-created on every re-lock. A VOICE (voices) is the transient
   // playback: the live bufferSource (varispeed) or the active stretch schedule.
   let loopMaster = null, analyser = null;
-  const chans = new Map();          // trackId -> { gain, stretch, vol, muted, mod, modMuted }
+  const chans = new Map();          // trackId -> { gain, panner, stretch, vol, pan, muted, mod, modMuted }
   const _pendingMods = new Map();   // trackId -> { gain, mute } set before the loop bus existed
   const voices = new Map();         // trackId -> { kind: 'buffer'|'stretch', source?, playStartAbs, playLoopDur }
   let _muted = false;               // header master mute (all loops)
   let _master = 0.9;                // overall looper output level
+  let _autoLevel = true;            // auto trim + loop-bus limiter (see AUTO LEVEL above)
+  let _trim = 1;                    // current auto-trim factor on loopMaster
+  let loopLimiter = null;
   let _adopted = false;             // 'looper' registered with audio.js
   let _offsetMs = 0;                // nudge: + = take plays earlier (compensates lateness)
 
@@ -427,7 +442,9 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     sigAnalyser = ctx.createAnalyser();
     sigAnalyser.fftSize = 1024;
     sigAnalyser.smoothingTimeConstant = 0.40;
-    sigGain.connect(sigAnalyser);
+    _sigTapGate = makeTapGate();
+    sigGain.connect(_sigTapGate);
+    _sigTapGate.connect(sigAnalyser);
     if (audio?.adoptAnalyser) { try { audio.adoptAnalyser(ctx, sigAnalyser, 'rig'); _rigAdopted = true; } catch {} }
 
     // A worklet/ScriptProcessor only gets pulled if it has a live downstream;
@@ -546,6 +563,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     try { sinkGain?.disconnect(); } catch {}
     try { sigGain?.disconnect(); } catch {}
     try { sigAnalyser?.disconnect(); } catch {}
+    dropTapGate(_sigTapGate); _sigTapGate = null;
     try { captureAnalyser?.disconnect(); } catch {}
     try { tunerAnalyser?.disconnect(); } catch {}
     teardownSense();
@@ -729,6 +747,35 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   let _fadeScale = 1;
   function effRig() { return (_rigMuted || _rigPaused) ? 0 : _rigLevel * RIG_MAKEUP * _fadeScale; }
 
+  // ── Rig tap gates ──
+  // The rig's three reactivity/record taps — 'rig' (live signal), 'looper'
+  // (loop bus), 'freeze' (freeze stack) — all sit UPSTREAM of rigMaster, so
+  // without a gate the rig master's mute/pause would silence the speakers but
+  // leave the visuals (and the recordable mix) reacting to a rig nobody hears.
+  // Each tap runs through one of these gains, held at 0 while the rig master
+  // is muted/paused and at the set-fade scale otherwise. The master LEVEL
+  // fader is deliberately not mirrored: like the mic's pre-gain tap,
+  // reactivity reads the rig's own signal, not how loud the house hears it.
+  let _sigTapGate = null, _loopTapGate = null, _freezeTapGate = null;
+  const _tapGates = new Set();
+  function rigTapLevel() { return (_rigMuted || _rigPaused) ? 0 : _fadeScale; }
+  function makeTapGate() {
+    const g = ctx.createGain();
+    g.gain.value = rigTapLevel();
+    _tapGates.add(g);
+    return g;
+  }
+  function dropTapGate(g) {
+    if (!g) return;
+    _tapGates.delete(g);
+    try { g.disconnect(); } catch {}
+  }
+  /** Rig master gain + every tap gate, after a mute/pause/level change. */
+  function applyRigGain() {
+    if (rigMaster) ramp(rigMaster.gain, effRig());
+    for (const g of _tapGates) ramp(g.gain, rigTapLevel());
+  }
+
   /** Set-level fade (fade.js): native long ramp on rigMaster — covers the
    *  live rig signal, the loops, and the freeze pads in one node. */
   function fadeTo(scale, seconds = 0) {
@@ -738,8 +785,14 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       const t = ctx.currentTime;
       rigMaster.gain.cancelScheduledValues(t);
       rigMaster.gain.setValueAtTime(rigMaster.gain.value, t);
-      rigMaster.gain.linearRampToValueAtTime(effRig(), t + Math.max(0.04, Number(seconds) || 0));
-    } catch { ramp(rigMaster.gain, effRig()); }
+      const end = t + Math.max(0.04, Number(seconds) || 0);
+      rigMaster.gain.linearRampToValueAtTime(effRig(), end);
+      for (const g of _tapGates) {
+        g.gain.cancelScheduledValues(t);
+        g.gain.setValueAtTime(g.gain.value, t);
+        g.gain.linearRampToValueAtTime(rigTapLevel(), end);
+      }
+    } catch { applyRigGain(); }
   }
 
   // ── Freeze / infinite sustain ───────────────────────────────────────────────
@@ -766,8 +819,15 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   // lookahead). Graph:
   //   pad.source → pad.gain (per-pad fade) → freezeBus (level/√N) →
   //   freezeLimiter (lookahead) → rigMaster
+  //                            └→ tap gate → freezeAnalyser (adopted as 'freeze')
+  // The analyser tap is what puts the pads in the reactivity mix + the
+  // recordable mix: rigMaster's own outputAnalyser only feeds the scope/GR
+  // meter, and the 'rig'/'looper' taps sit upstream of the freeze sum. Tapped
+  // post-limiter / pre-rigMaster through a rig tap gate — the same point as the
+  // 'rig' and 'looper' taps, so all three behave alike: they follow the rig
+  // master's mute/pause/fade (see makeTapGate) but not its level fader.
   let _freezeStack = [];           // [{ source, gain }] — index 0 oldest, last = top
-  let _freezeBus = null, _freezeLimiter = null;
+  let _freezeBus = null, _freezeLimiter = null, _freezeAnalyser = null, _freezeAdopted = false;
   let _freezePaused = false;       // pause gate — holds the whole bus silent (see setFreezePaused)
 
   function ensureFreezeBus() {
@@ -780,6 +840,13 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     _freezeLimiter.__qualiaBypassMute = true;
     _freezeBus.connect(_freezeLimiter);
     _freezeLimiter.connect(rigMaster);
+    _freezeAnalyser = ctx.createAnalyser();
+    _freezeAnalyser.fftSize = 1024;
+    _freezeAnalyser.smoothingTimeConstant = 0.40;
+    _freezeTapGate = makeTapGate();
+    _freezeLimiter.connect(_freezeTapGate);
+    _freezeTapGate.connect(_freezeAnalyser);
+    if (audio?.adoptAnalyser) { try { audio.adoptAnalyser(ctx, _freezeAnalyser, 'freeze'); _freezeAdopted = true; } catch {} }
   }
 
   function isFrozen() { return _freezeStack.length > 0; }
@@ -911,17 +978,17 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   // Rig level runs past unity into boost (see RIG_LEVEL_MAX in limiter.js);
   // looper.js owns the force-the-limiter-on-while-boosted rule.
   const clampRig = (v) => Math.max(0, Math.min(RIG_LEVEL_MAX, Number(v) || 0));
-  function setRigMuted(on) { _rigMuted = !!on; nudgeResume(); if (rigMaster) ramp(rigMaster.gain, effRig()); }
+  function setRigMuted(on) { _rigMuted = !!on; nudgeResume(); applyRigGain(); }
   // effRig(), not _rigLevel: a fader move must not punch through the pause brake.
-  function setRigLevel(v) { _rigLevel = clampRig(v); nudgeResume(); if (rigMaster) ramp(rigMaster.gain, effRig()); }
+  function setRigLevel(v) { _rigLevel = clampRig(v); nudgeResume(); applyRigGain(); }
   function setRigPaused(on) {
     const next = !!on;
     if (next === _rigPaused) return;
     _rigPaused = next;
-    if (rigMaster) ramp(rigMaster.gain, effRig());
+    applyRigGain();
   }
   function isRigPaused() { return _rigPaused; }
-  function primeRig(level, muted) { _rigLevel = clampRig(level); _rigMuted = !!muted; if (rigMaster) ramp(rigMaster.gain, effRig()); }
+  function primeRig(level, muted) { _rigLevel = clampRig(level); _rigMuted = !!muted; applyRigGain(); }
   function setRigLimiter(on) { _rigLimiterOn = !!on; setLimiterEngaged(rigLimiter, _rigLimiterOn); }
   function getRigLimiter() { return _rigLimiterOn; }
   function primeRigLimiter(on) { _rigLimiterOn = !!on; setLimiterEngaged(rigLimiter, _rigLimiterOn); }
@@ -1384,7 +1451,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   function ensureBus() {
     if (loopMaster) return;
     loopMaster = ctx.createGain();
-    loopMaster.gain.value = _muted ? 0 : _master;
+    loopMaster.gain.value = loopMasterTarget();
     // Tag so Strudel's connect-into-destination mute patch leaves the looper
     // alone — the looper owns its own mute on loopMaster (mirrors kit.output).
     loopMaster.__qualiaBypassMute = true;
@@ -1392,8 +1459,17 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     analyser.fftSize = 1024;
     analyser.smoothingTimeConstant = 0.40;
     ensureRigMaster();
-    loopMaster.connect(rigMaster);
-    loopMaster.connect(analyser);
+    loopLimiter = makeLimiter(ctx, _autoLevel, {
+      ceilingDb: LOOP_LIMITER_CEILING_DB,
+      lookaheadMs: LOOP_LIMITER_LOOKAHEAD_MS,
+      releaseMs: LOOP_LIMITER_RELEASE_MS,
+    });
+    loopLimiter.__qualiaBypassMute = true;
+    loopMaster.connect(loopLimiter);
+    loopLimiter.connect(rigMaster);
+    _loopTapGate = makeTapGate();
+    loopLimiter.connect(_loopTapGate);
+    _loopTapGate.connect(analyser);
   }
 
   // Register the looper's loop output with audio.js so it drives the
@@ -1443,7 +1519,9 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   function effLoopStartFrame(track) {
     const sr = track.sampleRate;
     const maxStart = Math.max(0, track.buffer.length - track.regionFrames);
-    const want = track.loopStartBase + Math.round((_offsetMs / 1000) * sr);
+    // + the loop limiter's lookahead: the bus delays every loop by that much,
+    // so start that much further in to land on the grid unchanged.
+    const want = track.loopStartBase + Math.round(((_offsetMs + LOOP_LIMITER_LOOKAHEAD_MS) / 1000) * sr);
     return Math.max(0, Math.min(maxStart, want));
   }
 
@@ -1496,15 +1574,20 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     return { when: now + aheadSec, phase, cps: info.cps };
   }
 
-  // The persistent output channel for a track (gain → loopMaster), created on
-  // demand and reused across play/stop. Volume + mute live here.
+  // The persistent output channel for a track (gain → panner → loopMaster),
+  // created on demand and reused across play/stop. Volume, mute + pan live here.
+  // Takes are stereo, so StereoPanner acts as a balance control (pan ±1 fades
+  // the opposite side out) rather than collapsing the image to mono.
   function ensureChan(id) {
     let c = chans.get(id);
     if (!c) {
       const gain = ctx.createGain();
       gain.gain.value = 1;
-      gain.connect(loopMaster);
-      c = { gain, stretch: null, vol: 0.5, muted: false, mod: 1, modMuted: false };
+      let panner = null;
+      try { panner = ctx.createStereoPanner(); panner.pan.value = 0; } catch {}
+      if (panner) { gain.connect(panner); panner.connect(loopMaster); }
+      else gain.connect(loopMaster);
+      c = { gain, panner, stretch: null, vol: 0.5, pan: 0, muted: false, mod: 1, modMuted: false };
       chans.set(id, c);
     }
     return c;
@@ -1607,12 +1690,16 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (!track || !track.buffer || !track.id) return false;
     await ensureContext();
     ensureBus();
-    stopVoice(track.id);
+    // No re-trim on this internal stop: the replacement voice re-trims at its
+    // start time, so a re-lock doesn't bounce the stack up and back down.
+    stopVoice(track.id, { retrim: false });
     const c = ensureChan(track.id);
     const pm = _pendingMods.get(track.id);
     if (pm) { _pendingMods.delete(track.id); c.mod = Math.max(0, Math.min(2, Number.isFinite(+pm.gain) ? +pm.gain : 1)); c.modMuted = !!pm.mute; }
     c.vol = clamp01(track.volume == null ? 0.5 : track.volume);
     c.muted = !!track.muted;
+    c.pan = clampPan(track.pan);
+    if (c.panner) { try { c.panner.pan.cancelScheduledValues(0); c.panner.pan.value = c.pan; } catch {} }
     try { c.gain.gain.cancelScheduledValues(0); } catch {}   // a hand-over fade may still be scheduled
     c.gain.gain.value = chanLevel(c);
     const sr = track.sampleRate;
@@ -1664,6 +1751,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
           const { when, phase, cps: lockCps } = plan();   // re-read after the async load for a tight lock
           node.schedule({ output: when, active: true, input: phase * regionSec, rate, semitones: 0, loopStart: 0, loopEnd: regionSec });
           voices.set(track.id, { kind: 'stretch', playStartAbs: when - phase * playLoopDur, playLoopDur, ...lockInfo(when, lockCps) });
+          applyTrim(when);
           ensureLockWatch();
           ensureAdopted();
           return true;
@@ -1693,6 +1781,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     source.connect(c.gain);
     source.start(when, (startFrame + phase * loopFrames) / sr);
     voices.set(track.id, { kind: 'buffer', source, playStartAbs: when - phase * playLoopDur, playLoopDur, seam, buffer: track.buffer, ...lockInfo(when, lockCps) });
+    applyTrim(when);
     ensureAdopted();
     ensureLockWatch();
     return true;
@@ -1744,7 +1833,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       .catch((e) => { console.warn('[qualia] looper re-lock failed:', e); v.relocking = false; });
   }
 
-  function stopVoice(id) {
+  function stopVoice(id, { retrim = true } = {}) {
     const v = voices.get(id);
     if (!v) return;
     if (v.kind === 'buffer' && v.source) {
@@ -1757,6 +1846,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     }
     voices.delete(id);
     maybeRelease();
+    if (retrim) applyTrim();
   }
 
   // Stop a voice `sec` from now, sample-accurately on the looper's clock, with
@@ -1798,6 +1888,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       try { c.stretch?.stop?.(); } catch {}
       try { c.stretch?.disconnect?.(); } catch {}
       try { c.gain.disconnect(); } catch {}
+      try { c.panner?.disconnect(); } catch {}
       chans.delete(id);
     }
   }
@@ -1823,9 +1914,52 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
   }
 
   const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+  const clampPan = (v) => Math.max(-1, Math.min(1, Number(v) || 0));
   // Header master (all loops) — volume + mute on loopMaster.
-  function setMuted(on) { _muted = !!on; if (loopMaster) ramp(loopMaster.gain, _muted ? 0 : _master); }
-  function setMaster(v)  { _master = clamp01(v); if (loopMaster && !_muted) ramp(loopMaster.gain, _master); }
+  function setMuted(on) { _muted = !!on; if (loopMaster) ramp(loopMaster.gain, loopMasterTarget()); }
+  function setMaster(v)  { _master = clamp01(v); if (loopMaster) ramp(loopMaster.gain, loopMasterTarget()); }
+
+  // ── auto level ──
+  // loopMaster carries master × mute × trim. The trim follows how many voices
+  // are actually audible, recomputed whenever a voice starts/stops or a
+  // track's level/mute moves, and glides (TRIM_RAMP_SEC) so a new layer
+  // settles the stack instead of stepping it.
+  const TRIM_RAMP_SEC = 0.25;
+  function loopMasterTarget() { return _muted ? 0 : _master * _trim; }
+  function audibleVoiceCount() {
+    let n = 0;
+    for (const [id, v] of voices) {
+      if (v.ending) continue;
+      const c = chans.get(id);
+      if (c && chanLevel(c) > 0) n++;
+    }
+    return n;
+  }
+  // `atAbs` (ctx time) delays the glide to when a newly scheduled voice
+  // actually enters — a take queued for the next boundary shouldn't dip the
+  // others a bar early.
+  function applyTrim(atAbs) {
+    const next = _autoLevel ? loopAutoTrim(audibleVoiceCount()) : 1;
+    if (next === _trim) return;
+    _trim = next;
+    if (!loopMaster || !ctx) return;
+    try {
+      const now = ctx.currentTime, p = loopMaster.gain;
+      const t = Math.max(now, Number.isFinite(atAbs) ? atAbs : now);
+      p.cancelScheduledValues(now);
+      p.setValueAtTime(p.value, now);
+      if (t > now) p.setValueAtTime(p.value, t);
+      p.linearRampToValueAtTime(loopMasterTarget(), t + TRIM_RAMP_SEC);
+    } catch { ramp(loopMaster.gain, loopMasterTarget()); }
+  }
+  function setAutoLevel(on) {
+    _autoLevel = !!on;
+    if (loopLimiter) setLimiterEngaged(loopLimiter, _autoLevel);
+    applyTrim();
+  }
+  function getAutoLevel() { return _autoLevel; }
+  // Current trim in dB (0 when off / ≤1 voice) — for the status / tooltip.
+  function getLoopTrimDb() { return _trim > 0 ? 20 * Math.log10(_trim) : 0; }
   // Per-track volume + mute — operate on the persistent channel gain, so they
   // work whether or not the track is currently playing. Before a track has ever
   // played there's no channel yet; the model holds the value and playVoice
@@ -1835,12 +1969,22 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (!c) return;
     c.vol = clamp01(v);
     ramp(c.gain.gain, chanLevel(c));
+    applyTrim();
   }
   function setTrackMuted(id, on) {
     const c = chans.get(id);
     if (!c) return;
     c.muted = !!on;
     ramp(c.gain.gain, chanLevel(c));
+    applyTrim();
+  }
+  // Per-track pan, −1 (left) … 0 (centre) … +1 (right). Same no-channel-yet
+  // rule as volume: playVoice applies the model's value on next play.
+  function setTrackPan(id, v) {
+    const c = chans.get(id);
+    if (!c) return;
+    c.pan = clampPan(v);
+    if (c.panner) ramp(c.panner.pan, c.pan);
   }
   // Code-side gain multiplier (0..2) + mute for one track. Works before the
   // track has ever played (the channel is created on demand).
@@ -1854,6 +1998,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     c.mod = Math.max(0, Math.min(2, Number.isFinite(+gain) ? +gain : 1));
     c.modMuted = !!mute;
     ramp(c.gain.gain, chanLevel(c));
+    applyTrim();
   }
   function setOffsetMs(v) { _offsetMs = Number(v) || 0; }
   function getOffsetMs() { return _offsetMs; }
@@ -1899,7 +2044,10 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     _freezeStack = [];
     try { _freezeBus?.disconnect(); } catch {}
     try { _freezeLimiter?.dispose(); } catch {}
-    _freezeBus = _freezeLimiter = null;
+    try { _freezeAnalyser?.disconnect(); } catch {}
+    dropTapGate(_freezeTapGate); _freezeTapGate = null;
+    if (_freezeAdopted) { try { audio?.releaseAdopted?.('freeze'); } catch {} _freezeAdopted = false; }
+    _freezeBus = _freezeLimiter = _freezeAnalyser = null;
     for (const resolve of _pendingGrabs.values()) { try { resolve(null); } catch {} }
     _pendingGrabs.clear();
     stopLockWatch();
@@ -1907,7 +2055,10 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     teardownCapture();
     if (_adopted) { audio?.releaseAdopted?.('looper'); _adopted = false; }
     try { loopMaster?.disconnect(); } catch {}
+    try { loopLimiter?.dispose(); } catch {}
+    loopLimiter = null;
     try { analyser?.disconnect(); } catch {}
+    dropTapGate(_loopTapGate); _loopTapGate = null;
     try { outputAnalyser?.disconnect(); } catch {}
     try { rigLimiter?.dispose(); } catch {}
     try { rigMaster?.disconnect(); } catch {}
@@ -2024,8 +2175,8 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     // Full rig output (signal + loops, post master) — for the output scope.
     getOutputAnalyser: () => outputAnalyser,
     playVoice, stopVoice, stopVoiceIn, stopAll, removeTrack, removeAll,
-    setMuted, setMaster,
-    setTrackVolume, setTrackMuted, setTrackMod,
+    setMuted, setMaster, setAutoLevel, getAutoLevel, getLoopTrimDb,
+    setTrackVolume, setTrackPan, setTrackMuted, setTrackMod,
     getOffsetFrames: (track) => effLoopStartFrame(track),
     setOffsetMs, getOffsetMs,
     makeBuffer,

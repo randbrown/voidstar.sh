@@ -25,6 +25,13 @@ All paths are under `src/lib/qualia/`.
                                          └─► analyser ──► adopted as 'file'
  app capture (own ctx): getDisplayMedia audio track → analyser ──► adopted as 'app'
                        (no destination: the captured app is already audible)
+ video quale clip (own ctx): <video>.captureStream() audio → gain(=volume) → analyser ──► 'video'
+                       (no destination: the element plays itself; video-audio-tap.js)
+ freeze stack (rig ctx): freezeBus → freezeLimiter → rigMaster
+                                            └─► tap gate → analyser ──► adopted as 'freeze'
+ rig taps: 'rig' (sigGain), 'looper' (loopMaster), 'freeze' all run through a tap gate that
+           mirrors the rig master's mute / pause / set fade (not its level fader), so ■ or a
+           rig-master mute drops all three from the visuals and the recording, not just the speakers
  rig (native ctx):  in → GEQ(7-band) → comp → Earth → earth gate → Metal → metal gate
                        → spring → neural amp → EQ → cab IR
                        → HPF → noise gate → ping-pong delay → reverb → PEQ(8-band parametric)
@@ -179,7 +186,7 @@ in → trim → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) �
 - **`vol`** — a virtual volume pedal **after the drives**, before the boosts/spring/amp: the spot
   a steel player's volume pedal has on an analog board (guitar → drives → volume → fx → amp), so a
   swell rides the level of the already-driven tone instead of changing how hard the drives are
-  hit. MIDI **CC11** (expression) drives it; squared taper; 1 = unity. No toggle — leave it at 1
+  hit. MIDI **CC11** (expression) drives it, as does **CC21** (a DOREMIDI MPC-10's default); squared taper; 1 = unity. No toggle — leave it at 1
   when there's no expression pedal.
 - **Pedal sense** (utility → input → `pedal`; `looper-audio.js`, prototype) — drives `vol` from a
   **real analog volume pedal** with no MIDI: a quiet pilot sine (2 kHz, −24 dBFS) leaves a spare
@@ -727,13 +734,23 @@ e.g. the FaceTime cam and a sideways-clamped USB cam restores each one's own tra
 
 ---
 
+**Lens gap** (camera card → *lens gap*, `page-init.js`, key `voidstar.qualia.lensGap`): a clip-on
+wide-angle lens over the laptop's built-in camera hangs over the centre of the topbar. The slider
+reserves that centre band (px; 0 = off) — CSS caps the title row's halves via `body.lens-gap` +
+`--lens-gap`, and a `#lens-gap-spacer` is inserted into the first control row so chips flow around
+it. Per-device, so it is deliberately not part of the synced settings blob.
+
 ## Conventions when working in audio code
 
 - **Pick the right context.** New worklet-bearing DSP → the rig/looper native context. New
   Tone-scheduled rhythmic source → Tone's context. Something that must survive Strudel's mute →
   tag the output node `__qualiaBypassMute` (or use a private context like the vocoder).
 - **Always add a limiter** before any new `destination` path.
-- **Adopt an analyser** if it should drive visuals or be recorded.
+- **Adopt an analyser** if it should drive visuals or be recorded — and add its id to the
+  `'mix'`/`'all'` lists in `page-init.js` `applyAudioFilter()`, or every audio mode filters it out.
+  Every audible path is adopted today except the synced A/V `'remote'` feed (deliberately left out
+  of the mode lists: each performer shows their own screen), the record count-in pips and the
+  pedal-sense pilot tone.
 - **No allocation / no large-buffer rebuilds on the audio thread or per knob tick.** Quantize and
   cache (see backlog for the existing churn spots).
 - **Toggle by transparency, not reconnection,** to avoid clicks (the limiter and rig pedals model
