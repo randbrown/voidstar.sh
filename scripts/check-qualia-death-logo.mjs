@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { encodeVsm, parseVsm, buildLogoRegistry } from '../src/lib/qualia/death-logo-mesh.js';
+import { encodeVsm, parseVsm, buildLogoRegistry, cutCircles, cutCirclesOf, sampleLabels } from '../src/lib/qualia/death-logo-mesh.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = join(root, 'src/assets/qualia/death-logo');
@@ -38,6 +38,32 @@ const dir = join(root, 'src/assets/qualia/death-logo');
   assert.equal(vsm.indices[2], n - 1);
 }
 
+// ── aux + anchors round-trip ──
+{
+  const positions = new Float32Array([-1, -1, 0,  1, -1, 0,  0, 1, 0]);
+  const normals = new Float32Array([0, 0, 1,  0, 0, 1,  0, 0, 1]);
+  const aux = new Uint8Array([255, 0, 0, 10,  0, 128, 0, 20,  0, 255, 255, 30]);
+  const anchors = new Float32Array([-1, -1,  0.5, -1,  0, 0.25]);
+  const vsm = parseVsm(encodeVsm({ positions, normals, indices: new Uint32Array([0, 1, 2]), aux, anchors }));
+  assert.deepEqual([...vsm.aux], [...aux]);
+  const ay = vsm.center[1] + (vsm.anchors[5] / 32767) * vsm.halfExtent[1];
+  assert.ok(Math.abs(ay - 0.25) < 1e-4, 'anchor round-trips');
+  const plain = parseVsm(encodeVsm({ positions, normals, indices: new Uint32Array([0, 1, 2]) }));
+  assert.equal(plain.aux, null, 'aux is optional');
+}
+
+// ── cut circles + label sampling ──
+{
+  const positions = new Float32Array([0, 0, 0,  0.1, 0, 0,  0, 0.1, 0,  1, 1, 0,  1.1, 1, 0,  1, 1.1, 0]);
+  const kept = cutCircles(positions, new Uint32Array([0, 1, 2, 3, 4, 5]), cutCirclesOf({ cut: [[0, 0, 0.2], [1, 'x', 1]] }));
+  assert.deepEqual([...kept], [3, 4, 5], 'triangle inside the circle is cut, malformed circle ignored');
+  // 2×1 map over x ∈ [-1, 1], y ∈ [1, -1]: left pixel letter=255, right pixel tip=255 with a root 1px left.
+  const vsl = { w: 2, h: 1, extent: [-1, 1, 1, -1], chan: new Uint8Array([255, 0, 0, 1,  0, 255, 0, 2]), off: new Int16Array([0, 0,  1, 0]) };
+  const { aux, anchors } = sampleLabels(new Float32Array([-0.5, 0, 0,  0.5, 0, 0]), vsl);
+  assert.deepEqual([...aux], [255, 0, 0, 1,  0, 255, 0, 2]);
+  assert.ok(Math.abs(anchors[2] - -0.5) < 1e-6, 'anchor steps back one pixel toward the root');
+}
+
 // ── corrupt input is rejected ──
 assert.throws(() => parseVsm(new ArrayBuffer(8)), /too short/);
 assert.throws(() => parseVsm(new ArrayBuffer(64)), /bad magic/);
@@ -46,14 +72,15 @@ assert.throws(() => parseVsm(new ArrayBuffer(64)), /bad magic/);
 {
   const logos = buildLogoRegistry(
     { '/x/b-live.vsm': 'u:b', '/x/a-live.vsm': 'u:a', '/x/a-detail.vsm': 'u:ad', '/x/stray.vsm': 'u:s' },
-    { '/x/a.json': { label: 'A!', order: 5, orbs: [[0, 0], [1, 'x'], [2, 2]] }, '/x/b.json': { order: 1 } },
+    { '/x/a.json': { label: 'A!', order: 5, atom: { center: [0, 0.1], radii: [1, 0.4] } }, '/x/b.json': { order: 1, atom: { center: [0] } } },
   );
   assert.deepEqual(logos.map((l) => l.id), ['b', 'a'], 'sorted by order');
   assert.equal(logos[1].label, 'A!');
   assert.equal(logos[1].detail, 'u:ad');
   assert.equal(logos[0].detail, null);
   assert.equal(logos[0].label, 'b', 'label falls back to the id');
-  assert.deepEqual(logos[1].orbs, [[0, 0], [2, 2]], 'malformed orbs dropped');
+  assert.deepEqual(logos[1].atom, { center: [0, 0.1], radii: [1, 0.4] });
+  assert.equal(logos[0].atom, null, 'malformed atom dropped');
 }
 
 // ── every committed model parses ──
@@ -69,6 +96,7 @@ for (const f of vsmFiles) {
   for (let i = 0; i < vsm.indexCount; i++) {
     if (vsm.indices[i] >= vsm.vertexCount) throw new Error(`${f}: index ${i} out of range`);
   }
+  assert.ok(vsm.aux, `${f}: committed models carry region labels`);
   if (f.endsWith('-live.vsm')) {
     assert.ok(vsm.indexCount / 3 <= 150000, `${f}: live mesh should stay ≤ 150k triangles`);
   }
