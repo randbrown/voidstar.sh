@@ -162,6 +162,22 @@ export function createPose() {
   let activeTrack = null;    // primary MediaStreamTrack (for zoom etc.)
   let detectCanvas = null; // for source === 'canvas' (viz mode)
 
+  // ── Dual camera hooks (see dual-cam.js) ──────────────────────────────────
+  // In dual mode the shown <video> plays a COMPOSITE of two cameras (canvas
+  // captureStream), while each camera's pose runs on its own raw feed at full
+  // resolution: `detectVideo` points detection at the raw feed, and
+  // `landmarkMap` moves its landmarks into composite-frame coords so every
+  // consumer (overlay, lmToCanvas, fx, hands crops) sees one coherent frame.
+  // A companion instance (camera 2's pose) appends its people to ours.
+  let externalStream = false;  // stream handed in by the caller, not opened here
+  let onExternalStop = null;   // caller's teardown when that stream is dropped
+  let detectVideo = null;      // raw feed to detect on (null = videoEl)
+  let landmarkMap = null;      // (x, y) => [x, y] into composite coords
+  let camTag = 0;              // stamped on every person as person.cam
+  let ownPeople = [];          // this instance's people (pre-companion merge)
+  let companion = null;        // another createPose() whose people we append
+  const peopleCbs = [];        // fired whenever frame.people is republished
+
   // ── Inference worker ─────────────────────────────────────────────────────
   // Runs detectForVideo() off the main thread (see pose-worker.js). The main
   // thread grabs a frame as an ImageBitmap, transfers it to the worker, and
@@ -283,7 +299,7 @@ export function createPose() {
       if (performance.now() - handSentAt > 2000) handBusy = false;   // watchdog
       else return;
     }
-    const source = currentDetectSource();
+    const source = currentDetectSource(true);
     if (!source) return;
     const t = performance.now();
     handBusy = true; handSentAt = t;
@@ -393,7 +409,7 @@ export function createPose() {
       // switched to canvas mid-flight) so a ghost pose can't reappear.
       if (!detectSource || detectSource !== msg.source) return;
       const t = msg.t;
-      let fresh = msg.landmarks ?? [];
+      let fresh = mapLandmarks(msg.landmarks ?? []);
       if (faceWanted && !faceBroken) {
         if ('face' in msg) {
           frame.face = msg.face;
@@ -532,8 +548,36 @@ export function createPose() {
   }
 
   function rebuildPeople(timestamp) {
-    frame.people = scaleLandmarks(smoothed).map(shapePerson);
+    ownPeople = scaleLandmarks(smoothed).map(shapePerson);
+    if (camTag) for (const p of ownPeople) p.cam = camTag;
     frame.timestamp = timestamp;
+    publishPeople();
+  }
+
+  // frame.people = our people, then the companion's (dual camera: camera 1's
+  // performer stays people[0], so the single-person pose.* channels keep
+  // following them; camera 2's people follow, tagged person.cam = 1).
+  function publishPeople() {
+    const extra = companion?.frame.people;
+    frame.people = extra && extra.length ? ownPeople.concat(extra) : ownPeople;
+    for (const cb of peopleCbs) {
+      try { cb(frame.people); } catch (err) { console.warn('[qualia] pose people callback:', err); }
+    }
+  }
+  function clearPeople() {
+    smoothed = [];
+    ownPeople = [];
+    publishPeople();
+  }
+
+  // Raw-feed landmarks → composite-frame coords (dual camera). Identity when
+  // no map is installed, so the single-camera path allocates nothing extra.
+  function mapLandmarks(list) {
+    if (!landmarkMap || !list.length) return list;
+    return list.map(lms => lms.map(lm => {
+      const [x, y] = landmarkMap(lm.x, lm.y);
+      return { ...lm, x, y };
+    }));
   }
 
   // Fold a detection result (from the worker or the main-thread landmarker)
@@ -546,14 +590,15 @@ export function createPose() {
       lastDetectMs = t;
       rebuildPeople(t);
     } else if (lingerMs > 0 && t - lastDetectMs > lingerMs) {
-      smoothed = [];
-      frame.people = [];
       frame.timestamp = t;
+      clearPeople();
     }
     // Within the linger window on an empty frame: hold the last pose.
   }
 
-  async function startCamera({ deviceId, video, facing, width = 1920, frameRate, zoomOut = false } = {}) {
+  async function startCamera({ deviceId, video, facing, width = 1920, frameRate, zoomOut = false,
+                               stream: givenStream = null, controlTrack = null, detectOn = null,
+                               mapLandmarks: givenMap = null, onStop = null } = {}) {
     // Pose inference is best-effort: if the landmarker can't build (e.g. the
     // MediaPipe CDN is unreachable at an offline gig), the camera preview
     // must still open — the detect loop just idles until a landmarker
@@ -599,6 +644,9 @@ export function createPose() {
     }
     let lastErr = null;
     stream = null;
+    // Dual camera: the caller already opened the cameras and hands us the
+    // composite stream — skip getUserMedia entirely.
+    if (givenStream) attempts = [];
     for (const c of attempts) {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: c });
@@ -607,6 +655,13 @@ export function createPose() {
         lastErr = err;
         if (err?.name !== 'NotReadableError' && err?.name !== 'OverconstrainedError') break;
       }
+    }
+    if (givenStream) {
+      stream = givenStream;
+      externalStream = true;
+      onExternalStop = onStop;
+      detectVideo = detectOn;
+      landmarkMap = givenMap;
     }
     if (!stream) {
       console.error('[qualia] getUserMedia failed for all attempts:', lastErr);
@@ -661,7 +716,9 @@ export function createPose() {
     // loop — startDetectLoop()'s first tick runs synchronously, and the
     // keep-alive watchdog would otherwise see detectSource === 'camera'
     // with no live track and re-enter startCamera (double getUserMedia).
-    activeTrack = stream.getVideoTracks()[0] || null;
+    // controlTrack: in dual mode the composite is a canvas track with no
+    // hardware controls — zoom / exposure / keep-alive follow camera 1.
+    activeTrack = controlTrack || stream.getVideoTracks()[0] || null;
     watchTrack(activeTrack);
     recoverFails = 0;
     detectSource = 'camera';
@@ -822,8 +879,17 @@ export function createPose() {
     activeDeviceId = null;
     if (detectSource === 'camera') {
       detectSource = null;
-      smoothed = [];
-      frame.people = [];
+      clearPeople();
+    }
+    // A caller-owned stream (dual camera composite) is gone — let the caller
+    // tear down what it opened (the raw camera tracks, the compositor).
+    if (externalStream) {
+      externalStream = false;
+      detectVideo = null;
+      landmarkMap = null;
+      const cb = onExternalStop;
+      onExternalStop = null;
+      try { cb?.(); } catch (err) { console.warn('[qualia] external camera teardown:', err); }
     }
   }
 
@@ -867,7 +933,11 @@ export function createPose() {
       // device; startCamera's constraint ladder falls back gracefully if
       // that exact deviceId is gone.
       console.warn(`[qualia] camera track lost (${reason}) — reopening`);
-      await startCamera({ deviceId: activeDeviceId || undefined, video: videoEl });
+      const reopenId = activeDeviceId || undefined;
+      // Dual camera lost camera 1: drop the composite (its teardown closes
+      // camera 2 too) and come back single-camera on the same lens.
+      if (externalStream) stopCamera();
+      await startCamera({ deviceId: reopenId, video: videoEl });
     } catch (err) {
       recoverFails++;
       console.warn(`[qualia] camera recovery failed (attempt ${recoverFails}):`, err);
@@ -888,7 +958,7 @@ export function createPose() {
     // Note: our own track.stop() (stopCamera/flipFacing) does NOT fire
     // 'ended' — per spec it only fires when the source ends the track — so
     // this only catches the OS/browser reclaiming the camera under us.
-    track.addEventListener('ended', () => recoverCamera('track ended'));
+    track.addEventListener('ended', () => { if (track === activeTrack) recoverCamera('track ended'); });
     // Backgrounding often just mutes the track (frames stop flowing). When
     // frames resume the element sometimes stays stalled on Android — a
     // play() kick unsticks the decoder. Harmless if already playing.
@@ -918,17 +988,19 @@ export function createPose() {
     if (detectSource === 'canvas') {
       detectSource = null;
       detectCanvas = null;
-      smoothed = [];
-      frame.people = [];
+      clearPeople();
     }
   }
 
   // Pick the live detection source (or null if not ready). Shared by both
   // the worker and main-thread paths.
-  function currentDetectSource() {
-    if (detectSource === 'camera' && videoEl
-        && videoEl.readyState >= 2 && !videoEl.paused && !videoEl.ended) {
-      return videoEl;
+  function currentDetectSource(forHands = false) {
+    // Body detection reads the raw feed in dual mode (detectVideo); hands stay
+    // on the shown composite so their coords match the composite frame.
+    const v = (detectSource === 'camera' && detectVideo && !forHands) ? detectVideo : videoEl;
+    if (detectSource === 'camera' && v
+        && v.readyState >= 2 && !v.paused && !v.ended) {
+      return v;
     }
     if (detectSource === 'canvas' && detectCanvas) return detectCanvas;
     return null;
@@ -1127,7 +1199,7 @@ export function createPose() {
       if (w && h && (lowLightActive() || inputPad > 0 || detectZoom > 1)) ({ src: det, map } = prepFrame(source, w, h));
       if (!lowLightActive()) lowLightGain = 1;
       const result = landmarker.detectForVideo(det, t);
-      const fresh = unpadLandmarks(result.landmarks ?? [], map);
+      const fresh = mapLandmarks(unpadLandmarks(result.landmarks ?? [], map));
       applyPoseResult(fresh, t); // linger for both sources — see the worker path
     } catch { /* swallow timestamp regressions */ }
   }
@@ -1256,7 +1328,52 @@ export function createPose() {
   }
   function getDetectFps() { return Math.round(1000 / detectIntervalMs); }
 
-  return {
+  /** cb(people) whenever frame.people is republished (detect, linger expiry,
+   *  stop, or a companion update). */
+  function onPeople(cb) {
+    if (typeof cb === 'function') peopleCbs.push(cb);
+    return () => { const i = peopleCbs.indexOf(cb); if (i >= 0) peopleCbs.splice(i, 1); };
+  }
+  /** Stamp person.cam on every person this instance emits (dual camera). */
+  function setCamTag(n) { camTag = n | 0; }
+
+  // ── Companion (dual camera) ──────────────────────────────────────────────
+  // Camera 2's pose instance: its people are appended to ours, and every
+  // pose setting below is forwarded so both cameras track alike (one pose
+  // card drives both). Hands/horns stay on this instance — they run on the
+  // shown composite, which already contains both performers.
+  const FORWARDED = [
+    'setNumPoses', 'setThresholds', 'setModelQuality', 'setBodyEnabled',
+    'setSmoothing', 'setLingerMs', 'setScale', 'setOffsetX', 'setOffsetY',
+    'setDetectFps', 'setLowLight', 'setInputPad', 'setDetectZoom',
+  ];
+  let unsubCompanion = null;
+  function setCompanion(other) {
+    if ((other || null) === companion) return;
+    unsubCompanion?.();
+    unsubCompanion = null;
+    companion = other || null;
+    if (companion) {
+      const quiet = (r) => { r?.catch?.(() => {}); };
+      quiet(companion.setNumPoses(numPoses));
+      quiet(companion.setThresholds({ detect: detectConf, presence: presenceConf, track: trackConf }));
+      quiet(companion.setModelQuality(modelQuality));
+      quiet(companion.setBodyEnabled(bodyWanted));
+      companion.setSmoothing(smoothing);
+      companion.setLingerMs(lingerMs);
+      companion.setScale(poseScale);
+      companion.setOffsetX(poseOffsetX);
+      companion.setOffsetY(poseOffsetY);
+      companion.setDetectFps(getDetectFps());
+      companion.setLowLight({ amount: lowLightAmount, auto: lowLightAuto });
+      companion.setInputPad(inputPad);
+      companion.setDetectZoom(detectZoom);
+      unsubCompanion = companion.onPeople(() => publishPeople());
+    }
+    publishPeople();
+  }
+
+  const api = {
     frame,
     startCamera,
     stopCamera,
@@ -1305,5 +1422,25 @@ export function createPose() {
     getDetectFps,
     getLowLight,
     getLowLightGain,
+    onPeople,
+    setCamTag,
+    /** True while the camera is a caller-provided stream (dual camera). */
+    isExternalStream: () => externalStream,
+    /** Landmark map for the canvas-detection path (dual camera's 2nd feed). */
+    setLandmarkMap: (fn) => { landmarkMap = typeof fn === 'function' ? fn : null; },
+    setCompanion,
+    getCompanion: () => companion,
   };
+  for (const name of FORWARDED) {
+    const own = api[name];
+    api[name] = (...args) => {
+      const r = own(...args);
+      if (companion) {
+        try { companion[name](...args)?.catch?.(() => {}); }
+        catch (err) { console.warn(`[qualia] pose companion ${name}:`, err); }
+      }
+      return r;
+    };
+  }
+  return api;
 }

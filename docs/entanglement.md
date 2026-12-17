@@ -232,6 +232,58 @@ the head stays tracked in the very-dark frames where the old path found nothing 
 
 ---
 
+### Dual camera (duo sets) — `dual-cam.js`
+
+Camera card → *dual cam* (`qualia.cam.dual(true)`, layout via `qualia.cam.dualLayout('side'|'stack'|'pip'|'blend')`).
+Two cameras on one qualia screen, pose tracked on each:
+
+- **Composite, not a second preview.** Both raw feeds play in hidden `<video>`s; a 1280×720 canvas
+  draws them (side by side / stacked / picture-in-picture / blend, *swap* trades places) and its
+  `captureStream(30)` is handed to `pose.startCamera({ stream, … })`. So `#video`, the camera /
+  detector quales, the object detector, split screen and recording all see one frame with both
+  performers — no consumer changed. Per-camera **rotate** (cam 1 / cam 2, 90° steps, drawn and
+  landmark-mapped inside the panel) and the **PiP corner** (as seen on screen, mirror-aware) live
+  in the camera card (`qualia.cam.dualRotate(2, 90)`, `qualia.cam.dualPip('tl')`). Mirror/rotation apply to the composite (stored under the
+  pseudo-device `dual`).
+- **Pose per raw feed.** The page's pose instance detects on camera 1's raw feed (`detectOn`), a
+  second `createPose()` (own worker) on camera 2's — full resolution, so a PiP inset or a blend
+  tracks as well as a half. Each maps landmarks into composite coords with the same cover-fit the
+  compositor draws (`mapLandmarks`). Camera 2 is a *companion*: its people are appended after
+  camera 1's, and every pose setter (model, thresholds, smoothing, scale, low light, …) is
+  forwarded to it, so the one pose card drives both. *pose on cam 2* off halves the cost.
+- **Channels.** people[0] stays camera 1's performer, so `pose.*` is unchanged; camera 2's people
+  carry `person.cam = 1` and its first one drives **`pose.b.*`** (same eight features; 0 when dual
+  is off). Overlays and people-reading quales just see more people. Hands / horns run on the
+  composite (both performers' hands), wrist crops guided by camera 1. Crowd channels are unaffected.
+- **Hardware controls** (zoom / exposure / keep-alive) follow camera 1's track. Camera 1 lost →
+  back to single camera on that lens; camera 2 lost → back to camera 1. Any other camera action
+  (source off, flip, picker) drops to one camera; source off→on restores dual.
+- **Devices.** Works where the browser can run two cameras at once: laptops/desktops with two
+  webcams (MacBook built-in + USB cam or Continuity Camera iPhone; Chrome/Safari/Firefox). Most
+  phones can't from a browser — Android Chrome usually rejects the second open (`NotReadableError`)
+  or silently steals the first lens; both are detected (dead/muted track, no frames) and the card
+  says so, leaving the single camera running. Cost on a laptop: two lite-model workers at 15 fps
+  plus one 720p canvas blit per frame.
+
+**Per-player audio (duo).** `audio.js` also slices its analysis per player — `PLAYER_SOURCES`:
+**a** = rig side (`rig`, `looper`, `freeze`), **b** = vox (`vocoder`; needs the vox *feed* on). Each
+player gets smoothed bands, rms, an onset pulse and a 32-bar log spectrum in
+`field.audio.players.{a,b}`, read in the same per-source pass (no extra analyser reads). The merged
+`audio.*` fields are unchanged, so every quale still reacts to the summed mix. They surface as:
+- **`audio.a.*` / `audio.b.*`** modulation channels (bass, mids, highs, total, rms, beatPulse) — opt-in.
+- **layers → *duo rings*** (`qualia.overlay('duoRings', true)`): a mirrored spectrum ring around each
+  performer — camera 1's first person = player a (theme cyan), camera 2's = player b (pink); bass
+  at the feet, highs overhead, radius from shoulder span. Works single-camera too (ring a only).
+- **layers → *duo strips*** (`duoStrips`): a spectrum strip along each dual-camera panel's bottom
+  edge (blend: b hangs from the top), from `pose.frame.camRects` mapped through the preview transform.
+
+Typical 2-in interface routing: rig input = *ch 1*; vox → preset **Duo · player 2 passthrough**
+(input channel *right* = input 2, raw vox 1.0, output 1.0, gate 0, vocoder + harmonizer off, feed
+on, master **flat** — the vox `flat` switch parks the clarity chain's rumble cut / mud dip /
+presence / de-ess / compressor at neutral, leaving only the −1.5 dBFS clip limiter; any other
+preset turns flat back off); audio mode *mix*. Loading Duo also moves a *mono*/*stereo* rig input
+to *ch 1* — mono sums both inputs, which pulls player 2 through the pedalboard and into ring a.
+
 ## Entanglement — the audience mesh
 
 Turns audience phones into part of the show. The performer opens a "field" (a room); the audience

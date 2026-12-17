@@ -255,6 +255,13 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
     // (it composites on the pose canvas like sparks) so it stacks with any
     // glitch. Tunables in crawlerConfig below; sim + renderer in crawler.js.
     crawler:  false,
+    // Duo sets: a per-player spectrum ring around each performer's skeleton
+    // (camera 1 = player a = rig side, camera 2 = player b = vox) and, in
+    // dual camera, a spectrum strip along each camera's panel. Off by
+    // default; drawn from field.audio.players, so every quale keeps reacting
+    // to the summed mix while these show who's playing what.
+    duoRings:  false,
+    duoStrips: false,
   };
   // ASCII / data-mosh / edge-detect / stitch / voxel / negative each fully repaint the
   // overlay before sparks + skeleton land on top, so they're mutually
@@ -820,6 +827,119 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
       // distance so it scales with distance from the camera.
       if (opts.nightcall || nightcallTheme) drawNightcallEyes(lms, lmPos, audio, audioOn, field.time, pIdx);
     });
+    ctx.restore();
+  }
+
+  // ── Duo: per-player spectrum rings + panel strips ─────────────────────────
+  // Colours: player a takes the theme cyan, player b the pink — the same two
+  // accents on every skin, so "who is who" holds across theme changes.
+  function playerColor(key, alpha) {
+    const c = key === 'b' ? K.ac.pink : K.ac.cyan;
+    return c.rgba(alpha);
+  }
+  function playerPeak(pl) {
+    let m = 0;
+    for (let i = 0; i < pl.spectrum.length; i++) if (pl.spectrum[i] > m) m = pl.spectrum[i];
+    return m;
+  }
+  const _ringSeen = { a: false, b: false };
+  function drawDuoRings(field) {
+    const people = field.pose.people;
+    const players = field.audio.players;
+    if (!people.length || !players) return;
+    const W = canvas.width, H = canvas.height;
+    const unit = Math.min(W, H);
+    _ringSeen.a = _ringSeen.b = false;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let p = 0; p < people.length; p++) {
+      const person = people[p];
+      const key = person.cam === 1 ? 'b' : 'a';
+      if (_ringSeen[key]) continue;           // one ring per player: its camera's first person
+      _ringSeen[key] = true;
+      const pl = players[key];
+      if (!pl.live && playerPeak(pl) < 0.02) continue;
+      const lms = person.raw;
+      // Centre on the torso (shoulders + hips that are visible), else the head.
+      let cx = 0, cy = 0, n = 0;
+      for (const i of [11, 12, 23, 24]) {
+        const lm = lms[i];
+        if (!lm || lm.visibility < 0.35) continue;
+        const [x, y] = lmToCanvas(lm.x, lm.y, W, H);
+        cx += x; cy += y; n++;
+      }
+      if (!n) {
+        const h = lms[0];
+        if (!h || h.visibility < 0.35) continue;
+        [cx, cy] = lmToCanvas(h.x, h.y, W, H);
+      } else { cx /= n; cy /= n; }
+      // Radius follows body size (shoulder span) so near/far performers match.
+      let r = unit * 0.16;
+      const sL = lms[11], sR = lms[12];
+      if (sL && sR && sL.visibility >= 0.35 && sR.visibility >= 0.35) {
+        const [ax, ay] = lmToCanvas(sL.x, sL.y, W, H);
+        const [bx, by] = lmToCanvas(sR.x, sR.y, W, H);
+        r = Math.max(unit * 0.08, Math.min(unit * 0.35, Math.hypot(ax - bx, ay - by) * 1.35));
+      }
+      r *= 1 + pl.beat.pulse * 0.06;
+      const maxLen = r * 0.55;
+      const sp = pl.spectrum, N = sp.length;
+      // Base circle — breathes with the player's level and onsets.
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = playerColor(key, 0.18 + pl.bands.total * 0.4 + pl.beat.pulse * 0.3);
+      ctx.lineWidth = Math.max(1, unit * 0.0025);
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+      // Spokes: bass at the feet, highs overhead, mirrored left/right.
+      ctx.strokeStyle = playerColor(key, 0.85);
+      ctx.lineWidth = Math.max(1.5, (2 * Math.PI * r) / (N * 2) * 0.45);
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const len = sp[i] * maxLen;
+        if (len < 0.5) continue;
+        const th = Math.PI / 2 - ((i + 0.5) / N) * Math.PI;     // bottom → top, right side
+        for (let side = 0; side < 2; side++) {
+          const c = Math.cos(th) * (side ? -1 : 1), s = Math.sin(th);
+          ctx.moveTo(cx + c * r, cy + s * r);
+          ctx.lineTo(cx + c * (r + len), cy + s * (r + len));
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function drawDuoStrips(field) {
+    const rects = field.pose.camRects;
+    const players = field.audio.players;
+    if (!rects || !players) return;
+    const W = canvas.width, H = canvas.height;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let idx = 0; idx < 2; idx++) {
+      const key = idx === 1 ? 'b' : 'a';
+      const pl = players[key];
+      if (!pl.live && playerPeak(pl) < 0.02) continue;
+      const rc = rects[idx];
+      // Panel corners through the preview transform (mirror / rotation).
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = 0; k < 4; k++) {
+        const [x, y] = lmToCanvas(rc.x + (k & 1) * rc.w, rc.y + (k >> 1) * rc.h, W, H);
+        if (x < x0) x0 = x; if (x > x1) x1 = x;
+        if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+      const pw = x1 - x0, ph = y1 - y0;
+      if (pw < 4 || ph < 4) continue;
+      // Blend stacks both panels on the full frame: b hangs from the top.
+      const fromTop = idx === 1 && field.pose.camLayout === 'blend';
+      const sp = pl.spectrum, N = sp.length;
+      const barW = pw / N, maxH = ph * 0.12;
+      ctx.fillStyle = playerColor(key, 0.32 + pl.beat.pulse * 0.25);
+      for (let i = 0; i < N; i++) {
+        const h = sp[i] * maxH;
+        if (h < 0.5) continue;
+        const x = x0 + i * barW + barW * 0.15;
+        ctx.fillRect(x, fromTop ? y0 : y1 - h, barW * 0.7, h);
+      }
+    }
     ctx.restore();
   }
 
@@ -1861,6 +1981,8 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
 
     ctx.clearRect(0, 0, W, H);
     drawPoseOverlay(field);
+    if (opts.duoStrips) drawDuoStrips(field);
+    if (opts.duoRings)  drawDuoRings(field);
     drawHandsOverlay(field);
     drawSparks();
     drawRipples();

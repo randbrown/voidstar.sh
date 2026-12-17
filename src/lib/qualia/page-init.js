@@ -7,6 +7,7 @@ import { createCore }    from './core.js';
 import { initEntangleUI } from './entangle-ui.js';
 import { createAudio }   from './audio.js';
 import { createPose }    from './pose.js';
+import { createDualCam, DUAL_LAYOUT_LABELS } from './dual-cam.js';
 import { createHornsDetector, findHornsHand, hornsAnchor } from './horns.js';
 import { createOverlay } from './overlay.js';
 import { createCamWalk, CAM_WALK_DEFAULTS } from './cam-walk.js';
@@ -277,6 +278,8 @@ export function initQualiaPage() {
   const btnHands   = document.getElementById('btn-hands');
   const btnHorns   = document.getElementById('btn-horns');
   const btnRipples = document.getElementById('btn-ripples');
+  const btnDuoRings  = document.getElementById('btn-duo-rings');
+  const btnDuoStrips = document.getElementById('btn-duo-strips');
   const btnCrawler = document.getElementById('btn-crawler');
   const btnAscii   = document.getElementById('btn-ascii');
   const btnMosh    = document.getElementById('btn-mosh');
@@ -601,6 +604,8 @@ export function initQualiaPage() {
     handsOn:        overlay.getOption('hands'),
     nightcallOn:    nightcallUserOn(),
     ripplesOn:      overlay.getOption('ripples'),
+    duoRingsOn:     overlay.getOption('duoRings'),
+    duoStripsOn:    overlay.getOption('duoStrips'),
     crawlerOn:      overlay.getOption('crawler'),
     crawlerConfig:  overlay.getCrawlerConfig(),
     hornsOn,
@@ -732,6 +737,8 @@ export function initQualiaPage() {
   if (typeof stored.handsOn     === 'boolean') overlay.setOption('hands',    stored.handsOn);
   if (typeof stored.nightcallOn === 'boolean') overlay.setOption('nightcall', stored.nightcallOn);
   if (typeof stored.ripplesOn   === 'boolean') overlay.setOption('ripples',  stored.ripplesOn);
+  if (typeof stored.duoRingsOn  === 'boolean') overlay.setOption('duoRings',  stored.duoRingsOn);
+  if (typeof stored.duoStripsOn === 'boolean') overlay.setOption('duoStrips', stored.duoStripsOn);
   if (stored.crawlerConfig && typeof stored.crawlerConfig === 'object') overlay.setCrawlerConfig(stored.crawlerConfig);
   if (typeof stored.crawlerOn   === 'boolean') overlay.setOption('crawler',  stored.crawlerOn);
   // Horns 🤘 — config first, then the toggle (wired further down with the
@@ -2820,6 +2827,8 @@ export function initQualiaPage() {
     const v = poseSelect.value;
     echo.log(`qualia.cam.source('${v}')`);
     if (v === 'off') {
+      // Dual camera stays "wanted" so the next camera-on restores it.
+      if (dualCam.isActive()) await dualCam.disable({ reopen: false, keepWanted: true });
       pose.stopCamera();
       videoEl.classList.remove('visible');
       camSelect.style.display = 'none';
@@ -2836,6 +2845,13 @@ export function initQualiaPage() {
         // in so the rows appear without a flip/reopen.
         restoreCamAdjust();
         setTimeout(refreshCameraCard, 1200);
+        // Dual camera was on last time — bring camera 2 back (quietly: a
+        // missing 2nd camera just leaves the single camera running).
+        if (dualCam.isWanted() || dualCamPending) {
+          const quiet = !dualCamPending;
+          dualCamPending = false;
+          enableDualCam({ quiet });
+        }
       } catch (err) {
         // Surface to console too — alerts on Android sometimes get
         // dismissed by the OS before the user reads them; the console
@@ -2864,6 +2880,122 @@ export function initQualiaPage() {
     refreshGroupActiveDots();
     settings.save();
   });
+
+  // ── Dual camera (duo sets) ────────────────────────────────────────────────
+  // Two cameras composited into the one camera frame; pose on each raw feed,
+  // camera 2's people appended after camera 1's (see dual-cam.js). The toggle
+  // lives in the camera card; any other camera action (source off, flip,
+  // picker) drops back to one camera through pose.stopCamera().
+  const camDualBtn    = document.getElementById('btn-cam-dual');
+  const camDualVal    = document.getElementById('cam-dual-val');
+  const camDualNote   = document.getElementById('cam-dual-note');
+  const camDualRows   = document.getElementById('cam-dual-rows');
+  const camDualCam2   = document.getElementById('cam-dual-cam2');
+  const camDualLayout = document.getElementById('cam-dual-layout');
+  const camDualSwap   = document.getElementById('btn-cam-dual-swap');
+  const camDualPose   = document.getElementById('btn-cam-dual-pose');
+  const camDualPipRow = document.getElementById('cam-dual-pip-row');
+  const camDualPip    = document.getElementById('cam-dual-pip-corner');
+  const camDualRot1   = document.getElementById('btn-cam-dual-rot1');
+  const camDualRot2   = document.getElementById('btn-cam-dual-rot2');
+  const dualCam = createDualCam({ pose, videoEl, onChange: paintDualCam });
+  let dualCamCount = 0;   // videoinputs seen at the last probe
+  let dualCamPending = false;
+  function setDualNote(text) {
+    if (!camDualNote) return;
+    camDualNote.style.display = text ? '' : 'none';
+    const l = camDualNote.querySelector('label');
+    if (l) l.textContent = text || '';
+  }
+  function paintDualCam(st = dualCam.getState()) {
+    if (!camDualBtn) return;
+    camDualBtn.classList.toggle('active', st.active);
+    camDualBtn.textContent = st.busy ? '…' : (st.active ? 'on' : 'off');
+    camDualBtn.disabled = st.busy || (!st.active && dualCamCount > 0 && dualCamCount < 2);
+    if (camDualVal) camDualVal.textContent = st.active ? (DUAL_LAYOUT_LABELS[st.layout] || st.layout) : '';
+    if (camDualRows) camDualRows.style.display = st.active ? '' : 'none';
+    if (camDualLayout) camDualLayout.value = st.layout;
+    if (camDualSwap) { camDualSwap.classList.toggle('active', st.swap); camDualSwap.textContent = st.swap ? 'on' : 'off'; }
+    if (camDualPose) { camDualPose.classList.toggle('active', st.pose2); camDualPose.textContent = st.pose2 ? 'on' : 'off'; }
+    if (camDualPipRow) camDualPipRow.style.display = st.layout === 'pip' ? '' : 'none';
+    if (camDualPip) camDualPip.value = st.pipCorner;
+    if (camDualRot1) { camDualRot1.textContent = `cam 1 ${st.rot1}°`; camDualRot1.classList.toggle('active', st.rot1 !== 0); }
+    if (camDualRot2) { camDualRot2.textContent = `cam 2 ${st.rot2}°`; camDualRot2.classList.toggle('active', st.rot2 !== 0); }
+    if (st.error) setDualNote(st.error);
+    else if (!st.active && dualCamCount > 0 && dualCamCount < 2) setDualNote('needs a second camera (USB webcam / Continuity Camera)');
+    else setDualNote('');
+  }
+  async function refreshDualCam() {
+    const { cameras, list } = await dualCam.probe();
+    dualCamCount = cameras;
+    if (camDualCam2) {
+      const { a, b } = dualCam.getDeviceIds();
+      camDualCam2.innerHTML = '';
+      list.forEach((d, i) => {
+        if (d.deviceId === a) return;
+        const o = document.createElement('option');
+        o.value = d.deviceId;
+        o.textContent = d.label || `Camera ${i + 1}`;
+        camDualCam2.appendChild(o);
+      });
+      if (b) camDualCam2.value = b;
+    }
+    paintDualCam();
+  }
+  async function enableDualCam({ deviceB, quiet = false } = {}) {
+    if (poseSelect.value !== 'camera') {
+      // Dual needs the camera on; open camera 1 first (normal path).
+      dualCamPending = true;   // the change handler re-enters here once camera 1 is open
+      poseSelect.value = 'camera';
+      poseSelect.dispatchEvent(new Event('change'));
+      return;
+    }
+    echo.log(`qualia.cam.dual(true)`);
+    try {
+      await dualCam.enable({ deviceB });
+      activateCameraTransform('dual');
+      refreshCameraCard();
+      settings.save();
+    } catch (err) {
+      if (!quiet) console.warn('[qualia] dual camera unavailable:', err?.message || err);
+      activateCameraTransform(pose.getActiveDeviceId?.() || null);
+    }
+    await refreshDualCam();
+  }
+  async function disableDualCam() {
+    echo.log(`qualia.cam.dual(false)`);
+    await dualCam.disable();
+    activateCameraTransform(pose.getActiveDeviceId?.() || null);
+    refreshCameraCard();
+    await refreshDualCam();
+  }
+  camDualBtn?.addEventListener('click', () => {
+    if (dualCam.isActive()) disableDualCam();
+    else enableDualCam();
+  });
+  camDualCam2?.addEventListener('change', () => {
+    if (dualCam.isActive() && camDualCam2.value) enableDualCam({ deviceB: camDualCam2.value });
+  });
+  camDualLayout?.addEventListener('change', () => {
+    dualCam.setLayout(camDualLayout.value);
+    echo.log(`qualia.cam.dualLayout('${camDualLayout.value}')`);
+  });
+  camDualPip?.addEventListener('change', () => {
+    const c = dualCam.setPipCorner(camDualPip.value);
+    echo.log(`qualia.cam.dualPip('${c}')`);
+  });
+  camDualRot1?.addEventListener('click', () => echo.log(`qualia.cam.dualRotate(1, ${dualCam.cycleRotation(0)})`));
+  camDualRot2?.addEventListener('click', () => echo.log(`qualia.cam.dualRotate(2, ${dualCam.cycleRotation(1)})`));
+  camDualSwap?.addEventListener('click', () => {
+    const on = dualCam.setSwap(!dualCam.getState().swap);
+    echo.log(`qualia.cam.dualSwap(${on})`);
+  });
+  camDualPose?.addEventListener('click', () => {
+    const on = dualCam.setPose2(!dualCam.getState().pose2);
+    echo.log(`qualia.cam.dualPose(${on})`);
+  });
+  navigator.mediaDevices?.addEventListener?.('devicechange', () => { refreshDualCam(); });
+  refreshDualCam();
 
   // ── Cam size cycle ────────────────────────────────────────────────────────
   const CAM_SIZES = ['small', 'large', 'full', 'hidden'];
@@ -3775,6 +3907,8 @@ export function initQualiaPage() {
   wireOverlayToggle(btnHands,   'hands');
   wireOverlayToggle(btnRipples, 'ripples');
   wireOverlayToggle(btnCrawler, 'crawler');
+  wireOverlayToggle(btnDuoRings,  'duoRings');
+  wireOverlayToggle(btnDuoStrips, 'duoStrips');
   /** Code-side layer write: same as a click (button repaint + persist). */
   function setOverlay(key, on) {
     overlay.setOption(key, !!on);
@@ -7465,6 +7599,17 @@ export function initQualiaPage() {
   // *reads* the clock — it doesn't drive Strudel transport — so the existing
   // seqSyncStrudel adapter is reused as-is.
   const looper = createLooper({ audio, syncStrudel: seqSyncStrudel });
+  // Duo vox preset takes interface input 2 — the rig must then hear input 1
+  // only. Its default 'mono' sums L+R, which would pull player 2 through the
+  // pedalboard (doubled on the speakers, and into player a's duo ring).
+  window.addEventListener('qualia:vox-preset', (e) => {
+    if (e.detail?.key !== 'duo') return;
+    const ch = looper.getConfig?.()?.channels;
+    if (ch === 'mono' || ch === 'stereo') {
+      looper.setConfig({ channels: 'left' });
+      echo.log(`qualia.rig.channels('left')   // duo: rig = input 1, vox = input 2`);
+    }
+  });
 
   // ── Pitch → modulation channels (audio.pitch / audio.pitchClass) ──────────
   // Detect the clean guitar/steel pitch off the rig tuner and expose it as
@@ -8354,6 +8499,8 @@ export function initQualiaPage() {
         hands:      overlay.getOption('hands'),
         nightcall:  nightcallUserOn(),   // flash-aware — never freeze a horns transient
         ripples:    overlay.getOption('ripples'),
+        duoRings:   overlay.getOption('duoRings'),
+        duoStrips:  overlay.getOption('duoStrips'),
         crawler:    overlay.getOption('crawler'),
         crawlerConfig: overlay.getCrawlerConfig(),
         mosh:       overlay.getMoshConfig(),
@@ -8514,7 +8661,7 @@ export function initQualiaPage() {
 
     // 6. Overlay
     if (q.overlay) {
-      const overlayKeys = ['skeleton', 'sparks', 'aura', 'hands', 'nightcall', 'ripples', 'crawler'];
+      const overlayKeys = ['skeleton', 'sparks', 'aura', 'hands', 'nightcall', 'ripples', 'crawler', 'duoRings', 'duoStrips'];
       for (const k of overlayKeys) {
         if (typeof q.overlay[k] === 'boolean') overlay.setOption(k, q.overlay[k]);
       }
@@ -9808,6 +9955,13 @@ export function initQualiaPage() {
       listCams,
       selectCam,
       stepCam,
+      getCamDual: () => dualCam.isActive(),
+      setCamDual: (on) => (on ? enableDualCam() : disableDualCam()),
+      getCamDualLayout: () => dualCam.getLayout(),
+      setCamDualLayout: (v) => { const l = dualCam.setLayout(String(v)); return l; },
+      getCamDualState: () => dualCam.getState(),
+      setCamDualPip: (c) => dualCam.setPipCorner(String(c)),
+      setCamDualRotate: (cam, deg) => dualCam.setRotation((+cam === 2) ? 1 : 0, +deg),
       getActiveCam: () => {
         const id = pose.getActiveDeviceId?.() || null;
         return id ? { id, label: pose.getActiveLabel?.() || '' } : null;

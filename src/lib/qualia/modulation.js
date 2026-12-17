@@ -64,6 +64,20 @@ const AUDIO_CHANNELS = {
   'audio.pitchConf':  a => a.pitchConf,
 };
 
+// ── Per-player audio channels (duo sets) ───────────────────────────────
+// a = the rig side (rig + looper + freeze), b = vox (audio.js PLAYER_SOURCES).
+// Opt-in: the merged audio.* channels above are unchanged, so every quale
+// still reacts to the whole band. 0 when that player's source isn't live.
+const PLAYER_CHANNELS = {};
+for (const key of ['a', 'b']) {
+  PLAYER_CHANNELS[`audio.${key}.bass`]      = a => a.players?.[key].bands.bass  ?? 0;
+  PLAYER_CHANNELS[`audio.${key}.mids`]      = a => a.players?.[key].bands.mids  ?? 0;
+  PLAYER_CHANNELS[`audio.${key}.highs`]     = a => a.players?.[key].bands.highs ?? 0;
+  PLAYER_CHANNELS[`audio.${key}.total`]     = a => a.players?.[key].bands.total ?? 0;
+  PLAYER_CHANNELS[`audio.${key}.rms`]       = a => a.players?.[key].rms ?? 0;
+  PLAYER_CHANNELS[`audio.${key}.beatPulse`] = a => a.players?.[key].beat.pulse ?? 0;
+}
+
 // ── Pose channels (single-person; person 0 only) ───────────────────────
 // The per-feature normalization lives in pose-features.js so the audience
 // (Entanglement) client computes identical values on participant phones.
@@ -76,6 +90,21 @@ const POSE_CHANNELS = {
   'pose.wristSpread':   poseWristSpread,
   'pose.wristMidY':     poseWristMidY,
   'pose.confidence':    poseConfidence,
+};
+
+// ── Second-performer channels (dual camera; camera 2's first person) ────
+// Same features as pose.*, read from the first person tagged person.cam === 1
+// (see dual-cam.js). 0 (identity) whenever dual camera is off, so a quale can
+// declare pose.b.* modulators and still behave on a solo set.
+const POSE_B_CHANNELS = {
+  'pose.b.head.x':       poseHeadX,
+  'pose.b.head.y':       poseHeadY,
+  'pose.b.shoulderSpan': poseShoulderSpan,
+  'pose.b.shoulderRoll': poseShoulderRoll,
+  'pose.b.headPitch':    poseHeadPitch,
+  'pose.b.wristSpread':  poseWristSpread,
+  'pose.b.wristMidY':    poseWristMidY,
+  'pose.b.confidence':   poseConfidence,
 };
 
 // ── Crowd channels (Entanglement — aggregated audience input) ──────────
@@ -112,7 +141,9 @@ const TIME_CHANNELS = {
 /** Names available as `modulators[].source`. Sorted for UI display. */
 export const CHANNEL_IDS = [
   ...Object.keys(AUDIO_CHANNELS),
+  ...Object.keys(PLAYER_CHANNELS),
   ...Object.keys(POSE_CHANNELS),
+  ...Object.keys(POSE_B_CHANNELS),
   ...Object.keys(CROWD_CHANNELS),
   ...Object.keys(TIME_CHANNELS),
 ];
@@ -121,8 +152,14 @@ export const CHANNEL_IDS = [
 export function computeChannels(field, out) {
   const a = field.audio;
   for (const id in AUDIO_CHANNELS) out[id] = AUDIO_CHANNELS[id](a);
-  const p0 = field.pose?.people?.[0] ?? null;
+  for (const id in PLAYER_CHANNELS) out[id] = PLAYER_CHANNELS[id](a);
+  const people = field.pose?.people;
+  const p0 = people?.[0] ?? null;
   for (const id in POSE_CHANNELS) out[id] = POSE_CHANNELS[id](p0);
+  // Camera 2's performer, if dual camera is on (a plain loop — no allocation).
+  let pB = null;
+  if (people) for (let i = 0; i < people.length; i++) if (people[i].cam === 1) { pB = people[i]; break; }
+  for (const id in POSE_B_CHANNELS) out[id] = POSE_B_CHANNELS[id](pB);
   const c = field.crowd || EMPTY_CROWD;
   for (const id in CROWD_CHANNELS) out[id] = CROWD_CHANNELS[id](c);
   const t = field.time;

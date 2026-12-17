@@ -73,6 +73,9 @@ const DEFAULT_CONFIG = {
                         // of a stereo interface, so e.g. vox takes input 2 while the rig
                         // takes input 1 of the same 2-in device
   feedMix:     false,   // route vocoded output into audio-reactive modulation
+  flat:        false,   // master chain transparent: no rumble cut / mud dip / presence /
+                        // de-ess / compression — only the clip-insurance limiter stays.
+                        // For passing an instrument through untouched (duo preset).
   vocoderEnabled: true, // vocoder effect on/off (the mic + harmonizer stay live when off)
 };
 
@@ -288,6 +291,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
   const elMicChan = document.getElementById('voc-mic-chan');
   const btnFeed   = document.getElementById('btn-vocoder-feed');
   const btnVocFx  = document.getElementById('btn-voc-fx');
+  const btnFlat   = document.getElementById('btn-voc-flat');
   const elVocSection = document.getElementById('voc-section');
 
   // ── Audio state ────────────────────────────────────────────────────────
@@ -366,6 +370,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     if (elRaw)       elRaw.value       = String(cfg.rawVoice);
     if (elOut)       elOut.value       = String(cfg.output);
     if (elGate)      elGate.value      = String(cfg.gate);
+    refreshFlatBtn();
     if (elVoices)    elVoices.value    = String(cfg.voices);
     if (elConsonant) elConsonant.value = String(cfg.consonant);
     if (elPresence)  elPresence.value  = String(cfg.presence);
@@ -563,6 +568,11 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     if (!node) return;
     const a = Math.max(0, Math.min(1, amt));
     const t = ctx ? ctx.currentTime : 0;
+    if (cfg.flat) {
+      // Flat: threshold 0 dBFS at 1:1 — the compressor passes everything.
+      try { node.threshold.setTargetAtTime(0, t, 0.05); node.ratio.setTargetAtTime(1, t, 0.05); } catch {}
+      return;
+    }
     try {
       node.threshold.setTargetAtTime(-8 - a * 22, t, 0.05);  // 0:−8 dB → 1:−30 dB
       node.ratio.setTargetAtTime(1.5 + a * 6.5, t, 0.05);    // 0:1.5:1 → 1:8:1
@@ -589,13 +599,13 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     // Clarity EQ — a rumble high-pass, a gentle low-mid dip to clear "mud",
     // and a presence lift around 3 kHz where word recognition lives.
     postLowcut = c.createBiquadFilter();
-    postLowcut.type = 'highpass'; postLowcut.frequency.value = 80; postLowcut.Q.value = 0.7;
+    postLowcut.type = 'highpass'; postLowcut.frequency.value = cfg.flat ? 10 : 80; postLowcut.Q.value = 0.7;
     postMud = c.createBiquadFilter();
     postMud.type = 'peaking'; postMud.frequency.value = 300; postMud.Q.value = 0.8;
-    postMud.gain.value = -3;
+    postMud.gain.value = cfg.flat ? 0 : -3;
     postPresence = c.createBiquadFilter();
     postPresence.type = 'peaking'; postPresence.frequency.value = 3000; postPresence.Q.value = 0.9;
-    postPresence.gain.value = cfg.presence;
+    postPresence.gain.value = cfg.flat ? 0 : cfg.presence;
     // De-esser — a 6 kHz high-shelf whose gain is pulled down by a sibilance
     // sidechain (built below), taming loud "sss" without dulling speech.
     deEsser = c.createBiquadFilter();
@@ -628,7 +638,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
       const rect = c.createWaveShaper(); rect.curve = rectifierCurve();
       const env = c.createBiquadFilter();
       env.type = 'lowpass'; env.frequency.value = 20; env.Q.value = 0.707;
-      const shaper = c.createWaveShaper(); shaper.curve = deessCurve(cfg.deess);
+      const shaper = c.createWaveShaper(); shaper.curve = deessCurve(cfg.flat ? 0 : cfg.deess);
       outBus.connect(hpf); hpf.connect(rect); rect.connect(env);
       env.connect(shaper); shaper.connect(deEsser.gain);
       deessChain = { hpf, rect, env, shaper };
@@ -1326,8 +1336,30 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     persistSoon();
     paintRanges();
     if (postPresence && ctx) {
-      try { postPresence.gain.linearRampToValueAtTime(cfg.presence, ctx.currentTime + 0.05); } catch {}
+      try { postPresence.gain.linearRampToValueAtTime(cfg.flat ? 0 : cfg.presence, ctx.currentTime + 0.05); } catch {}
     }
+  }
+  // Flat master: every tone/dynamics stage of the clarity chain goes neutral
+  // in place (no graph rebuild, ramped — no click). The rumble high-pass
+  // parks at 10 Hz (inaudible) rather than being rewired around.
+  function setFlat(on) {
+    cfg.flat = !!on;
+    persistSoon();
+    refreshFlatBtn();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    try {
+      postLowcut?.frequency.setTargetAtTime(cfg.flat ? 10 : 80, t, 0.03);
+      postMud?.gain.setTargetAtTime(cfg.flat ? 0 : -3, t, 0.03);
+      postPresence?.gain.setTargetAtTime(cfg.flat ? 0 : cfg.presence, t, 0.03);
+    } catch {}
+    if (deessChain) { try { deessChain.shaper.curve = deessCurve(cfg.flat ? 0 : cfg.deess); } catch {} }
+    applyCompressMacro(postComp, cfg.compress);
+  }
+  function refreshFlatBtn() {
+    if (!btnFlat) return;
+    btnFlat.classList.toggle('active', !!cfg.flat);
+    btnFlat.textContent = cfg.flat ? 'on' : 'off';
   }
   function setCompress(v) {
     cfg.compress = Math.max(0, Math.min(1, +v || 0));
@@ -1342,7 +1374,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     // The de-ess depth lives in the sidechain WaveShaper's curve — swap it
     // live; no graph rebuild needed.
     if (deessChain) {
-      try { deessChain.shaper.curve = deessCurve(cfg.deess); } catch {}
+      try { deessChain.shaper.curve = deessCurve(cfg.flat ? 0 : cfg.deess); } catch {}
     }
   }
 
@@ -1370,6 +1402,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     if (typeof partial.micChannel  === 'string') setMicChannel(partial.micChannel);
     if (typeof partial.feedMix     === 'boolean') setFeedMix(partial.feedMix);
     if (typeof partial.limiter     === 'boolean') setLimiter(partial.limiter);
+    if (typeof partial.flat        === 'boolean') setFlat(partial.flat);
     if (partial.harmonizer && harmonizer?.setConfig) harmonizer.setConfig(partial.harmonizer);
     // Re-paint sliders so the panel reflects the new values even if a setter
     // bailed out on an equal value.
@@ -1395,6 +1428,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
   if (elDeess)     elDeess.addEventListener('input',     () => setDeess(elDeess.value));
 
   if (btnFeed)  btnFeed.addEventListener('click',  () => setFeedMix(!cfg.feedMix));
+  if (btnFlat)  btnFlat.addEventListener('click',  () => setFlat(!cfg.flat));
   if (btnVocFx) btnVocFx.addEventListener('click', () => setVocoderEnabled(!cfg.vocoderEnabled));
 
   // Retune (or rebuild) the carrier whenever the harmonizer's chord or
@@ -1428,7 +1462,11 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     }
     elPreset.addEventListener('change', () => {
       const p = VOX_PRESETS[elPreset.value];
-      if (p) applyConfig(p.config);
+      // Every voice preset is voiced for the clarity chain — only Duo turns
+      // the master flat, so loading any other preset puts it back.
+      if (p) applyConfig({ flat: false, ...p.config });
+      // The page reacts to some presets beyond vox (Duo moves the rig to ch 1).
+      if (p) { try { window.dispatchEvent(new CustomEvent('qualia:vox-preset', { detail: { key: elPreset.value } })); } catch {} }
       // Reset to the placeholder — a preset is a one-shot starting point, and
       // resetting lets the same preset be re-loaded after a tweak.
       elPreset.value = '';
@@ -1498,6 +1536,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
   refreshMuteBtn();
   refreshPlayBtn();
   refreshFeedBtn();
+  refreshFlatBtn();
   refreshButton();
   if (wasOpenLastSession) open();
 

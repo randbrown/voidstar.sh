@@ -5,7 +5,8 @@
 // Presets touch ONLY parameters that also have a live control on the panel —
 // loading one is a starting point, never a lock; every value it sets stays
 // editable. They deliberately leave routing/levels (output gain, gate, mic,
-// feed) alone so a venue's setup survives a preset change.
+// feed) alone so a venue's setup survives a preset change — except Duo,
+// whose whole point is that routing (input 2, unity, feed on).
 
 export const VOX_PRESETS = {
   classic: {
@@ -66,6 +67,23 @@ export const VOX_PRESETS = {
       vocoderEnabled: false,
       rawVoice: 0.9, dry: 0.0, sibilance: 0.0,
       presence: 2, compress: 0.35, deess: 0.30,
+      harmonizer: { enabled: false },
+    },
+  },
+  // Duo — a second player's instrument (e.g. an analog pedalboard on input 2
+  // of the interface) passed straight through at unity: no vocoder, no
+  // harmonizer, flat master (no EQ / de-ess / compression; only the clip
+  // limiter), gate open, feed on so it joins the reactive mix, the recording
+  // and the duo rings as player b. Unlike the other presets it also sets the
+  // routing (input channel 2, output 1.0, feed) — that routing IS the preset.
+  duo: {
+    label: 'Duo · player 2 passthrough',
+    config: {
+      vocoderEnabled: false,
+      rawVoice: 1.0, dry: 0.0, sibilance: 0.0,
+      presence: 0, compress: 0, deess: 0, flat: true,
+      gate: 0, output: 1.0,
+      micChannel: 'right', feedMix: true,
       harmonizer: { enabled: false },
     },
   },

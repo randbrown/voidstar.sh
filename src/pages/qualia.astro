@@ -3638,6 +3638,11 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
               title="Reactive overlays (B)" aria-haspopup="true" aria-expanded="false">layers<span class="qg-caret">▾</span></button>
       <div class="qg-popover" role="menu">
         <button class="ctrl-btn active" id="btn-ripples" title="Beat ripples (B)">ripples</button>
+        <!-- Duo sets: per-player spectrum (a = rig side, b = vox) ringed
+             around each performer's skeleton / along each dual-camera panel.
+             The quales keep reacting to the summed mix. -->
+        <button class="ctrl-btn"        id="btn-duo-rings" title="Duo rings — a spectrum ring around each performer: camera 1 / player a shows the rig's audio (cyan), camera 2 / player b shows vox (pink). Needs pose; player b needs vox feed on.">duo rings</button>
+        <button class="ctrl-btn"        id="btn-duo-strips" title="Duo strips — a spectrum strip along each dual-camera panel (player a = rig, player b = vox). Only while dual cam is on.">duo strips</button>
         <button class="ctrl-btn"        id="btn-cursor"  title="Cursor trail (cycle modes)">cursor off</button>
         <button class="ctrl-btn"        id="btn-crawler" title="Crawler — a procedural spider that walks over the active quale, chasing the pointer / your wrist and gripping bright edges — or climbing the logo mark (⇧B)">crawler</button>
         <!-- Logo mark — a layer, not a post pass: it's a live-animated
@@ -3995,6 +4000,55 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       <div class="qp-row" data-qp="cam-flip">
         <label>facing<span class="qp-val" id="cam-facing-val">user</span></label>
         <button class="qp-toggle" id="btn-cam-flip" title="Flip front/back camera">flip</button>
+      </div>
+      <!-- Dual camera (duo sets): two feeds composited into the one camera
+           frame, pose run on each. Wired in page-init.js → dual-cam.js. -->
+      <div class="qp-row" data-qp="cam-dual" title="Dual camera — show two cameras in one frame (duo sets), with pose tracked on each. Needs two cameras that can run at once: laptop/desktop with two webcams (built-in + USB, or a Continuity Camera iPhone). Most phones can't run two lenses at once from the browser.">
+        <label>dual cam<span class="qp-val" id="cam-dual-val"></span></label>
+        <button class="qp-toggle" id="btn-cam-dual">off</button>
+      </div>
+      <div class="qp-row" id="cam-dual-note" style="display:none">
+        <label style="color:var(--muted); font-size:0.65rem; white-space:normal;"></label>
+        <span></span>
+      </div>
+      <div id="cam-dual-rows" style="display:none">
+        <div class="qp-row" data-qp="cam-dual-cam2" title="Second camera — camera 1 is the one picked in the top bar.">
+          <label>2nd camera</label>
+          <select class="qp-select" id="cam-dual-cam2" style="max-width:11rem"></select>
+        </div>
+        <div class="qp-row" data-qp="cam-dual-layout" title="How the two feeds share the frame. Pose runs on each raw feed, so inset and blend track as well as side-by-side.">
+          <label>layout</label>
+          <select class="qp-select" id="cam-dual-layout">
+            <option value="side" selected>side by side</option>
+            <option value="stack">stacked</option>
+            <option value="pip">picture-in-picture</option>
+            <option value="blend">blend</option>
+          </select>
+        </div>
+        <div class="qp-row" data-qp="cam-dual-pip-corner" id="cam-dual-pip-row" title="Which screen corner the picture-in-picture inset sits in (as you see it, mirror included).">
+          <label>pip corner</label>
+          <select class="qp-select" id="cam-dual-pip-corner">
+            <option value="br" selected>bottom right</option>
+            <option value="bl">bottom left</option>
+            <option value="tr">top right</option>
+            <option value="tl">top left</option>
+          </select>
+        </div>
+        <div class="qp-row" data-qp="cam-dual-rot" title="Rotate each camera's feed inside its own panel (a camera mounted sideways or upside-down). The top-bar rotate still turns the whole frame.">
+          <label>rotate</label>
+          <span style="display:flex; gap:0.3rem">
+            <button class="qp-toggle" id="btn-cam-dual-rot1" title="Rotate camera 1 by 90°">cam 1 0°</button>
+            <button class="qp-toggle" id="btn-cam-dual-rot2" title="Rotate camera 2 by 90°">cam 2 0°</button>
+          </span>
+        </div>
+        <div class="qp-row" data-qp="cam-dual-swap" title="Swap which camera is left/top (or which is the inset).">
+          <label>swap</label>
+          <button class="qp-toggle" id="btn-cam-dual-swap">off</button>
+        </div>
+        <div class="qp-row" data-qp="cam-dual-pose" title="Pose tracking on camera 2 (its own detector, same pose settings as camera 1). Camera 1's performer drives pose.*, camera 2's drives pose.b.*; both skeletons are drawn. Off halves the pose cost.">
+          <label>pose on cam 2</label>
+          <button class="qp-toggle" id="btn-cam-dual-pose">on</button>
+        </div>
       </div>
       <div class="qp-row" data-qp="cam-zoom" style="display:none">
         <label>zoom<span class="qp-val">1.0×</span></label>
@@ -5628,6 +5682,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
             <span class="seq-prop-label">de-ess</span>
             <input type="range" id="voc-deess" min="0" max="1" step="0.01" value="0.3" />
             <span class="qp-val" id="voc-deess-val"></span>
+          </label>
+          <label class="seq-prop" title="Flat master — bypasses the clarity chain (rumble cut, mud dip, presence, de-ess, compression) so the input passes through untouched; only the clip-insurance limiter stays. For an instrument through vox (the Duo preset).">
+            <span class="seq-prop-label">flat</span>
+            <button id="btn-voc-flat" class="ctrl-btn" type="button">off</button>
           </label>
         </div>
       </div>

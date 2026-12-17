@@ -31,6 +31,26 @@ export function emptyAudioFrame() {
     pitchConf: 0,
     spectrum: null,
     waveform: null,
+    // Per-player slices of the same analysis (duo sets): `a` = the rig side
+    // (rig + looper + freeze), `b` = vox. The merged fields above stay the
+    // sum of everything — every quale keeps reacting to the whole band;
+    // these only feed the audio.a.* / audio.b.* channels and the overlay's
+    // per-performer spectrum rings. See audio.js PLAYER_SOURCES.
+    players: { a: emptyPlayerFrame(), b: emptyPlayerFrame() },
+  };
+}
+
+export const PLAYER_BINS = 32;   // log-spaced spectrum bars per player (40 Hz – 12 kHz)
+
+/** One player's slice: smoothed bands, rms, a beat pulse, a 32-bar log
+ *  spectrum (0..1), and whether any of its sources is live this tick. */
+export function emptyPlayerFrame() {
+  return {
+    bands: { bass: 0, mids: 0, highs: 0, total: 0 },
+    beat:  { active: false, pulse: 0 },
+    rms: 0,
+    spectrum: new Float32Array(PLAYER_BINS),
+    live: false,
   };
 }
 
@@ -47,7 +67,9 @@ export function emptyPoseFrame() {
   // face: largest BlazeFace detection ({x,y,w,h,score,kp}) or null — only
   // populated while the face anchor is armed (entangle phones; pose.js
   // setFaceAnchor). Raw camera-frame coords, like hands.
-  return { people: [], timestamp: 0, hands: null, face: null, poseScale: 1, poseOffsetX: 0, poseOffsetY: 0 };
+  // camRects: dual camera only — [cam1, cam2] normalized rects in the
+  // composite frame (dual-cam.js), camLayout its layout name; null otherwise.
+  return { people: [], timestamp: 0, hands: null, face: null, poseScale: 1, poseOffsetX: 0, poseOffsetY: 0, camRects: null, camLayout: null };
 }
 
 // Aggregated audience input (Entanglement). The host reduces every connected
