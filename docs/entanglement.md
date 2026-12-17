@@ -275,8 +275,11 @@ player gets smoothed bands, rms, an onset pulse and a 32-bar log spectrum in
 - **layers → *duo strips*** (`duoStrips`): a spectrum strip along each dual-camera panel's bottom
   edge (blend: b hangs from the top), from `pose.frame.camRects` mapped through the preview transform.
 
-Typical 2-in interface routing: rig input = *ch 1*, vox mic channel = *right* (input 2) with the
-*Clean · raw voice* preset, vox feed on, audio mode *mix*.
+Typical 2-in interface routing: rig input = *ch 1*; vox → preset **Duo · player 2 passthrough**
+(input channel *right* = input 2, raw vox 1.0, output 1.0, gate 0, vocoder + harmonizer off, feed
+on, master **flat** — the vox `flat` switch parks the clarity chain's rumble cut / mud dip /
+presence / de-ess / compressor at neutral, leaving only the −1.5 dBFS clip limiter; any other
+preset turns flat back off); audio mode *mix*.
 
 ## Entanglement — the audience mesh
 
