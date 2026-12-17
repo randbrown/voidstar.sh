@@ -263,6 +263,21 @@ Two cameras on one qualia screen, pose tracked on each:
   says so, leaving the single camera running. Cost on a laptop: two lite-model workers at 15 fps
   plus one 720p canvas blit per frame.
 
+**Per-player audio (duo).** `audio.js` also slices its analysis per player — `PLAYER_SOURCES`:
+**a** = rig side (`rig`, `looper`, `freeze`), **b** = vox (`vocoder`; needs the vox *feed* on). Each
+player gets smoothed bands, rms, an onset pulse and a 32-bar log spectrum in
+`field.audio.players.{a,b}`, read in the same per-source pass (no extra analyser reads). The merged
+`audio.*` fields are unchanged, so every quale still reacts to the summed mix. They surface as:
+- **`audio.a.*` / `audio.b.*`** modulation channels (bass, mids, highs, total, rms, beatPulse) — opt-in.
+- **layers → *duo rings*** (`qualia.overlay('duoRings', true)`): a mirrored spectrum ring around each
+  performer — camera 1's first person = player a (theme cyan), camera 2's = player b (pink); bass
+  at the feet, highs overhead, radius from shoulder span. Works single-camera too (ring a only).
+- **layers → *duo strips*** (`duoStrips`): a spectrum strip along each dual-camera panel's bottom
+  edge (blend: b hangs from the top), from `pose.frame.camRects` mapped through the preview transform.
+
+Typical 2-in interface routing: rig input = *ch 1*, vox mic channel = *right* (input 2) with the
+*Clean · raw voice* preset, vox feed on, audio mode *mix*.
+
 ## Entanglement — the audience mesh
 
 Turns audience phones into part of the show. The performer opens a "field" (a room); the audience

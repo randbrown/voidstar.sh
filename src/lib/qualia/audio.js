@@ -17,7 +17,12 @@
 //   - AGC pumping in loud rooms ruins the band envelopes.
 //   - Android's VOICE_COMMUNICATION mode would fight a screen recorder.
 
-import { emptyAudioFrame, ema } from './field.js';
+import { emptyAudioFrame, ema, PLAYER_BINS } from './field.js';
+
+// Duo sets: which adopted sources belong to which player. `a` is the rig side
+// (live input, looper, freeze), `b` is vox — on a 2-in interface that's
+// input 1 → rig, input 2 → vox (micChannel 'right').
+export const PLAYER_SOURCES = { a: ['rig', 'looper', 'freeze'], b: ['vocoder'] };
 import { makeLimiter, setLimiterEngaged } from './limiter.js';
 import { openMicStream } from './devices.js';
 import { registerContext, resumeContext } from './audio-unlock.js';
@@ -282,6 +287,74 @@ export function createAudio() {
       // harmonics from false-triggering the snare/clap detector).
       snareLo: f2b(500),   snareHi: f2b(2500),
     };
+    // Log-spaced bar edges for the per-player spectrum (40 Hz – 12 kHz).
+    // Only built for sources that belong to a player.
+    src.player = PLAYER_SOURCES.a.includes(src.id) ? 'a'
+               : PLAYER_SOURCES.b.includes(src.id) ? 'b' : null;
+    if (src.player) {
+      const edges = new Uint16Array(PLAYER_BINS + 1);
+      for (let i = 0; i <= PLAYER_BINS; i++) {
+        edges[i] = f2b(40 * Math.pow(12000 / 40, i / PLAYER_BINS));
+      }
+      // Keep every bar at least one bin wide (low bars collapse at small FFTs).
+      for (let i = 1; i <= PLAYER_BINS; i++) if (edges[i] <= edges[i - 1]) edges[i] = edges[i - 1] + 1;
+      src.playerEdges = edges;
+    }
+  }
+
+  // Per-player scratch (raw, pre-smoothing) — reused every tick.
+  const playerRaw = {
+    a: { bass: 0, mids: 0, highs: 0, rmsAcc: 0, rmsN: 0, spec: new Float32Array(PLAYER_BINS), live: false, fast: 0, slow: 0, lastBeat: 0 },
+    b: { bass: 0, mids: 0, highs: 0, rmsAcc: 0, rmsN: 0, spec: new Float32Array(PLAYER_BINS), live: false, fast: 0, slow: 0, lastBeat: 0 },
+  };
+  function accumulatePlayer(src, bass, mids, highs) {
+    const r = playerRaw[src.player];
+    r.live = true;
+    if (bass  > r.bass)  r.bass  = bass;
+    if (mids  > r.mids)  r.mids  = mids;
+    if (highs > r.highs) r.highs = highs;
+    const tb = src.timeBuf;
+    for (let i = 0; i < tb.length; i++) { const v = (tb[i] - 128) / 128; r.rmsAcc += v * v; }
+    r.rmsN += tb.length;
+    const e = src.playerEdges, fb = src.freqBuf, sp = r.spec;
+    for (let i = 0; i < PLAYER_BINS; i++) {
+      const lo = e[i], hi = Math.min(e[i + 1], fb.length);
+      let m = 0;
+      for (let k = lo; k < hi; k++) if (fb[k] > m) m = fb[k];   // peak per bar: reads as a spectrum, not mush
+      const v = m / 255;
+      if (v > sp[i]) sp[i] = v;
+    }
+  }
+  function finishPlayers(dt) {
+    const decay = Math.pow(0.001, dt);
+    const now = performance.now();
+    for (const key of ['a', 'b']) {
+      const r = playerRaw[key], out = frame.players[key];
+      out.beat.pulse *= decay;
+      out.live = r.live;
+      const bass = Math.min(r.bass * gain, 1), mids = Math.min(r.mids * gain, 1), highs = Math.min(r.highs * gain, 1);
+      out.bands.bass  = ema(out.bands.bass,  bass,  alpha);
+      out.bands.mids  = ema(out.bands.mids,  mids,  alpha);
+      out.bands.highs = ema(out.bands.highs, highs, alpha);
+      out.bands.total = ema(out.bands.total, (bass + mids + highs) / 3, alpha);
+      out.rms = r.rmsN ? Math.sqrt(r.rmsAcc / r.rmsN) : 0;
+      // Spectrum bars: fast attack, gentle fall — legible from across a room.
+      const sp = out.spectrum;
+      for (let i = 0; i < PLAYER_BINS; i++) {
+        const v = Math.min(1, r.spec[i] * gain);
+        sp[i] = v > sp[i] ? v : sp[i] + (v - sp[i]) * Math.min(1, dt * 6);
+      }
+      // Onset pulse: same fast/slow flux idea as the main kick detector, but
+      // on the player's whole level — a pick attack or a sung consonant, not
+      // just kicks (a duo partner may never play anything bass-heavy).
+      const lvl = (r.bass + r.mids + r.highs) / 3;
+      r.fast = 0.55 * r.fast + 0.45 * lvl;
+      r.slow = 0.94 * r.slow + 0.06 * lvl;
+      out.beat.active = r.live && r.fast - r.slow > 0.02 && lvl > 0.04 && now - r.lastBeat > beatCooldown * 0.6;
+      if (out.beat.active) { r.lastBeat = now; out.beat.pulse = 1; r.slow = r.fast; }
+      r.bass = r.mids = r.highs = r.rmsAcc = 0; r.rmsN = 0; r.live = false;
+      r.spec.fill(0);
+    }
   }
 
   function refreshFrameBuffers() {
@@ -598,7 +671,7 @@ export function createAudio() {
     scopeAnalyser.fftSize = 1024;
     scopeAnalyser.smoothingTimeConstant = 0.40;
     pilotNotch.connect(scopeAnalyser);
-    const src = { ctx, analyser, ownsCtx: true, stream, micSource, pilotNotch, preGain, monitorGain, inputLimiter, scopeAnalyser };
+    const src = { id: 'mic', ctx, analyser, ownsCtx: true, stream, micSource, pilotNotch, preGain, monitorGain, inputLimiter, scopeAnalyser };
     configureSource(src);
     sources.set('mic', src);
 
@@ -654,7 +727,7 @@ export function createAudio() {
       releaseStem(sourceId);
       sources.delete(sourceId);
     }
-    const src = { ctx: externalCtx, analyser: externalAnalyser, ownsCtx: false };
+    const src = { id: sourceId, ctx: externalCtx, analyser: externalAnalyser, ownsCtx: false };
     configureSource(src);
     sources.set(sourceId, src);
     refreshFrameBuffers();
@@ -739,6 +812,7 @@ export function createAudio() {
       frame.beat.active  = false;
       frame.mids.active  = false;
       frame.highs.active = false;
+      finishPlayers(dt);   // decays the per-player bands/bars to rest
       notifyClip(false);   // nothing playing ⇒ nothing clipping
       return;
     }
@@ -794,6 +868,7 @@ export function createAudio() {
       if (mids  > rawMidsPre0)  rawMidsPre0  = mids;
       if (highs > rawHighsPre0) rawHighsPre0 = highs;
       if (snare > rawSnarePre0) rawSnarePre0 = snare;
+      if (src.player) accumulatePlayer(src, bass, mids, highs);
       if (combinedFreqBuf) {
         mergeFreqInto(combinedFreqBuf, src);
         mergeWaveformInto(combinedTimeBuf, src, firstWave);
@@ -801,6 +876,7 @@ export function createAudio() {
       }
     }
     notifyClip(anyClip);
+    finishPlayers(dt);
 
     // Apply user gain to all transient/visual paths. The transient detector
     // works on UNCLAMPED gained values (so headroom > 1 is fine, the

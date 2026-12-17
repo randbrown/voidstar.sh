@@ -64,6 +64,20 @@ const AUDIO_CHANNELS = {
   'audio.pitchConf':  a => a.pitchConf,
 };
 
+// ── Per-player audio channels (duo sets) ───────────────────────────────
+// a = the rig side (rig + looper + freeze), b = vox (audio.js PLAYER_SOURCES).
+// Opt-in: the merged audio.* channels above are unchanged, so every quale
+// still reacts to the whole band. 0 when that player's source isn't live.
+const PLAYER_CHANNELS = {};
+for (const key of ['a', 'b']) {
+  PLAYER_CHANNELS[`audio.${key}.bass`]      = a => a.players?.[key].bands.bass  ?? 0;
+  PLAYER_CHANNELS[`audio.${key}.mids`]      = a => a.players?.[key].bands.mids  ?? 0;
+  PLAYER_CHANNELS[`audio.${key}.highs`]     = a => a.players?.[key].bands.highs ?? 0;
+  PLAYER_CHANNELS[`audio.${key}.total`]     = a => a.players?.[key].bands.total ?? 0;
+  PLAYER_CHANNELS[`audio.${key}.rms`]       = a => a.players?.[key].rms ?? 0;
+  PLAYER_CHANNELS[`audio.${key}.beatPulse`] = a => a.players?.[key].beat.pulse ?? 0;
+}
+
 // ── Pose channels (single-person; person 0 only) ───────────────────────
 // The per-feature normalization lives in pose-features.js so the audience
 // (Entanglement) client computes identical values on participant phones.
@@ -127,6 +141,7 @@ const TIME_CHANNELS = {
 /** Names available as `modulators[].source`. Sorted for UI display. */
 export const CHANNEL_IDS = [
   ...Object.keys(AUDIO_CHANNELS),
+  ...Object.keys(PLAYER_CHANNELS),
   ...Object.keys(POSE_CHANNELS),
   ...Object.keys(POSE_B_CHANNELS),
   ...Object.keys(CROWD_CHANNELS),
@@ -137,6 +152,7 @@ export const CHANNEL_IDS = [
 export function computeChannels(field, out) {
   const a = field.audio;
   for (const id in AUDIO_CHANNELS) out[id] = AUDIO_CHANNELS[id](a);
+  for (const id in PLAYER_CHANNELS) out[id] = PLAYER_CHANNELS[id](a);
   const people = field.pose?.people;
   const p0 = people?.[0] ?? null;
   for (const id in POSE_CHANNELS) out[id] = POSE_CHANNELS[id](p0);

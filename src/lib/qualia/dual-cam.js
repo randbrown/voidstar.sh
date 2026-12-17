@@ -125,6 +125,13 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   let lastError = '';
   let stopping = false;
 
+  // Where each camera sits in the composite frame (normalized), published on
+  // the pose frame so overlays can frame each performer's panel. null = off.
+  function publishRects() {
+    pose.frame.camRects = active ? layoutRects(prefs.layout, prefs.swap) : null;
+    pose.frame.camLayout = active ? prefs.layout : null;
+  }
+
   function savePrefs() {
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
   }
@@ -235,6 +242,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
 
   function teardown() {
     active = false;
+    publishRects();
     cancelAnimationFrame(raf); raf = 0;
     if (poseB) {
       pose.setCompanion(null);
@@ -317,6 +325,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
       deviceA = trackA.getSettings?.().deviceId || idA;
       deviceB = trackB.getSettings?.().deviceId || idB;
       active = true;
+      publishRects();
       lastDraw = 0;
       raf = requestAnimationFrame(loop);
 
@@ -408,12 +417,14 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   function setLayout(layout) {
     if (!DUAL_LAYOUTS.includes(layout)) return prefs.layout;
     prefs.layout = layout;
+    publishRects();
     savePrefs();
     emit();
     return prefs.layout;
   }
   function setSwap(on) {
     prefs.swap = !!on;
+    publishRects();
     savePrefs();
     emit();
     return prefs.swap;

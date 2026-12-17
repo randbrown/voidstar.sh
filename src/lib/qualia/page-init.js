@@ -276,6 +276,8 @@ export function initQualiaPage() {
   const btnHands   = document.getElementById('btn-hands');
   const btnHorns   = document.getElementById('btn-horns');
   const btnRipples = document.getElementById('btn-ripples');
+  const btnDuoRings  = document.getElementById('btn-duo-rings');
+  const btnDuoStrips = document.getElementById('btn-duo-strips');
   const btnCrawler = document.getElementById('btn-crawler');
   const btnAscii   = document.getElementById('btn-ascii');
   const btnMosh    = document.getElementById('btn-mosh');
@@ -600,6 +602,8 @@ export function initQualiaPage() {
     handsOn:        overlay.getOption('hands'),
     nightcallOn:    nightcallUserOn(),
     ripplesOn:      overlay.getOption('ripples'),
+    duoRingsOn:     overlay.getOption('duoRings'),
+    duoStripsOn:    overlay.getOption('duoStrips'),
     crawlerOn:      overlay.getOption('crawler'),
     crawlerConfig:  overlay.getCrawlerConfig(),
     hornsOn,
@@ -731,6 +735,8 @@ export function initQualiaPage() {
   if (typeof stored.handsOn     === 'boolean') overlay.setOption('hands',    stored.handsOn);
   if (typeof stored.nightcallOn === 'boolean') overlay.setOption('nightcall', stored.nightcallOn);
   if (typeof stored.ripplesOn   === 'boolean') overlay.setOption('ripples',  stored.ripplesOn);
+  if (typeof stored.duoRingsOn  === 'boolean') overlay.setOption('duoRings',  stored.duoRingsOn);
+  if (typeof stored.duoStripsOn === 'boolean') overlay.setOption('duoStrips', stored.duoStripsOn);
   if (stored.crawlerConfig && typeof stored.crawlerConfig === 'object') overlay.setCrawlerConfig(stored.crawlerConfig);
   if (typeof stored.crawlerOn   === 'boolean') overlay.setOption('crawler',  stored.crawlerOn);
   // Horns 🤘 — config first, then the toggle (wired further down with the
@@ -3885,6 +3891,8 @@ export function initQualiaPage() {
   wireOverlayToggle(btnHands,   'hands');
   wireOverlayToggle(btnRipples, 'ripples');
   wireOverlayToggle(btnCrawler, 'crawler');
+  wireOverlayToggle(btnDuoRings,  'duoRings');
+  wireOverlayToggle(btnDuoStrips, 'duoStrips');
   /** Code-side layer write: same as a click (button repaint + persist). */
   function setOverlay(key, on) {
     overlay.setOption(key, !!on);
@@ -8464,6 +8472,8 @@ export function initQualiaPage() {
         hands:      overlay.getOption('hands'),
         nightcall:  nightcallUserOn(),   // flash-aware — never freeze a horns transient
         ripples:    overlay.getOption('ripples'),
+        duoRings:   overlay.getOption('duoRings'),
+        duoStrips:  overlay.getOption('duoStrips'),
         crawler:    overlay.getOption('crawler'),
         crawlerConfig: overlay.getCrawlerConfig(),
         mosh:       overlay.getMoshConfig(),
@@ -8624,7 +8634,7 @@ export function initQualiaPage() {
 
     // 6. Overlay
     if (q.overlay) {
-      const overlayKeys = ['skeleton', 'sparks', 'aura', 'hands', 'nightcall', 'ripples', 'crawler'];
+      const overlayKeys = ['skeleton', 'sparks', 'aura', 'hands', 'nightcall', 'ripples', 'crawler', 'duoRings', 'duoStrips'];
       for (const k of overlayKeys) {
         if (typeof q.overlay[k] === 'boolean') overlay.setOption(k, q.overlay[k]);
       }

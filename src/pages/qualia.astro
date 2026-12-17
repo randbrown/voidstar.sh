@@ -3630,6 +3630,11 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
               title="Reactive overlays (B)" aria-haspopup="true" aria-expanded="false">layers<span class="qg-caret">▾</span></button>
       <div class="qg-popover" role="menu">
         <button class="ctrl-btn active" id="btn-ripples" title="Beat ripples (B)">ripples</button>
+        <!-- Duo sets: per-player spectrum (a = rig side, b = vox) ringed
+             around each performer's skeleton / along each dual-camera panel.
+             The quales keep reacting to the summed mix. -->
+        <button class="ctrl-btn"        id="btn-duo-rings" title="Duo rings — a spectrum ring around each performer: camera 1 / player a shows the rig's audio (cyan), camera 2 / player b shows vox (pink). Needs pose; player b needs vox feed on.">duo rings</button>
+        <button class="ctrl-btn"        id="btn-duo-strips" title="Duo strips — a spectrum strip along each dual-camera panel (player a = rig, player b = vox). Only while dual cam is on.">duo strips</button>
         <button class="ctrl-btn"        id="btn-cursor"  title="Cursor trail (cycle modes)">cursor off</button>
         <button class="ctrl-btn"        id="btn-crawler" title="Crawler — a procedural spider that walks over the active quale, chasing the pointer / your wrist and gripping bright edges — or climbing the logo mark (⇧B)">crawler</button>
         <!-- Logo mark — a layer, not a post pass: it's a live-animated
