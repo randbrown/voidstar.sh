@@ -1465,6 +1465,8 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
       // Every voice preset is voiced for the clarity chain — only Duo turns
       // the master flat, so loading any other preset puts it back.
       if (p) applyConfig({ flat: false, ...p.config });
+      // The page reacts to some presets beyond vox (Duo moves the rig to ch 1).
+      if (p) { try { window.dispatchEvent(new CustomEvent('qualia:vox-preset', { detail: { key: elPreset.value } })); } catch {} }
       // Reset to the placeholder — a preset is a one-shot starting point, and
       // resetting lets the same preset be re-loaded after a tweak.
       elPreset.value = '';

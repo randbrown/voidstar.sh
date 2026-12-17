@@ -2892,6 +2892,10 @@ export function initQualiaPage() {
   const camDualLayout = document.getElementById('cam-dual-layout');
   const camDualSwap   = document.getElementById('btn-cam-dual-swap');
   const camDualPose   = document.getElementById('btn-cam-dual-pose');
+  const camDualPipRow = document.getElementById('cam-dual-pip-row');
+  const camDualPip    = document.getElementById('cam-dual-pip-corner');
+  const camDualRot1   = document.getElementById('btn-cam-dual-rot1');
+  const camDualRot2   = document.getElementById('btn-cam-dual-rot2');
   const dualCam = createDualCam({ pose, videoEl, onChange: paintDualCam });
   let dualCamCount = 0;   // videoinputs seen at the last probe
   let dualCamPending = false;
@@ -2911,6 +2915,10 @@ export function initQualiaPage() {
     if (camDualLayout) camDualLayout.value = st.layout;
     if (camDualSwap) { camDualSwap.classList.toggle('active', st.swap); camDualSwap.textContent = st.swap ? 'on' : 'off'; }
     if (camDualPose) { camDualPose.classList.toggle('active', st.pose2); camDualPose.textContent = st.pose2 ? 'on' : 'off'; }
+    if (camDualPipRow) camDualPipRow.style.display = st.layout === 'pip' ? '' : 'none';
+    if (camDualPip) camDualPip.value = st.pipCorner;
+    if (camDualRot1) { camDualRot1.textContent = `cam 1 ${st.rot1}°`; camDualRot1.classList.toggle('active', st.rot1 !== 0); }
+    if (camDualRot2) { camDualRot2.textContent = `cam 2 ${st.rot2}°`; camDualRot2.classList.toggle('active', st.rot2 !== 0); }
     if (st.error) setDualNote(st.error);
     else if (!st.active && dualCamCount > 0 && dualCamCount < 2) setDualNote('needs a second camera (USB webcam / Continuity Camera)');
     else setDualNote('');
@@ -2970,6 +2978,12 @@ export function initQualiaPage() {
     dualCam.setLayout(camDualLayout.value);
     echo.log(`qualia.cam.dualLayout('${camDualLayout.value}')`);
   });
+  camDualPip?.addEventListener('change', () => {
+    const c = dualCam.setPipCorner(camDualPip.value);
+    echo.log(`qualia.cam.dualPip('${c}')`);
+  });
+  camDualRot1?.addEventListener('click', () => echo.log(`qualia.cam.dualRotate(1, ${dualCam.cycleRotation(0)})`));
+  camDualRot2?.addEventListener('click', () => echo.log(`qualia.cam.dualRotate(2, ${dualCam.cycleRotation(1)})`));
   camDualSwap?.addEventListener('click', () => {
     const on = dualCam.setSwap(!dualCam.getState().swap);
     echo.log(`qualia.cam.dualSwap(${on})`);
@@ -7583,6 +7597,17 @@ export function initQualiaPage() {
   // *reads* the clock — it doesn't drive Strudel transport — so the existing
   // seqSyncStrudel adapter is reused as-is.
   const looper = createLooper({ audio, syncStrudel: seqSyncStrudel });
+  // Duo vox preset takes interface input 2 — the rig must then hear input 1
+  // only. Its default 'mono' sums L+R, which would pull player 2 through the
+  // pedalboard (doubled on the speakers, and into player a's duo ring).
+  window.addEventListener('qualia:vox-preset', (e) => {
+    if (e.detail?.key !== 'duo') return;
+    const ch = looper.getConfig?.()?.channels;
+    if (ch === 'mono' || ch === 'stereo') {
+      looper.setConfig({ channels: 'left' });
+      echo.log(`qualia.rig.channels('left')   // duo: rig = input 1, vox = input 2`);
+    }
+  });
 
   // ── Pitch → modulation channels (audio.pitch / audio.pitchClass) ──────────
   // Detect the clean guitar/steel pitch off the rig tuner and expose it as
@@ -9933,6 +9958,8 @@ export function initQualiaPage() {
       getCamDualLayout: () => dualCam.getLayout(),
       setCamDualLayout: (v) => { const l = dualCam.setLayout(String(v)); return l; },
       getCamDualState: () => dualCam.getState(),
+      setCamDualPip: (c) => dualCam.setPipCorner(String(c)),
+      setCamDualRotate: (cam, deg) => dualCam.setRotation((+cam === 2) ? 1 : 0, +deg),
       getActiveCam: () => {
         const id = pose.getActiveDeviceId?.() || null;
         return id ? { id, label: pose.getActiveLabel?.() || '' } : null;

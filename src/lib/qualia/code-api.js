@@ -523,6 +523,14 @@ export function installCodeApi(deps) {
       dual: gsBool(() => page.getCamDual(), (on) => { safe(() => page.setCamDual(on)); }),
       /** Dual layout: 'side' | 'stack' | 'pip' | 'blend'. */
       dualLayout: gs(() => page.getCamDualLayout(), (v) => page.setCamDualLayout(v)),
+      /** PiP inset corner as seen on screen: 'br' | 'bl' | 'tr' | 'tl'. */
+      dualPip: gs(() => page.getCamDualState().pipCorner, (v) => page.setCamDualPip(v)),
+      /** Rotate one camera inside its panel: dualRotate(2, 90). dualRotate(n) reads. */
+      dualRotate: (cam, deg) => {
+        const st = page.getCamDualState();
+        if (deg === undefined) return +cam === 2 ? st.rot2 : st.rot1;
+        return page.setCamDualRotate(cam, deg);
+      },
       /** Hardware camera zoom where supported; zoom() reads caps' value. */
       zoom: (v) => {
         if (isPattern(v)) return knobLane(v, (x) => pose.setZoom(+x));

@@ -4017,6 +4017,22 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
             <option value="blend">blend</option>
           </select>
         </div>
+        <div class="qp-row" data-qp="cam-dual-pip-corner" id="cam-dual-pip-row" title="Which screen corner the picture-in-picture inset sits in (as you see it, mirror included).">
+          <label>pip corner</label>
+          <select class="qp-select" id="cam-dual-pip-corner">
+            <option value="br" selected>bottom right</option>
+            <option value="bl">bottom left</option>
+            <option value="tr">top right</option>
+            <option value="tl">top left</option>
+          </select>
+        </div>
+        <div class="qp-row" data-qp="cam-dual-rot" title="Rotate each camera's feed inside its own panel (a camera mounted sideways or upside-down). The top-bar rotate still turns the whole frame.">
+          <label>rotate</label>
+          <span style="display:flex; gap:0.3rem">
+            <button class="qp-toggle" id="btn-cam-dual-rot1" title="Rotate camera 1 by 90°">cam 1 0°</button>
+            <button class="qp-toggle" id="btn-cam-dual-rot2" title="Rotate camera 2 by 90°">cam 2 0°</button>
+          </span>
+        </div>
         <div class="qp-row" data-qp="cam-dual-swap" title="Swap which camera is left/top (or which is the inset).">
           <label>swap</label>
           <button class="qp-toggle" id="btn-cam-dual-swap">off</button>

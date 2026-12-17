@@ -241,7 +241,9 @@ Two cameras on one qualia screen, pose tracked on each:
   draws them (side by side / stacked / picture-in-picture / blend, *swap* trades places) and its
   `captureStream(30)` is handed to `pose.startCamera({ stream, … })`. So `#video`, the camera /
   detector quales, the object detector, split screen and recording all see one frame with both
-  performers — no consumer changed. Mirror/rotation apply to the composite (stored under the
+  performers — no consumer changed. Per-camera **rotate** (cam 1 / cam 2, 90° steps, drawn and
+  landmark-mapped inside the panel) and the **PiP corner** (as seen on screen, mirror-aware) live
+  in the camera card (`qualia.cam.dualRotate(2, 90)`, `qualia.cam.dualPip('tl')`). Mirror/rotation apply to the composite (stored under the
   pseudo-device `dual`).
 - **Pose per raw feed.** The page's pose instance detects on camera 1's raw feed (`detectOn`), a
   second `createPose()` (own worker) on camera 2's — full resolution, so a PiP inset or a blend
@@ -279,7 +281,8 @@ Typical 2-in interface routing: rig input = *ch 1*; vox → preset **Duo · play
 (input channel *right* = input 2, raw vox 1.0, output 1.0, gate 0, vocoder + harmonizer off, feed
 on, master **flat** — the vox `flat` switch parks the clarity chain's rumble cut / mud dip /
 presence / de-ess / compressor at neutral, leaving only the −1.5 dBFS clip limiter; any other
-preset turns flat back off); audio mode *mix*.
+preset turns flat back off); audio mode *mix*. Loading Duo also moves a *mono*/*stereo* rig input
+to *ch 1* — mono sums both inputs, which pulls player 2 through the pedalboard and into ring a.
 
 ## Entanglement — the audience mesh
 

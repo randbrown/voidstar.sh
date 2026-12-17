@@ -24,9 +24,12 @@
 // and reported as a clear "this device can't" instead of a broken preview.
 
 import { createPose } from './pose.js';
+import { getMirror } from './video.js';
 
 export const DUAL_LAYOUTS = ['side', 'stack', 'pip', 'blend'];
 export const DUAL_LAYOUT_LABELS = { side: 'side by side', stack: 'stacked', pip: 'picture-in-picture', blend: 'blend' };
+export const PIP_CORNERS = ['br', 'bl', 'tr', 'tl'];
+const ROTATIONS = [0, 90, 180, 270];
 
 const PREFS_KEY = 'voidstar.qualia.dualCam';
 const OUT_W = 1280, OUT_H = 720;   // composite size — 720p keeps the GPU blit + capture cheap
@@ -39,7 +42,7 @@ export class DualCamUnsupportedError extends Error {
 }
 
 function loadPrefs() {
-  const d = { on: false, layout: 'side', swap: false, pose2: true, cam2: null };
+  const d = { on: false, layout: 'side', swap: false, pose2: true, cam2: null, rot1: 0, rot2: 0, pipCorner: 'br' };
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY)) || {};
     return {
@@ -48,6 +51,9 @@ function loadPrefs() {
       swap: !!p.swap,
       pose2: p.pose2 !== false,
       cam2: typeof p.cam2 === 'string' ? p.cam2 : null,
+      rot1: ROTATIONS.includes(p.rot1) ? p.rot1 : 0,
+      rot2: ROTATIONS.includes(p.rot2) ? p.rot2 : 0,
+      pipCorner: PIP_CORNERS.includes(p.pipCorner) ? p.pipCorner : 'br',
     };
   } catch { return d; }
 }
@@ -82,14 +88,20 @@ function waitForFrames(v, ms = 4000) {
 }
 
 /** Rect (normalized 0..1 of the composite) each camera occupies. */
-function layoutRects(layout, swap) {
+/** pipCorner names the corner AS SEEN ON SCREEN — with the (global) mirror
+ *  on, the composite is flipped, so the inset goes to the opposite x side. */
+function layoutRects(layout, swap, pipCorner = 'br') {
   let a, b;
   switch (layout) {
     case 'stack': a = { x: 0, y: 0, w: 1, h: 0.5 }; b = { x: 0, y: 0.5, w: 1, h: 0.5 }; break;
     case 'pip': {
       const w = PIP_FRAC, h = PIP_FRAC;   // same aspect as the frame (16:9 inset)
+      const my = PIP_MARGIN * (OUT_W / OUT_H);   // same margin in px on both axes
+      let right = pipCorner[1] !== 'l';
+      if (getMirror()) right = !right;
+      const bottom = pipCorner[0] !== 't';
       a = { x: 0, y: 0, w: 1, h: 1 };
-      b = { x: 1 - w - PIP_MARGIN, y: 1 - h - PIP_MARGIN * (OUT_W / OUT_H), w, h };
+      b = { x: right ? 1 - w - PIP_MARGIN : PIP_MARGIN, y: bottom ? 1 - h - my : my, w, h };
       break;
     }
     case 'blend': a = { x: 0, y: 0, w: 1, h: 1 }; b = { x: 0, y: 0, w: 1, h: 1 }; break;
@@ -128,9 +140,12 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   // Where each camera sits in the composite frame (normalized), published on
   // the pose frame so overlays can frame each performer's panel. null = off.
   function publishRects() {
-    pose.frame.camRects = active ? layoutRects(prefs.layout, prefs.swap) : null;
+    pose.frame.camRects = active ? rects() : null;
     pose.frame.camLayout = active ? prefs.layout : null;
   }
+
+  function rects() { return layoutRects(prefs.layout, prefs.swap, prefs.pipCorner); }
+  function rotOf(idx) { return idx === 0 ? prefs.rot1 : prefs.rot2; }
 
   function savePrefs() {
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
@@ -142,6 +157,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
     return {
       active, busy, error: lastError,
       layout: prefs.layout, swap: prefs.swap, pose2: prefs.pose2,
+      rot1: prefs.rot1, rot2: prefs.rot2, pipCorner: prefs.pipCorner,
       wanted: prefs.on, cam2: deviceB || prefs.cam2,
       labelA: streamA?.getVideoTracks()[0]?.label || '',
       labelB: streamB?.getVideoTracks()[0]?.label || '',
@@ -149,33 +165,43 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   }
 
   // ── Compositor ──────────────────────────────────────────────────────────
-  function drawFeed(v, r, alpha = 1, op = 'source-over') {
-    const vw = v.videoWidth, vh = v.videoHeight;
-    if (!vw || !vh || v.readyState < 2) return;
-    const f = coverFit(vw, vh, r);
+  // Cover-fit of a feed rotated by `rot` (clockwise, like the preview's
+  // rotation) into rect r. 90/270 swap the feed's effective width/height.
+  function feedFit(v, r, rot) {
+    const vw = v?.videoWidth || 16, vh = v?.videoHeight || 9;
+    const side = rot === 90 || rot === 270;
+    const f = coverFit(side ? vh : vw, side ? vw : vh, r);
+    return { ...f, vw, vh, th: (rot * Math.PI) / 180 };
+  }
+  function drawFeed(v, r, rot, alpha = 1, op = 'source-over') {
+    if (!v.videoWidth || !v.videoHeight || v.readyState < 2) return;
+    const f = feedFit(v, r, rot);
     ctx.save();
     ctx.beginPath();
     ctx.rect(r.x * OUT_W, r.y * OUT_H, f.dw, f.dh);
     ctx.clip();
     ctx.globalAlpha = alpha;
     ctx.globalCompositeOperation = op;
-    ctx.drawImage(v, f.cx - vw * f.s / 2, f.cy - vh * f.s / 2, vw * f.s, vh * f.s);
+    ctx.translate(f.cx, f.cy);
+    if (rot) ctx.rotate(f.th);
+    ctx.drawImage(v, -f.vw * f.s / 2, -f.vh * f.s / 2, f.vw * f.s, f.vh * f.s);
     ctx.restore();
   }
   function drawComposite() {
-    const [ra, rb] = layoutRects(prefs.layout, prefs.swap);
+    const [ra, rb] = rects();
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, OUT_W, OUT_H);
     if (prefs.layout === 'blend') {
-      drawFeed(vA, ra);
-      drawFeed(vB, rb, 1, 'screen');   // additive-ish: two dark stages read as one
+      drawFeed(vA, ra, prefs.rot1);
+      drawFeed(vB, rb, prefs.rot2, 1, 'screen');   // additive-ish: two dark stages read as one
       return;
     }
     // PiP: big feed first, inset on top (rect order already handles swap).
     const big = ra.w * ra.h >= rb.w * rb.h;
-    const [first, firstR, second, secondR] = big ? [vA, ra, vB, rb] : [vB, rb, vA, ra];
-    drawFeed(first, firstR);
-    drawFeed(second, secondR);
+    const [first, firstR, firstRot, second, secondR, secondRot] = big
+      ? [vA, ra, prefs.rot1, vB, rb, prefs.rot2] : [vB, rb, prefs.rot2, vA, ra, prefs.rot1];
+    drawFeed(first, firstR, firstRot);
+    drawFeed(second, secondR, secondRot);
     if (prefs.layout === 'pip') {
       const r = big ? rb : ra;
       ctx.strokeStyle = 'rgba(255,255,255,0.35)';
@@ -193,18 +219,33 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
     raf = requestAnimationFrame(loop);
     if (t - lastDraw < 1000 / OUT_FPS - 2) return;
     lastDraw = t;
+    // The PiP corner is on-screen, so a mirror toggle moves the inset.
+    const m = getMirror();
+    if (m !== lastMirror) { lastMirror = m; publishRects(); }
+    refreshFits();
     drawComposite();
   }
+  let lastMirror = null;
 
   // Raw-feed landmark → composite coords, for camera index 0 / 1. Uses the
   // same cover-fit the compositor draws, so skeletons sit on the bodies.
+  // Fits are refreshed once per composited frame (loop) so the per-landmark
+  // map below is just arithmetic.
+  const fits = [null, null];
+  function refreshFits() {
+    const [ra, rb] = rects();
+    fits[0] = feedFit(vA, ra, prefs.rot1);
+    fits[1] = feedFit(vB, rb, prefs.rot2);
+  }
   function mapperFor(idx) {
     return (x, y) => {
-      const v = idx === 0 ? vA : vB;
-      const r = layoutRects(prefs.layout, prefs.swap)[idx];
-      const vw = v?.videoWidth || 16, vh = v?.videoHeight || 9;
-      const f = coverFit(vw, vh, r);
-      return [(f.cx + (x - 0.5) * vw * f.s) / OUT_W, (f.cy + (y - 0.5) * vh * f.s) / OUT_H];
+      if (!fits[idx]) refreshFits();
+      const f = fits[idx];
+      // Raw-frame offset from centre, rotated like the drawn feed (canvas
+      // rotate(θ): (dx,dy) → (dx·cos − dy·sin, dx·sin + dy·cos)).
+      const dx = (x - 0.5) * f.vw * f.s, dy = (y - 0.5) * f.vh * f.s;
+      const c = Math.cos(f.th), sn = Math.sin(f.th);
+      return [(f.cx + dx * c - dy * sn) / OUT_W, (f.cy + dx * sn + dy * c) / OUT_H];
     };
   }
 
@@ -242,6 +283,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
 
   function teardown() {
     active = false;
+    fits[0] = fits[1] = null;
     publishRects();
     cancelAnimationFrame(raf); raf = 0;
     if (poseB) {
@@ -422,6 +464,26 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
     emit();
     return prefs.layout;
   }
+  /** Rotate one camera's feed inside its panel (idx 0 = cam 1, 1 = cam 2).
+   *  The preview's own rotate still turns the whole composite. */
+  function setRotation(idx, deg) {
+    const d = ((Math.round(deg / 90) * 90) % 360 + 360) % 360;
+    if (idx === 0) prefs.rot1 = d; else prefs.rot2 = d;
+    refreshFits();
+    savePrefs();
+    emit();
+    return d;
+  }
+  function cycleRotation(idx) { return setRotation(idx, rotOf(idx) + 90); }
+  function setPipCorner(c) {
+    if (!PIP_CORNERS.includes(c)) return prefs.pipCorner;
+    prefs.pipCorner = c;
+    publishRects();
+    refreshFits();
+    savePrefs();
+    emit();
+    return prefs.pipCorner;
+  }
   function setSwap(on) {
     prefs.swap = !!on;
     publishRects();
@@ -432,7 +494,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
 
   return {
     enable, disable, probe, listCams,
-    setLayout, setSwap, setPose2,
+    setLayout, setSwap, setPose2, setRotation, cycleRotation, setPipCorner,
     getState,
     isActive: () => active,
     isWanted: () => prefs.on,
