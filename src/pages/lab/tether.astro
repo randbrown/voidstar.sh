@@ -178,7 +178,10 @@ import '../../styles/themes.css';
     .sp-pad:disabled { opacity: .35; cursor: default; }
 
     /* ── Sliders — fat tracks, glowing thumbs, live value chip ── */
-    .sp-slider { display: flex; flex-direction: column; gap: .3rem; margin-bottom: .95rem; }
+    /* Sliders hug the left ~58% so the right side stays a clear scroll lane
+       for the thumb: swiping the page there can't grab a fader by accident. */
+    .sp-slider { display: flex; flex-direction: column; gap: .3rem; margin-bottom: .95rem;
+      width: 58%; min-width: 11rem; margin-right: auto; }
     .sp-slider .sp-slabel { display: flex; justify-content: space-between; align-items: baseline;
       font-size: .92rem; color: #cfcaf0; letter-spacing: .03em; }
     .sp-sval { color: var(--cyan); font-variant-numeric: tabular-nums; font-weight: 650;
