@@ -3,7 +3,7 @@
 //   node scripts/check-qualia-looper-strudel.mjs
 
 import {
-  unpattern, normalizeDecl, mergeDecl, planActions, stateLabel, countInNumber, risingCrossing,
+  unpattern, normalizeDecl, rowRef, isTrackName, mergeDecl, planActions, stateLabel, countInNumber, risingCrossing,
   soundName, tapeOffset, followPeak, scopeZoom, scopeBand,
   matchCrossing, scopeRect, normalizePlace, SCOPE_PLACES,
 } from '../src/lib/qualia/looper-strudel.js';
@@ -24,6 +24,14 @@ section('unpattern');
 check('plain values pass through', unpattern('a') === 'a' && unpattern(4) === 4 && unpattern(undefined) === undefined);
 check('a Pattern yields its first value', unpattern(pat('verse')) === 'verse');
 check('a throwing Pattern yields undefined', unpattern({ queryArc: () => { throw new Error('x'); } }) === undefined);
+
+section('rowRef / isTrackName');
+check('row numbers: 2, "2", a mini-notated "2"', rowRef(2) === '2' && rowRef('2') === '2' && rowRef(' 12 ') === '12' && rowRef(pat(3)) === '3');
+check('not rows: 0, negatives, fractions, words, empty', rowRef(0) === null && rowRef(-1) === null && rowRef(1.5) === null
+  && rowRef('a') === null && rowRef('2a') === null && rowRef('') === null && rowRef(undefined) === null && rowRef('0') === null);
+check('leading zeros normalise', rowRef('02') === '2');
+check('names are words not starting with a digit', isTrackName('riff') && isTrackName('pad_2') && !isTrackName('2') && !isTrackName('') && !isTrackName(2));
+check("track('2') error points at tape(2) / looper.name", /tape\(2\)/.test(normalizeDecl('2', 4).error || '') && /looper\.name\(2/.test(normalizeDecl(2).error || ''));
 
 section('normalizeDecl');
 const d = normalizeDecl('a', 4);

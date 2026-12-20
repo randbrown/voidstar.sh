@@ -32,7 +32,10 @@
 // effects: tape('a', 4).chop(8).rev().room(.5).delay(.3). Every named take is
 // registered as the sound `loop_<name>` (s("loop_a") works too); tape() is
 // s("loop_a").loopAt(cycles), shifted so each pass starts on the cycles the
-// take was recorded on. A take declared by tape() alone is silent in the rig;
+// take was recorded on. Takes with no name (grabbed / recorded in the panel)
+// are reached by panel row: tape(2), s("loop_2") — a reference that never
+// records or touches the row's rig voice; qualia.looper.name(2, 'riff') gives
+// one a name. A take declared by tape() alone is silent in the rig;
 // declared by both, both play. Switching a take between the two engines
 // happens on its next loop boundary (looper.code.handover / playAtBoundary),
 // and a take captured for tape() is bridged by the rig voice until that
@@ -71,6 +74,20 @@ export function unpattern(v) {
 }
 
 const NAME_RE = /^[A-Za-z_][\w-]{0,23}$/;
+/** Is this a valid track name ('a', 'verse', 'pad_2' — not starting with a digit)? */
+export const isTrackName = (v) => typeof v === 'string' && NAME_RE.test(v);
+
+/**
+ * A rig-panel row reference — tape(2), tape('2'), tape("2") — as its digit
+ * string ('2'), else null. Row numbers are how takes that have no name
+ * (grabbed or recorded in the panel) are reached from code.
+ */
+export function rowRef(v) {
+  v = unpattern(v);
+  if (typeof v === 'number') return Number.isInteger(v) && v >= 1 && v <= 999 ? String(v) : null;
+  if (typeof v === 'string' && /^\s*\d{1,3}\s*$/.test(v)) { const n = +v; return n >= 1 ? String(n) : null; }
+  return null;
+}
 const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
 
 /**
@@ -85,7 +102,8 @@ export function normalizeDecl(name, cycles, opts) {
   name = unpattern(name);
   cycles = unpattern(cycles);
   if (typeof name !== 'string' || !NAME_RE.test(name.trim())) {
-    return { error: `track(): the name must be a word like 'a' or 'verse' (letters, digits, _ or -, not starting with a digit) — got ${JSON.stringify(name)}` };
+    const row = rowRef(name) ? ` (a rig-panel row number: play it with tape(${rowRef(name)}), or name it with qualia.looper.name(${rowRef(name)}, 'riff'))` : '';
+    return { error: `track(): the name must be a word like 'a' or 'verse' (letters, digits, _ or -, not starting with a digit) — got ${JSON.stringify(name)}${row}` };
   }
   name = name.trim();
   const o = (opts && typeof opts === 'object') ? opts : {};
@@ -348,9 +366,9 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
   // smp: what's registered. gates: for a tape()d name, the cycle before which
   // its sample must not start a pass — Infinity while its take is still being
   // recorded, then the boundary the bridging rig voice stops on.
-  const smp = new Map();         // name → { key, url, sound, ready, loaded }
+  const smp = new Map();         // name or row ('2') → { key, url, sound, ready, loaded }
   const gates = new Map();       // name → cycle
-  const wanted = new Set();      // names tape() has asked for this session (worth pre-decoding)
+  const wanted = new Set();      // names / rows tape() has asked for this session (worth pre-decoding)
   let syncQueued = false;
 
   function preload(entry) {
@@ -361,35 +379,56 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
     // for a loop would mean a whole pass of silence.
     return Promise.resolve(g.loadBuffer(entry.url, g.getAudioContext(), entry.sound, 0)).catch(() => {});
   }
+  // Every take is a sound: a named one as loop_<name>, and every one as
+  // loop_<row> (its 1-based rig-panel row), so grabbed / panel takes are
+  // reachable too. A named take's two sounds share one WAV; a row whose take
+  // changes (a delete renumbers the rows) re-points at the new take's WAV.
   function syncSamples() {
     syncQueued = false;
     if (typeof g.samples !== 'function') return;
-    const live = new Set();
+    const live = new Map();          // ref (name or row) → takeKey
     for (const t of code.list()) {
-      if (!t.name || !t.hasTake) continue;
-      live.add(t.name);
-      const cur = smp.get(t.name);
-      if (cur && cur.key === t.takeKey) continue;
-      const take = code.exportTake(t.name);
-      if (!take) continue;
-      let url;
-      try { url = URL.createObjectURL(new Blob([encodeWav(take.channels, take.sampleRate)], { type: 'audio/wav' })); }
-      catch (e) { console.warn(`[qualia] could not register take "${t.name}" as a sound:`, e); continue; }
-      const entry = { key: take.key, url, sound: soundName(t.name), ready: false, loaded: false };
-      smp.set(t.name, entry);
-      if (cur) setTimeout(() => { try { URL.revokeObjectURL(cur.url); } catch {} }, 15000);   // a load in flight has its bytes by then
-      Promise.resolve(g.samples({ [entry.sound]: [url] }))
-        .then(() => (wanted.has(t.name) ? preload(entry) : null))
-        .catch((e) => console.warn(`[qualia] could not register take "${t.name}" as a sound:`, e))
-        .finally(() => { entry.ready = true; });
+      if (!t.hasTake) continue;
+      if (t.name) live.set(t.name, t.takeKey);
+      live.set(String(t.index), t.takeKey);
     }
-    for (const [name, e] of smp) {
-      if (live.has(name)) continue;
-      smp.delete(name);
-      gates.delete(name);
+    const urlOf = new Map();         // takeKey → a WAV already registered for it
+    for (const e of smp.values()) urlOf.set(e.key, e.url);
+    const fresh = {};                // sound → [url], registered in one samples() call
+    const added = [];
+    for (const [ref, key] of live) {
+      const cur = smp.get(ref);
+      if (cur && cur.key === key) continue;
+      let url = urlOf.get(key);
+      if (!url) {
+        const take = code.exportTake(ref);
+        if (!take) continue;
+        try { url = URL.createObjectURL(new Blob([encodeWav(take.channels, take.sampleRate)], { type: 'audio/wav' })); }
+        catch (e) { console.warn(`[qualia] could not register take "${ref}" as a sound:`, e); continue; }
+        urlOf.set(key, url);
+      }
+      const entry = { key, url, sound: soundName(ref), ready: false, loaded: false };
+      smp.set(ref, entry);
+      fresh[entry.sound] = [url];
+      added.push([ref, entry]);
+    }
+    for (const [ref, e] of smp) {
+      if (live.has(ref)) continue;
+      smp.delete(ref);
+      gates.delete(ref);
       try { g.soundMap?.setKey?.(e.sound, undefined); } catch {}
-      setTimeout(() => { try { URL.revokeObjectURL(e.url); } catch {} }, 15000);
     }
+    // WAVs nothing points at any more (a re-take, a delete). A load in
+    // flight has its bytes well within the grace period.
+    const used = new Set([...smp.values()].map((e) => e.url));
+    for (const url of new Set(urlOf.values())) {
+      if (!used.has(url)) setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 15000);
+    }
+    if (!added.length) return;
+    Promise.resolve(g.samples(fresh))
+      .then(() => { for (const [ref, e] of added) if (wanted.has(ref)) preload(e); })
+      .catch((e) => console.warn('[qualia] could not register looper takes as sounds:', e))
+      .finally(() => { for (const [, e] of added) e.ready = true; });
   }
   function queueSync() {
     if (syncQueued) return;
@@ -557,6 +596,8 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
   // on, built at query time: the take (and so its length and anchor) can
   // arrive, or be re-recorded, long after the pattern was evaluated.
   defineFn('tape', (name, cycles, opts) => {
+    const row = rowRef(name);
+    if (row) return tapeRow(row);
     const d = normalizeDecl(name, cycles, opts);
     if (d.error) { console.warn(`[qualia] ${d.error.replace(/^track\(/, 'tape(')}`); return g.silence; }
     pending.set(d.name, mergeDecl(pending.get(d.name), d, 'tape'));
@@ -591,6 +632,33 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
       return haps;
     });
   });
+  // tape(2) — the take on rig-panel row 2 (grabbed, or recorded in the panel)
+  // as a sample. A reference, not a declaration: it never records, and it
+  // leaves the row's rig voice alone (panel takes are the performer's), so
+  // mute the row in the panel to hear only the tape — or name it
+  // (qualia.looper.name(2, 'riff')) and use tape('riff'), which hands over
+  // from the rig voice like any declared take. Length and phase come from
+  // the take; rows renumber when one above is deleted.
+  function tapeRow(row) {
+    wanted.add(row);
+    const have = smp.get(row);
+    if (have && have.ready) preload(have);
+    let inner = null, innerKey = '';
+    return named(row, (state) => {
+      const e = smp.get(row);
+      if (!e || !e.ready) return [];
+      const t = code.info(row);
+      if (!t || !t.hasTake || !(t.cycles > 0)) return [];
+      const off = tapeOffset(t.anchorCycle, t.cycles);
+      const key = `${e.sound}:${t.cycles}:${off}`;
+      if (key !== innerKey) {
+        innerKey = key;
+        inner = g.s(e.sound).loopAt(t.cycles);
+        if (off) inner = inner.late(off);
+      }
+      return inner.query(state);
+    });
+  }
   // Is Strudel (rather than the rig voice) playing this take right now?
   function tapeLive(name, pos) {
     const d = committed.get(name);
@@ -949,6 +1017,36 @@ export function installLooperBindings({ g, looper, defineFn, defineWidget }) {
         if (code.clear(t.name)) gone.push(t.name);
       }
       return gone;
+    },
+    /** Name a track by row (qualia.looper.name(2, 'riff')) so its take is
+     *  tape('riff') / s("loop_riff") / track('riff'); null or '' removes the
+     *  name (the take stays, as an ordinary panel track). → true on success. */
+    name: (ref, name) => {
+      const row = rowRef(ref);
+      const target = row || unpattern(ref);
+      name = unpattern(name);
+      if (typeof name === 'string') name = name.trim();
+      if (name === null || name === undefined || name === '') {
+        const t = code.info(target);
+        if (!t) { console.warn(`[qualia] looper.name(): no track ${JSON.stringify(ref)}`); return false; }
+        if (t.name && committed.has(t.name)) console.warn(`[qualia] looper.name(): '${t.name}' is still declared by the code — the next evaluate will record a new take under that name`);
+        code.setMode(target, { rig: true, gain: 1, mute: false });   // back to an ordinary rig track
+        return !!code.rename(target, null);
+      }
+      if (!isTrackName(name)) {
+        console.warn(`[qualia] looper.name(): the name must be a word like 'riff' (letters, digits, _ or -, not starting with a digit) — got ${JSON.stringify(name)}`);
+        return false;
+      }
+      const t = code.info(target);
+      if (!t) { console.warn(`[qualia] looper.name(): no track ${JSON.stringify(ref)}`); return false; }
+      const owner = code.info(name);
+      if (owner && owner.name === name && owner.index !== t.index) {
+        console.warn(`[qualia] looper.name(): track ${owner.index} is already called '${name}'`);
+        return false;
+      }
+      const ok = !!code.rename(target, name);
+      if (!ok) console.warn(`[qualia] looper.name(): couldn't name track ${t.index} (is it being recorded?)`);
+      return ok;
     },
     /** Imperative capture (qualia.looper.capture): same queue as track(). */
     capture: (name, cycles, opts) => {

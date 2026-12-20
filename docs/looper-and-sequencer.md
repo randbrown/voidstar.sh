@@ -184,8 +184,14 @@ built:
   stops a loop. Strudel's own `[eval] code updated` log is **not** used for this — its logger drops
   a message identical to the previous one within 1 s, so a quick double Ctrl-Enter would lose the
   second evaluate.
-- **Takes as Strudel sounds (`tape()`).** `looper-strudel.js` registers every named take as the
-  sound `loop_<name>`: `looper.code.exportTake` hands over the loop region (the nudge-adjusted
+- **Takes as Strudel sounds (`tape()`).** `looper-strudel.js` registers every take as the
+  sound `loop_<row>` (its 1-based panel row, so grabbed / panel takes are reachable) and every
+  named take also as `loop_<name>` — the two share one WAV blob, and a row whose take changes (a
+  delete renumbers rows) re-points at the new take's WAV. `tape(2)` is a row *reference*: no
+  declaration, no capture, no hand-over — the row's rig voice keeps playing.
+  `qualia.looper.name(row, name)` (`looper.code.rename`) sets `track.code` on an existing take,
+  with `codeSig = "<length>:0"` so a matching `track(name, length)` doesn't re-record. Per take:
+  `looper.code.exportTake` hands over the loop region (the nudge-adjusted
   window, as views), it's encoded to a 32-bit-float WAV (`wav.js`, ~8 ms for 16 s of stereo) behind
   a blob URL, and passed to Strudel's `samples()`. `looper.code.onChange` re-syncs on a new take,
   a delete, a restore, a length or nudge change; a deleted take's sound is removed from `soundMap`.

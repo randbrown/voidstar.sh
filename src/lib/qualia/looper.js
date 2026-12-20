@@ -1251,6 +1251,31 @@ export function createLooper({ audio, syncStrudel } = {}) {
     return { key: takeKey(t), channels, sampleRate: t.sampleRate || t.buffer.sampleRate };
   }
 
+  // Give a track a code name (or take it away with null / ''), so a take
+  // grabbed or recorded in the panel can be played as tape('riff') /
+  // s("loop_riff") and declared by track('riff'). The take counts as
+  // captured for its current length, so track('riff', <that length>) plays
+  // it instead of re-recording. Names are validated by the caller
+  // (looper-strudel.js). → true when the track now carries that name.
+  function codeRename(ref, name) {
+    const t = trackByRef(ref);
+    if (!t) return false;
+    if (_capture && _capture.trackId === t.id) return false;   // mid-capture: the name is the capture's
+    if (name) {
+      const other = codeTrack(name);
+      if (other && other !== t) return false;
+      if (t.code !== name) t.codeSig = t.buffer ? `${t.length || t.grid}:0` : null;
+      t.code = name;
+    } else {
+      t.code = null;
+      t.codeSig = null;
+    }
+    if (t.buffer) persistSoon(t.id);
+    renderTracks();
+    notifyCode();
+    return true;
+  }
+
   function codeClear(ref) {
     const t = trackByRef(ref);
     if (!t) return false;
@@ -5884,6 +5909,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       play: codePlay,
       release: codeRelease,
       clear: codeClear,
+      rename: codeRename,
       handover: codeHandover,
       playAtBoundary: codePlayAtBoundary,
       setMode: codeSetMode,
