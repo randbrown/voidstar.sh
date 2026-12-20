@@ -327,6 +327,24 @@ s("loop_a").slice(8, "0 3 2 5 4 1 6 7").loopAt(4)          // the same take as a
 - **Same declaration rules as `track()`** — no take → count in, record
   `cycles`, never re-record on re-evaluate, `{ take: 2 }` to redo. `tape('a')`
   plays an existing take.
+- **Grabbed and panel takes (no name): use the row number.** `tape(2)` plays
+  the take on rig-panel row 2 — the `1` `2` `3` beside each rig row — and
+  every take is also the sound **`loop_<row>`**, so `s("loop_2")` works too.
+  A row reference only *plays*: it never records, and it leaves that row's
+  rig loop running (panel takes are yours, not the code's), so mute the row
+  in the panel to hear only the processed tape. Rows renumber when a track
+  above is deleted. For a stable handle, name the take:
+  `qualia.looper.name(2, 'riff')` → `tape('riff')`, `s("loop_riff")`,
+  `track('riff')`, with the rig voice handing over like any declared take
+  (the row then shows `2·riff`; `name(2, null)` removes the name). A named
+  take counts as captured for its current length, so `tape('riff', 16)` on a
+  16-cycle grab plays it rather than re-recording — and, like any named
+  track, `qualia.looper.prune()` deletes it once the code stops declaring it.
+
+  ```js
+  tape(2).chop(8).room(.4)._wave(viz())      // the grab on row 2, through Strudel
+  s("loop_3").slice(8, "0 3 2 5").loopAt(16)  // row 3 as a plain sound
+  ```
 - **Who plays it.** A take declared by `tape()` alone is silent in the rig;
   declared by both `track()` and `tape()`, both play. Every *named* take is
   also registered as the sound **`loop_<name>`**, whether or not `tape()` is
@@ -911,6 +929,9 @@ qualia.looper.tracks()             // every track with a take or a name:
 qualia.looper.capture('pad', 8)    // record a fixed-length take NOW (count-in → 8 cycles
                                    // → loop), replacing one of that name; {snap, lead}.
                                    // The imperative twin of track() — see above
+qualia.looper.name(2, 'riff')      // name a grabbed / panel take (row 2) so code
+                                   // can reach it: tape('riff'), s("loop_riff");
+                                   // name(2, null) removes the name
 qualia.looper.clear('pad')         // delete a track by name (or rig-panel row number)
 qualia.looper.prune()              // delete every named track the code no longer
                                    // declares → the names removed

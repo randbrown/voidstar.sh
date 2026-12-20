@@ -730,6 +730,10 @@ export function installCodeApi(deps) {
        *  outside the declarative track() flow: capture('a', 4, {snap, lead}).
        *  Always records, replacing an existing take of that name. */
       capture: (name, cycles, o) => !!safe(() => _looperBindings?.capture(name, cycles, o), false),
+      /** Name a track (by panel row number, or its current name) so code can
+       *  reach it: name(2, 'riff') → tape('riff'), s("loop_riff"), track('riff').
+       *  name(2, null) removes the name. */
+      name: (ref, name) => !!safe(() => _looperBindings?.name(ref, name), false),
       /** Delete a track by name (or panel row number) — take and all. */
       clear: (ref) => !!safe(() => looper.code.clear(ref), false),
       /** Delete every named track the current code no longer declares (the
