@@ -6,7 +6,7 @@
 // are built in MediaPipe HandLandmarker geometry: 21 normalized landmarks,
 // wrist 0, fingers MCP→PIP→DIP→TIP.
 
-import { isHornsHand, createHornsDetector, hornsAnchor, findHornsHand } from '../src/lib/qualia/horns.js';
+import { isHornsHand, createHornsDetector, hornsAnchor, findHornsHand, hornsThresholds } from '../src/lib/qualia/horns.js';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -95,6 +95,46 @@ section('hornsAnchor / findHornsHand — where the logo pops out');
   const fist = mkHand();
   check('findHornsHand picks the horns hand', findHornsHand([fist, h]) === h);
   check('findHornsHand: none / junk → null', findHornsHand([fist]) === null && findHornsHand(null) === null);
+}
+
+section('sensitivity — strict vs loose gates (anti-phantom)');
+{
+  const strict = hornsThresholds(0), loose = hornsThresholds(1), mid = hornsThresholds(0.5);
+  check('strict bars are higher than loose', strict.index > loose.index && strict.pinky > loose.pinky && strict.curl < loose.curl && strict.minScore > loose.minScore);
+  check('out-of-range / junk sensitivity clamps', hornsThresholds(-3).index === strict.index && hornsThresholds(9).index === loose.index && hornsThresholds('x').index === mid.index);
+  const clean = mkHand({ index: 'ext', pinky: 'ext' });
+  check('a clean horn passes even the strictest gate', isHornsHand(clean, strict));
+  // A sloppy horn: index/pinky only just past the PIP, middle not fully tucked.
+  const sloppy = mkHand({ index: 'ext', pinky: 'ext' });
+  sloppy[8]  = { x: 0.5, y: 0.9 - 0.43, z: 0 };   // index reach 0.32
+  sloppy[20] = { x: 0.5, y: 0.9 - 0.40, z: 0 };   // pinky reach 0.20
+  sloppy[12] = { x: 0.5, y: 0.9 - 0.365, z: 0 };  // middle reach 0.06
+  check('sloppy horn passes loose', isHornsHand(sloppy, loose));
+  check('sloppy horn fails strict', !isHornsHand(sloppy, strict));
+  const lowConf = [[{ score: 0.35 }]], hiConf = [[{ score: 0.95 }]];
+  check('low-confidence hand is skipped at mid sensitivity', findHornsHand([clean], mid, lowConf) === null);
+  check('confident hand passes at mid sensitivity', findHornsHand([clean], mid, hiConf) === clean);
+  check('no handedness = ungated (back-compat)', findHornsHand([clean], mid) === clean);
+  const d = createHornsDetector({ sensitivity: 0.5, holdMs: 250, rearmMs: 600, refractoryMs: 1000, missGraceMs: 300 });
+  d.update([clean], 0, lowConf); d.update([clean], 133, lowConf);
+  check('detector never fires on low-confidence phantoms', d.update([clean], 300, lowConf).fired === false && d.count() === 0);
+  d.update([clean], 400, hiConf); d.update([clean], 533, hiConf);
+  check('…but fires on a confident held horn', d.update([clean], 700, hiConf).fired === true);
+}
+
+section('configure / reset — live retune + pause');
+{
+  const horns = [mkHand({ index: 'ext', pinky: 'ext' })];
+  const d = createHornsDetector({ holdMs: 250, rearmMs: 600, refractoryMs: 1000, missGraceMs: 300 });
+  d.configure({ holdMs: 1000 });
+  d.update(horns, 0); d.update(horns, 500);
+  check('longer holdMs delays the fire', d.update(horns, 800).fired === false);
+  check('…until the new hold lands', d.update(horns, 1000).fired === true);
+  const p = createHornsDetector({ holdMs: 250, rearmMs: 600, refractoryMs: 1000, missGraceMs: 300 });
+  p.update(horns, 0); p.update(horns, 200);
+  p.reset();   // paused mid-hold
+  check('reset drops the hold in progress', p.active() === false && p.update(horns, 300).fired === false);
+  check('a fresh full hold is needed after reset', p.update(horns, 450).fired === false && p.update(horns, 560).fired === true);
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');

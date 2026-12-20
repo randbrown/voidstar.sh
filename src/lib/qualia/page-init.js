@@ -8,7 +8,7 @@ import { initEntangleUI } from './entangle-ui.js';
 import { createAudio }   from './audio.js';
 import { createPose }    from './pose.js';
 import { createDualCam, DUAL_LAYOUT_LABELS } from './dual-cam.js';
-import { createHornsDetector, findHornsHand, hornsAnchor } from './horns.js';
+import { createHornsDetector, findHornsHand, hornsAnchor, DEFAULT_HORNS_SENSITIVITY } from './horns.js';
 import { createOverlay } from './overlay.js';
 import { createCamWalk, CAM_WALK_DEFAULTS } from './cam-walk.js';
 import { createLogoMark, LOGO_MARK_DEFAULTS } from './logo-mark.js';
@@ -329,7 +329,14 @@ export function initQualiaPage() {
   // (0 = no flash).
   // logoAt: 'hand' pops the logo out of the throwing hand and glides it away
   // from the arm; 'mark' flashes it at its usual placement (the old look).
-  const HORNS_DEFAULTS = { sound: 'voidstar', logoMs: 3000, eyesMs: 3000, logoAt: 'hand' };
+  // Trigger gates (anti-phantom): `sensitivity` 0 strict … 1 loose (finger
+  // shape + minimum hand confidence, see horns.js); `holdMs` how long the
+  // horn must be held; `needsBody` ignores hands unless pose is tracking a
+  // person (an empty room can't throw horns). Detection also sleeps while
+  // the page is paused.
+  const HORNS_DEFAULTS = { sound: 'voidstar', logoMs: 3000, eyesMs: 3000, logoAt: 'hand',
+    sensitivity: DEFAULT_HORNS_SENSITIVITY, holdMs: 500, needsBody: true };
+  const HORNS_LIMITS = { sensitivity: [0, 1], holdMs: [0, 3000] };
   // Hard-kick gates (detector far below) — up here so settings can persist it.
   const hardKickConfig = { ...HARD_KICK_DEFAULTS };
   function patchHardKickConfig(c) {
@@ -341,7 +348,20 @@ export function initQualiaPage() {
   }
   let hornsOn = false;
   const hornsConfig = { ...HORNS_DEFAULTS };
-  const hornsDetector = createHornsDetector();
+  const hornsDetector = createHornsDetector({ sensitivity: HORNS_DEFAULTS.sensitivity, holdMs: HORNS_DEFAULTS.holdMs });
+  // Merge a (partial) horns config, clamping the numeric gates, and push the
+  // gates into the detector. Shared by settings restore + qualia.horns.config.
+  function patchHornsConfig(c) {
+    if (!c || typeof c !== 'object') return;
+    for (const [k, v] of Object.entries(c)) {
+      if (k in HORNS_LIMITS) {
+        const n = Number(v), [lo, hi] = HORNS_LIMITS[k];
+        if (Number.isFinite(n)) hornsConfig[k] = Math.min(hi, Math.max(lo, n));
+      } else if (k === 'needsBody') hornsConfig.needsBody = v !== false;
+      else hornsConfig[k] = v;
+    }
+    hornsDetector.configure({ sensitivity: hornsConfig.sensitivity, holdMs: hornsConfig.holdMs });
+  }
   // Nightcall-flash bookkeeping — declared up here because the settings
   // snapshot (which closes over it via nightcallUserOn) can run during
   // early restore, long before the horns wiring below.
@@ -743,7 +763,7 @@ export function initQualiaPage() {
   if (typeof stored.crawlerOn   === 'boolean') overlay.setOption('crawler',  stored.crawlerOn);
   // Horns 🤘 — config first, then the toggle (wired further down with the
   // rest of the pose menu; enabling here just arms pose.setHandsEnabled).
-  if (stored.hornsConfig && typeof stored.hornsConfig === 'object') Object.assign(hornsConfig, stored.hornsConfig);
+  patchHornsConfig(stored.hornsConfig);
   patchHardKickConfig(stored.hardKickConfig);
   hornsOn = stored.hornsOn === true;
   // Glitch modes (per-button mode for ascii / mosh / edge). Migrate any
@@ -4500,7 +4520,7 @@ export function initQualiaPage() {
   // mirror / rotation / pose scale are all accounted for, exactly as the
   // skeleton and finger overlays place them). null → no usable hand.
   function hornsLaunch(hands) {
-    const a = hornsAnchor(findHornsHand(hands));
+    const a = hornsAnchor(findHornsHand(hands, hornsDetector.thresholds()) || findHornsHand(hands));
     if (!a) return null;
     const st = getStageRect();
     const pf = core.field?.pose || {};
@@ -4559,9 +4579,17 @@ export function initQualiaPage() {
     }
     try { window.dispatchEvent(new CustomEvent('qualia:horns', { detail: { count: hornsDetector.count() } })); } catch {}
   }
-  pose.onHands((hands, t) => {
+  pose.onHands((hands, t, handedness) => {
     if (!hornsOn) return;
-    if (hornsDetector.update(hands, t).fired) hornsFire(hands);
+    // Paused = the gesture trigger sleeps too (qualia.horns.fire() still
+    // works by hand). Reset so a horn held through the pause still needs a
+    // full fresh hold after resume.
+    if (core.isPaused()) { hornsDetector.reset(); return; }
+    // Body gate: no tracked person → no hands count (clutter in an empty
+    // room is the classic phantom). Fed as an empty result so a hold in
+    // progress decays through the normal miss-grace path.
+    const bodyOk = !hornsConfig.needsBody || (core.field?.pose?.people?.length ?? 0) > 0;
+    if (hornsDetector.update(bodyOk ? hands : null, t, handedness).fired) hornsFire(hands);
   });
   // Hand-model arming — the single choke point ORing its two consumers:
   // the horns 🤘 toggle and any active quale declaring `wantsHands` (e.g.
@@ -4588,6 +4616,46 @@ export function initQualiaPage() {
   });
   refreshHandsEnabled(); // hornsOn restored from settings above
   refreshHornsBtn();
+
+  // Horns 🤘 trigger gates on the pose card — sensitivity, hold, body gate.
+  // Same path as qualia.horns.config({...}); syncHornsCard repaints after a
+  // code-side change.
+  const hornsSensRow = document.querySelector('[data-qp="horns-sens"]');
+  const hornsHoldRow = document.querySelector('[data-qp="horns-hold"]');
+  const hornsBodyBtn = document.getElementById('btn-horns-body');
+  function syncHornsCard() {
+    const paint = (row, v, txt) => {
+      if (!row) return;
+      row.querySelector('input[type=range]').value = String(v);
+      row.querySelector('.qp-val').textContent = txt;
+    };
+    paint(hornsSensRow, hornsConfig.sensitivity, `${Math.round(hornsConfig.sensitivity * 100)}%`);
+    paint(hornsHoldRow, hornsConfig.holdMs, `${Math.round(hornsConfig.holdMs)}ms`);
+    if (hornsBodyBtn) {
+      const on = hornsConfig.needsBody !== false;
+      hornsBodyBtn.classList.toggle('active', on);
+      hornsBodyBtn.textContent = on ? 'on' : 'off';
+    }
+  }
+  for (const [row, key] of [[hornsSensRow, 'sensitivity'], [hornsHoldRow, 'holdMs']]) {
+    const input = row?.querySelector('input[type=range]');
+    if (!input) continue;
+    const set = (v) => {
+      patchHornsConfig({ [key]: v });
+      syncHornsCard();
+      settings.save();
+      echoCfg('qualia.horns.config', key, hornsConfig[key]);
+    };
+    input.addEventListener('input', () => set(parseFloat(input.value)));
+    row.addEventListener('dblclick', () => set(HORNS_DEFAULTS[key]));
+  }
+  hornsBodyBtn?.addEventListener('click', () => {
+    patchHornsConfig({ needsBody: hornsConfig.needsBody === false });
+    syncHornsCard();
+    settings.save();
+    echoCfg('qualia.horns.config', 'needsBody', hornsConfig.needsBody);
+  });
+  syncHornsCard();
 
   function wireLogoSlider(qpId, key, fmt = (v) => v.toFixed(2)) {
     const row = document.querySelector(`[data-qp="${qpId}"]`);
@@ -9877,7 +9945,10 @@ export function initQualiaPage() {
       // ASCII tunables via the page so the card repaints and settings persist.
       patchAsciiConfig: (c) => { overlay.setAsciiConfig(c); syncAsciiCard(); settings.save(); },
       patchHornsConfig: (c) => {
-        if (c && typeof c === 'object') { Object.assign(hornsConfig, c); settings.save(); }
+        if (!c || typeof c !== 'object') return;
+        patchHornsConfig(c);
+        syncHornsCard();
+        settings.save();
       },
       getHornsCount: () => hornsDetector.count(),
       isHornsActive: () => hornsDetector.active(),

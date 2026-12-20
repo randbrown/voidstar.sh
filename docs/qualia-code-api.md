@@ -859,6 +859,12 @@ qualia.horns.config({ sound: 'voidstar', logoMs: 3000, eyesMs: 3000, logoAt: 'ha
                                    // logoAt 'hand' (default): the logo pops out of the
                                    // throwing hand and glides away from the arm, growing
                                    // and fading; 'mark': flash at the logo's placement
+qualia.horns.config({ sensitivity: 0.5, holdMs: 500, needsBody: true })
+                                   // trigger gates (also on the pose card): sensitivity
+                                   // 0 strict … 1 loose (finger shape + min hand
+                                   // confidence), hold before firing, and only fire
+                                   // while pose tracks a person. Detection also
+                                   // sleeps while paused (fire() still works).
 qualia.horns.active()              // horns held right now? (pattern conditionals)
 qualia.horns.count()               // fires this session; each fire also dispatches
                                    // a `qualia:horns` window event
