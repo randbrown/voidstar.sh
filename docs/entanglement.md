@@ -105,7 +105,12 @@ bitmap of the frame, every pose tick (up to ~15 fps) — one extra `createImageB
 thread, the inference on another core so the pose rate is untouched. A geometric check in
 `horns.js` (index + pinky extended, middle + ring curled; thumb deliberately ignored so 🤘 and 🤟
 both count; scale/mirror/rotation-invariant) is debounced by a hold → fire → re-arm state machine:
-the gesture must be *held* ~250 ms to fire, then released before it can fire again. On fire:
+the gesture must be *held* (`holdMs`, default 500 ms) to fire, then released before it can fire again.
+Anti-phantom gates (pose card → *horns sens / hold / body*, or `qualia.horns.config`): `sensitivity`
+0 strict … 1 loose slides the finger-shape bars and a minimum hand confidence (the landmarker's
+handedness score; the hand worker runs at a permissive 0.3 so clutter can read as a hand),
+`needsBody` (default on) ignores hands unless pose is tracking a person, and detection sleeps while
+the page is paused (the hold resets, so a horn held through a pause needs a fresh hold). On fire:
 a transient void* logo flash (via `logoMark` directly, so it never fights the performer's own logo
 toggle or persisted settings), a nightcall red-eyes flash on the tracked skeleton (`eyesMs`,
 ownership-tracked at the `overlay.setOption` choke point so it works with the nightcall toggle off,

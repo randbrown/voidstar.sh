@@ -276,7 +276,7 @@ export function createPose() {
     if (!handsWanted || !detectSource) return;   // stopped mid-flight — no ghost hands
     frame.hands = { t: msg.t, landmarks: msg.landmarks, handedness: msg.handedness };
     for (const cb of handsCbs) {
-      try { cb(msg.landmarks, msg.t); } catch (err) { console.warn('[qualia] hands callback:', err); }
+      try { cb(msg.landmarks, msg.t, msg.handedness); } catch (err) { console.warn('[qualia] hands callback:', err); }
     }
   }
   // Latest body wrists/elbows for the worker's crops, L then R — from the
@@ -382,7 +382,7 @@ export function createPose() {
     return [headOnly(face)];
   }
 
-  /** cb(handLandmarkArrays, timestampMs) per hand-detection result. */
+  /** cb(handLandmarkArrays, timestampMs, handedness) per hand-detection result. */
   function onHands(cb) { if (typeof cb === 'function') handsCbs.push(cb); }
 
   function onWorkerMessage(e) {

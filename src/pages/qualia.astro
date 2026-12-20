@@ -3980,6 +3980,18 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
         <label>confidence<span class="qp-val" id="pose-conf-val">—</span></label>
         <span></span>
       </div>
+      <div class="qp-row" data-qp="horns-sens" title="Horns 🤘 sensitivity — how readily a hand counts as throwing horns. Lower = stricter finger shape and a more confident hand detection required (fewer phantom triggers from clutter); higher = catches a sloppy horn at stage distance. Double-click to reset.">
+        <label>horns sens<span class="qp-val">50%</span></label>
+        <input type="range" min="0" max="1" step="0.05" value="0.5">
+      </div>
+      <div class="qp-row" data-qp="horns-hold" title="Horns 🤘 hold — how long the horns must be held before they fire. Longer = fewer accidental triggers. Double-click to reset.">
+        <label>horns hold<span class="qp-val">500ms</span></label>
+        <input type="range" min="0" max="3000" step="50" value="500">
+      </div>
+      <div class="qp-row" data-qp="horns-body" title="Horns 🤘 need a body — only count horns while pose is tracking a person, so an empty room never triggers. Turn off for hands-only framing (e.g. a close-up camera that never sees a body).">
+        <label>horns body</label>
+        <button class="qp-toggle" id="btn-horns-body">on</button>
+      </div>
       <div class="qp-row" data-qp="pose-defaults" title="Reset every pose setting to its default — smoothing, rate, thresholds, linger, scale, model (lite), dark stage off. Individual sliders also reset on double-click.">
         <label>defaults</label>
         <button class="qp-toggle" id="btn-pose-defaults">reset</button>

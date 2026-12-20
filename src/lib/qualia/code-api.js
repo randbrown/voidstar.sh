@@ -600,7 +600,11 @@ export function installCodeApi(deps) {
        *  registered Strudel sound ('' = silent; default 'voidstar' — a
        *  bundled shabda render, registered at Strudel boot); `logoMs` /
        *  `eyesMs` are the void* logo and nightcall red-eyes flash lengths
-       *  (0 = skip that flash). horns.config() reads; ({...}) merges. */
+       *  (0 = skip that flash). Trigger gates (also on the pose card):
+       *  `sensitivity` 0 strict … 1 loose (default 0.5), `holdMs` hold
+       *  before firing (default 500), `needsBody` only fire while pose
+       *  tracks a person (default true). Detection sleeps while paused.
+       *  horns.config() reads; ({...}) merges. */
       config: gsConfig(() => page.getHornsConfig?.() || {}, (c) => page.patchHornsConfig?.(c)),
       /** Times the horns fired this session. */
       count: () => page.getHornsCount?.() ?? 0,
