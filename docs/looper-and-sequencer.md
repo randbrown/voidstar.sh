@@ -258,7 +258,7 @@ built:
   gate. Only the per-drive gates stay full-view only (they're part of their drive). A **signal**
   block (left edge, beside the tuner square) shows the full view's IN/OUT scopes in miniature with the input dB readout (pink frame on
   clip; double-click opens the full view with the signal section expanded); the
-  freeze stack and loop transport close the board as 2×2 button grids. The scope rAF runs whenever the panel is open, in either view.
+  freeze stack and loop transport close the board as 2×2 button grids. Every pedal, pill column and block wraps on its own (the effects group is `display: contents`), and the mini panel's height always fits its content — only a dragged width is remembered. The scope rAF runs whenever the panel is open, in either view.
 - **Two remembered geometries.** The panel persists the full station under
   `voidstar.qualia.panelPos.looper` and the mini pedalboard under `…panelPos.looper.mini`; drags
   and resizes route to whichever mode is in view (`attachPanelResize` takes an id *thunk* for

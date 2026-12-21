@@ -2877,10 +2877,11 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     #looper-panel.mini #rig-sections { display: none !important; }
     #looper-panel.mini #rig-master-gain,
     #looper-panel.mini #btn-rig-master-mute { display: none; }
-    /* Mini sizes to its content by default — but an explicit drag-resize
-       (inline width/height, persisted under the panel's mini geometry key)
-       still wins, so `height` is deliberately not !important here. */
-    #looper-panel.mini { height: auto; min-height: 0 !important; width: auto; }
+    /* Mini sizes to its content. A drag-resize's width (persisted under the
+       panel's mini geometry key) still wins and sets where the board wraps,
+       but the height always follows the wrapped content — a remembered
+       height would only leave dead space under the last row. */
+    #looper-panel.mini { height: auto !important; min-height: 0 !important; width: auto; }
     /* Mini rides the visuals as a lightly frosted window: frame, header bar,
        and shadow stay (it still reads as a panel) over a thinner glass than
        the full station — enough frost to settle a busy quale behind the
@@ -3017,7 +3018,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
 
     #rig-mini { display: flex; flex-direction: column; gap: 0.4rem; padding: 0.55rem 0.6rem; }
     .rig-mini-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.45rem 0.55rem; }
-    .rig-mini-group { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.45rem 0.55rem; }
+    /* The effects group dissolves into the row (display: contents) so every
+       pedal, pill column and transport block wraps on its own — a narrow
+       board flows item by item instead of dropping whole groups to a new line. */
+    .rig-mini-group { display: contents; }
     /* Subtle mini-mode toggle — a quiet glyph; the cyan active state is the tell. */
     .rig-mini-toggle { opacity: 0.6; padding: 0.05rem 0.4rem; }
     .rig-mini-toggle:hover { opacity: 1; }
