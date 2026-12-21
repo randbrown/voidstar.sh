@@ -4053,6 +4053,22 @@ export function createLooper({ audio, syncStrudel } = {}) {
   }
   function toggleMini() { applyMiniMode(!model.mini); }
 
+  // Mini treats a dragged/restored height as a cap, not a size (see the
+  // #looper-panel.mini CSS): mirror the inline height into --rig-mini-h, which
+  // feeds max-height, so shrinking crops the board and a tall saved height
+  // can't add dead space. Watches the style attribute, so every writer —
+  // the resize handles, restorePanelPos, applyModeGeometry — is covered.
+  function syncMiniHeightCap() {
+    if (!panel) return;
+    const h = model.mini ? panel.style.height : '';
+    if (panel.style.getPropertyValue('--rig-mini-h') === h) return;
+    if (h) panel.style.setProperty('--rig-mini-h', h);
+    else panel.style.removeProperty('--rig-mini-h');
+  }
+  if (panel && typeof MutationObserver !== 'undefined') {
+    new MutationObserver(syncMiniHeightCap).observe(panel, { attributes: true, attributeFilter: ['style', 'class'] });
+  }
+
   // Ghost — the rig's chrome-free layer (see the ◌ header button). Purely a
   // class swap: the CSS clears every scrap of panel chrome, in mini and full
   // alike. Independent of mini, so each view keeps its own geometry while

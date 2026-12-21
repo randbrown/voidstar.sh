@@ -2877,11 +2877,18 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     #looper-panel.mini #rig-sections { display: none !important; }
     #looper-panel.mini #rig-master-gain,
     #looper-panel.mini #btn-rig-master-mute { display: none; }
-    /* Mini sizes to its content. A drag-resize's width (persisted under the
-       panel's mini geometry key) still wins and sets where the board wraps,
-       but the height always follows the wrapped content — a remembered
-       height would only leave dead space under the last row. */
-    #looper-panel.mini { height: auto !important; min-height: 0 !important; width: auto; }
+    /* Mini sizes to its content. A drag-resize (persisted under the panel's
+       mini geometry key) still wins, as a CAP rather than a size: the width
+       sets where the board wraps, and a dragged height (mirrored into
+       --rig-mini-h by looper.js) only ever crops — never adds dead space
+       under the last row. Whatever doesn't fit is simply hidden: no
+       scrollbars on the pedalboard. */
+    #looper-panel.mini {
+      height: auto !important; min-height: 0 !important; width: auto; min-width: 160px;
+      /* !important: reposition() writes an inline viewport max-height. */
+      max-height: min(var(--rig-mini-h, 100dvh), calc(100dvh - 6rem)) !important;
+    }
+    #looper-panel.mini #rig-mini { overflow: hidden; min-height: 0; flex: 0 1 auto; }
     /* Mini rides the visuals as a lightly frosted window: frame, header bar,
        and shadow stay (it still reads as a panel) over a thinner glass than
        the full station — enough frost to settle a busy quale behind the
