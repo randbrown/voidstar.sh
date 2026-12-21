@@ -2135,6 +2135,9 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // free: one reused Uint8Array sized to the analyser's fftSize.
   let scope2d = null, scopeBuf = null, scopeRAF = 0, scopeStatN = 0;
   let scopeOut2d = null, scopeOutBuf = null;
+  // The mini board's signal block (built with the board): IN/OUT canvases + dB.
+  let miniSig = null, miniSigStat = null, miniScopeIn = null, miniScopeOut = null;
+  let miniScopeIn2d = null, miniScopeOut2d = null;
   function sizeCanvas(cv) {
     if (!cv) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -2142,7 +2145,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
     cv.width  = Math.max(1, Math.round(w * dpr));
     cv.height = Math.max(1, Math.round(h * dpr));
   }
-  function sizeScope() { sizeCanvas(scopeCanvas); sizeCanvas(scopeOutCanvas); }
+  function sizeScope() {
+    sizeCanvas(scopeCanvas); sizeCanvas(scopeOutCanvas);
+    if (miniScopeIn) { sizeCanvas(miniScopeIn); sizeCanvas(miniScopeOut); }
+  }
   // Trace one analyser's time-domain waveform across the canvas; returns the
   // TRUE peak |sample| (pre display-gain) so the caller can flag real clipping.
   // The vertical scale folds in model.scopeGain — a VISUAL-only magnifier so the
@@ -2151,16 +2157,22 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // Scope tracing (traceWave/idleTrace) lives in scope-draw.js, shared with the
   // deck panel's realtime scope. The rig passes model.scopeGain as the visual
   // magnifier (its IN/OUT scopes run short); the deck draws true-scale.
+  // The input level readout — the signal subhead's in full mode, the mini
+  // board's signal block in mini (only the visible view's scopes are drawn).
   function setSignalStatus(peak, clip) {
-    if (!signalStat) return;
-    if (peak == null) { signalStat.textContent = 'input off'; signalStat.style.color = ''; return; }
-    if (clip) { signalStat.textContent = 'clip'; signalStat.style.color = 'var(--pink)'; return; }
+    const el = model.mini ? miniSigStat : signalStat;
+    if (!el) return;
+    miniSig?.classList.toggle('clip', !!clip && model.mini);
+    if (peak == null) { el.textContent = 'input off'; el.style.color = ''; return; }
+    if (clip) { el.textContent = 'clip'; el.style.color = 'var(--pink)'; return; }
     const db = peak > 0.0003 ? Math.round(20 * Math.log10(peak)) : -99;
-    signalStat.textContent = db <= -99 ? '−∞ dB' : `${db} dB`;
-    signalStat.style.color = '';
+    el.textContent = db <= -99 ? '−∞ dB' : `${db} dB`;
+    el.style.color = '';
   }
-  function drawScope() {
-    const cv = scopeCanvas, g = scope2d;
+  // Both scope painters take the target canvas, so the mini board's signal
+  // block draws the same IN/OUT traces (same analysers, same buffers, same
+  // display gain) into its own small canvases.
+  function drawScope(cv = scopeCanvas, g = scope2d) {
     if (!cv || !g) return;
     const W = cv.width, H = cv.height, mid = H / 2;
     g.clearRect(0, 0, W, H);
@@ -2192,8 +2204,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // master level/mute): what's going to the speakers. The theme's accent, so
   // it reads apart from the input above it (the cyan token); pink on clip. The input scope
   // owns the dB readout, so this one is trace-only.
-  function drawScopeOut() {
-    const cv = scopeOutCanvas, g = scopeOut2d;
+  function drawScopeOut(cv = scopeOutCanvas, g = scopeOut2d) {
     if (!cv || !g) return;
     const W = cv.width, H = cv.height, mid = H / 2;
     g.clearRect(0, 0, W, H);
@@ -2216,15 +2227,16 @@ export function createLooper({ audio, syncStrudel } = {}) {
     }
   }
   function startScope() {
-    if (scopeRAF || (!scopeCanvas && !scopeOutCanvas)) return;
+    if (scopeRAF || (!scopeCanvas && !scopeOutCanvas && !miniScopeIn)) return;
     if (!scope2d && scopeCanvas) scope2d = scopeCanvas.getContext('2d');
     if (!scopeOut2d && scopeOutCanvas) scopeOut2d = scopeOutCanvas.getContext('2d');
     sizeScope();
     const loop = () => {
       scopeRAF = requestAnimationFrame(loop);
-      // Mini mode hides the scopes — skip drawing them (the loop may still run to
-      // drive the tuner). Full mode draws even when collapsed (dB readout).
+      // Full mode draws its scopes even when collapsed (dB readout); mini mode
+      // draws the board's small signal block instead.
       if (!model.mini) { drawScope(); drawScopeOut(); }
+      else drawMiniSignal();
       if (model.tunerOn) {
         const now = performance.now();
         if (now - _tunerLastMs >= TUNER_INTERVAL_MS) { _tunerLastMs = now; updateTuner(); }
@@ -2322,12 +2334,12 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // ── collapsed-section header toggles ───────────────────────────────────────
   // A folded section still has to be playable mid-set, so each subhead carries
   // the on/off buttons of the stages it's hiding (CSS shows the row only while
-  // that section is collapsed). The `strip` header carries the six primary
-  // pedals — the same set the mini pedalboard exposes.
+  // that section is collapsed). The `strip` header carries the primary
+  // pedals — the knob pedals of the mini pedalboard plus amp · cab.
   // The per-pedal gates are subcomponents of their drive (they render inside
   // its box and only run while it's engaged) — they don't earn top-level pills.
   const HEAD_TOGGLE_STAGES = {
-    strip: ['earth', 'metal', 'amp', 'cab', 'delay', 'reverb'],
+    strip: ['earth', 'metal', 'amp', 'cab', 'spring', 'delay', 'reverb'],
     drive: ['octave', 'earth', 'metal', 'boost', 'boostSat', 'boostMid', 'boostBloom', 'boostEp'],
     tone:  ['amp', 'eq', 'cab'],
     space: ['spring', 'delay', 'reverb'],
@@ -3671,21 +3683,33 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // the refreshers below mirror every change into the mini knobs/LEDs). It's all
   // static DOM — knobs repaint only on change, never per frame — and it hides the
   // scopes/meters/waveforms, so mini is cheaper to run than the full panel.
-  // Knob pedals: the stages whose LEVEL gets ridden mid-set. Amp/cab/comp/gate
-  // are toggle-only on the board (MINI_PILL_COLS) — performance needs their
-  // on/off, not their knobs.
+  // Knob pedals: the stages whose LEVEL gets ridden mid-set — the drives and
+  // the three space pedals in signal order (spring is the pre-amp tank, then
+  // delay → reverb). Everything else with an on/off is a toggle-only pill on
+  // the board (MINI_PILL_COLS) — performance needs its on/off, not its knobs.
   const MINI_PEDALS = [
     { stage: 'earth',  param: 'drive', label: 'earth'  },
     { stage: 'metal',  param: 'drive', label: 'metal'  },
+    { stage: 'spring', param: 'mix',   label: 'spring' },
     { stage: 'delay',  param: 'mix',   label: 'delay'  },
     { stage: 'reverb', param: 'mix',   label: 'reverb' },
   ];
-  // Toggle-only pill columns: oct·solo·amp·cab between the drives and the
-  // time effects, comp·gate (the utility pair) after them.
+  // Toggle-only pill columns, slotted in after the named knob pedal: oct·solo·
+  // amp·cab and the four boost pedals between the drives and the space pedals;
+  // the tone/utility stages (eq·geq·peq, comp·hpf·gate) after reverb. Together
+  // with the knob pedals that's every toggleable stage except the per-drive
+  // gates, which are part of their drive.
   const MINI_PILL_COLS = [
     { after: 'metal',  stages: ['octave', 'boost', 'amp', 'cab'] },
-    { after: 'reverb', stages: ['comp', 'gate'] },
+    { after: 'metal',  stages: ['boostSat', 'boostMid', 'boostBloom', 'boostEp'] },
+    { after: 'reverb', stages: ['eq', 'geq', 'peq'] },
+    { after: 'reverb', stages: ['comp', 'hpf', 'gate'] },
   ];
+  const MINI_PILL_TITLES = {
+    gate: 'the strip noise gate', comp: 'the compressor', boost: 'the solo boost',
+    octave: 'the octave pedal', eq: 'the 3-band tone eq', geq: 'the 7-band graphic eq',
+    peq: 'the 8-band parametric eq', hpf: 'the post-cab high-pass',
+  };
   const miniKnobs = new Map();   // `${stage}:${param}` -> { knob, valEl, min, max, fmt }
   const miniLeds  = new Map();   // stage ('master' | effect id) -> led element
   const miniPills = new Map();   // stage -> pill button (toggle-only stages)
@@ -3698,7 +3722,6 @@ export function createLooper({ audio, syncStrudel } = {}) {
     return STRIP_SCHEMA.find(s => s.id === stage)?.params?.find(p => p.id === param);
   }
   const clampN = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  function makeSep() { const s = document.createElement('div'); s.className = 'rig-mini-sep'; return s; }
 
   // One pedal: LED toggle · circular knob · label. get/set/toggle bridge the model.
   function buildMiniPedal({ stage, param, label, min, max, step, def, fmt, get, set, toggle }) {
@@ -3785,7 +3808,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'ctrl-btn rig-mini-pill';
         b.textContent = st?.chip || st?.name || id;   // boost reads as 'solo' on the board
-        b.title = `Enable / bypass ${id === 'gate' ? 'the strip noise gate' : id === 'comp' ? 'the compressor' : id === 'boost' ? 'the solo boost' : id === 'octave' ? 'the octave pedal' : st?.name || id}`;
+        b.title = `Enable / bypass ${MINI_PILL_TITLES[id] || st?.name || id}`;
         b.addEventListener('click', () => stripToggle(id, !model.strip[id].on));
         miniPills.set(id, b);
         col.append(b);
@@ -3803,30 +3826,30 @@ export function createLooper({ audio, syncStrudel } = {}) {
         set: (v) => stripSet(p.stage, p.param, v),
         toggle: () => stripToggle(p.stage, !model.strip[p.stage].on),
       }));
-      const col = MINI_PILL_COLS.find(c => c.after === p.stage);
-      if (col) effects.append(mkPillCol(col.stages));
+      for (const c of MINI_PILL_COLS) if (c.after === p.stage) effects.append(mkPillCol(c.stages));
     }
 
-    // Compact looper transport — record · play · stop + a playing/recording LED.
+    // Compact looper transport — record · grab · play · stop as a 2×2 grid,
+    // with the playing/recording LED beside its caption (narrower board).
     const tr = document.createElement('div'); tr.className = 'rig-mini-transport';
-    const trRow = document.createElement('div'); trRow.className = 'rig-mini-tr-row';
+    const trRow = document.createElement('div'); trRow.className = 'rig-mini-tr-row rig-mini-tr-grid';
     const mkBtn = (txt, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'ctrl-btn'; b.textContent = txt; b.title = title; b.addEventListener('click', fn); return b; };
     miniPlayLed = document.createElement('span'); miniPlayLed.className = 'rig-mini-play-led';
     trRow.append(
-      miniPlayLed,
       mkBtn('●', 'Record (a fresh track by default — see the rec → new prop)', () => { recording ? stopRecording() : startRecording(); }),
       mkBtn('⧉', 'Grab the last N cycles you just played into the armed track (retro-loop). Needs the live buffer on.', () => { doRetroGrab(); }),
       mkBtn('▶', 'Play loop', () => { playAll(); }),
       mkBtn('■', 'Stop', () => { stop(); }),
     );
-    const trCap = document.createElement('span'); trCap.className = 'rig-mini-cap'; trCap.textContent = 'loop';
+    const trCap = document.createElement('span'); trCap.className = 'rig-mini-cap rig-mini-cap-led';
+    trCap.append(miniPlayLed, document.createTextNode('loop'));
     tr.append(trRow, trCap);
 
     // Freeze stack — the same four pad actions as the full panel's frz button
     // + its ▾ row, through the same handlers, so the depth badge and
     // pop-disable mirror every input path (button, `;'\⌫` keys, MIDI, tether).
     const fz = document.createElement('div'); fz.className = 'rig-mini-transport';
-    const fzRow = document.createElement('div'); fzRow.className = 'rig-mini-tr-row';
+    const fzRow = document.createElement('div'); fzRow.className = 'rig-mini-tr-row rig-mini-tr-grid';   // 2×2
     miniFreezeBtn = mkBtn('frz', 'Freeze (;) — grab the last moment of the processed signal as an endless pad, LAYERING a new pad each tap (Frippertronics stack)', () => { freezePush(); });
     miniFreezePop = mkBtn('pop', "Pop (') — remove the top layer with a release fade; the remaining layers swell to hold the loudness", () => { freezePop(); });
     fzRow.append(
@@ -3848,9 +3871,35 @@ export function createLooper({ audio, syncStrudel } = {}) {
       toggle: () => setRigMuted(!model.rigMuted),
     }));
 
-    // Order: effects+master · tuner · freeze · looper — the tuner square sits
-    // right after the rig volume so the knob block leads the board.
-    row.append(effects, makeSep(), tune, makeSep(), fz, makeSep(), tr);
+    // Signal block — the full view's IN/OUT scopes in miniature, stacked,
+    // with the input dB readout under them, so the board still shows what's
+    // coming in and what's leaving the rig (and flags a clip in pink).
+    miniSig = document.createElement('div'); miniSig.className = 'rig-mini-sig';
+    miniSig.title = 'Signal — IN: the raw rig input (pre-fader) · OUT: everything leaving the rig (strip + loops, post master). Readout = input peak; pink = clipping. Double-click for the full rig view.';
+    const sigScopes = document.createElement('div'); sigScopes.className = 'rig-mini-sig-scopes';
+    const mkScope = (tag, cls) => {
+      const w = document.createElement('div'); w.className = 'rig-mini-scope-wrap';
+      const cv = document.createElement('canvas'); cv.className = 'rig-mini-scope' + (cls ? ' ' + cls : '');
+      const t = document.createElement('span'); t.className = 'rig-mini-scope-tag'; t.textContent = tag;
+      w.append(cv, t); sigScopes.append(w);
+      return cv;
+    };
+    miniScopeIn  = mkScope('in');
+    miniScopeOut = mkScope('out', 'rig-mini-scope-out');
+    const sigCap = document.createElement('span'); sigCap.className = 'rig-mini-cap rig-mini-sig-cap';
+    const sigLab = document.createElement('span'); sigLab.textContent = 'signal';
+    miniSigStat = document.createElement('span'); miniSigStat.className = 'rig-mini-sig-stat';
+    sigCap.append(sigLab, miniSigStat);
+    miniSig.append(sigScopes, sigCap);
+    miniSig.addEventListener('dblclick', () => { applyMiniMode(false); expandSignalSection(); });
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => { sizeCanvas(miniScopeIn); sizeCanvas(miniScopeOut); }).observe(sigScopes);
+    }
+
+    // Order: signal · tuner · effects+master · freeze · looper — the two
+    // "what am I hearing" readouts lead the board at its left edge, then the
+    // knob block, then the stacked freeze + loop grids.
+    row.append(miniSig, tune, effects, fz, tr);   // no group separators — the gaps read as groups
 
     miniTunerMount = document.createElement('div'); miniTunerMount.id = 'rig-mini-tuner-mount';
     miniEl.append(row, miniTunerMount);
@@ -3938,11 +3987,22 @@ export function createLooper({ audio, syncStrudel } = {}) {
     for (let x = -period + off; x < W; x += period) g.fillRect(x, 0, period * 0.5, H);
   }
 
-  // Run the scope rAF only when needed: full mode always (scopes); mini mode only
-  // while the tuner is expanded. Keeps mini idle-cheap.
+  // Draw the mini board's signal block — the same painters as the full
+  // scopes, into the small canvases. Contexts are fetched lazily (the board
+  // is built on first entry to mini).
+  function drawMiniSignal() {
+    if (!miniScopeIn) return;
+    if (!miniScopeIn2d)  miniScopeIn2d  = miniScopeIn.getContext('2d');
+    if (!miniScopeOut2d) miniScopeOut2d = miniScopeOut.getContext('2d');
+    drawScope(miniScopeIn, miniScopeIn2d);
+    drawScopeOut(miniScopeOut, miniScopeOut2d);
+  }
+
+  // Run the scope rAF whenever the panel is open: full mode draws its scopes,
+  // mini mode its small signal block (two tiny canvases — still cheap).
   function syncScopeLoop() {
     const open = panel && panel.style.display !== 'none';
-    if (open && (!model.mini || model.tunerOn)) startScope(); else stopScope();
+    if (open) startScope(); else stopScope();
   }
 
   // Enter/leave mini mode: swap which view is visible, relocate the strobe tuner
@@ -3968,6 +4028,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     if (model.mini) {
       buildMiniUI();
       if (miniEl) miniEl.style.display = '';
+      if (miniScopeIn) { sizeCanvas(miniScopeIn); sizeCanvas(miniScopeOut); }
       // Relocate the strobe tuner into the mini mount so a tap-expand shows here.
       if (tunerEl && miniTunerMount && tunerEl.parentElement !== miniTunerMount) miniTunerMount.append(tunerEl);
       if (temperEl) temperEl.style.display = 'none';   // temperament editor is full-mode only
@@ -3991,6 +4052,22 @@ export function createLooper({ audio, syncStrudel } = {}) {
     if (!model.mini && !panel?.style.height) autosizeRig(null);
   }
   function toggleMini() { applyMiniMode(!model.mini); }
+
+  // Mini treats a dragged/restored height as a cap, not a size (see the
+  // #looper-panel.mini CSS): mirror the inline height into --rig-mini-h, which
+  // feeds max-height, so shrinking crops the board and a tall saved height
+  // can't add dead space. Watches the style attribute, so every writer —
+  // the resize handles, restorePanelPos, applyModeGeometry — is covered.
+  function syncMiniHeightCap() {
+    if (!panel) return;
+    const h = model.mini ? panel.style.height : '';
+    if (panel.style.getPropertyValue('--rig-mini-h') === h) return;
+    if (h) panel.style.setProperty('--rig-mini-h', h);
+    else panel.style.removeProperty('--rig-mini-h');
+  }
+  if (panel && typeof MutationObserver !== 'undefined') {
+    new MutationObserver(syncMiniHeightCap).observe(panel, { attributes: true, attributeFilter: ['style', 'class'] });
+  }
 
   // Ghost — the rig's chrome-free layer (see the ◌ header button). Purely a
   // class swap: the CSS clears every scrap of panel chrome, in mini and full

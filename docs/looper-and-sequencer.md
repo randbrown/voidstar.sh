@@ -250,8 +250,15 @@ built:
   `#looper-panel.strip-collapsed` rather than the shared `.collapsed` rule) and it carries the
   latency readout + `reset`. Every subhead has a `.rig-head-toggles` row: while that section is
   collapsed, its stage on/off buttons render there in the zone's tint, so a folded-away pedal is
-  still one tap from the header. The `strip` header's row is the six primary pedals — the same set
-  the mini pedalboard exposes.
+  still one tap from the header. The `strip` header's row is the primary pedals — earth · metal ·
+  amp · cab · spring · delay · reverb.
+- **Mini pedalboard (▤ / ⇧G).** A knob pedal (LED + one knob) for earth · metal (drive) and
+  spring · delay · reverb (mix), plus the rig master; every other toggleable stage is a pill —
+  oct · solo · amp · cab, the four boosts (sat · mid · bloom · ep), eq · geq · peq, comp · hpf ·
+  gate. Only the per-drive gates stay full-view only (they're part of their drive). A **signal**
+  block (left edge, beside the tuner square) shows the full view's IN/OUT scopes in miniature with the input dB readout (pink frame on
+  clip; double-click opens the full view with the signal section expanded); the
+  freeze stack and loop transport close the board as 2×2 button grids. Every pedal, pill column and block wraps on its own (the effects group is `display: contents`), and the mini panel's height fits its content; a dragged height only caps it (mirrored into `--rig-mini-h` → `max-height`), so shrinking crops the board with no scrollbars (min width 160px). The scope rAF runs whenever the panel is open, in either view.
 - **Two remembered geometries.** The panel persists the full station under
   `voidstar.qualia.panelPos.looper` and the mini pedalboard under `…panelPos.looper.mini`; drags
   and resizes route to whichever mode is in view (`attachPanelResize` takes an id *thunk* for
