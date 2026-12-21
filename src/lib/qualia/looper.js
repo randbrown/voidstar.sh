@@ -3722,7 +3722,6 @@ export function createLooper({ audio, syncStrudel } = {}) {
     return STRIP_SCHEMA.find(s => s.id === stage)?.params?.find(p => p.id === param);
   }
   const clampN = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  function makeSep() { const s = document.createElement('div'); s.className = 'rig-mini-sep'; return s; }
 
   // One pedal: LED toggle · circular knob · label. get/set/toggle bridge the model.
   function buildMiniPedal({ stage, param, label, min, max, step, def, fmt, get, set, toggle }) {
@@ -3830,26 +3829,27 @@ export function createLooper({ audio, syncStrudel } = {}) {
       for (const c of MINI_PILL_COLS) if (c.after === p.stage) effects.append(mkPillCol(c.stages));
     }
 
-    // Compact looper transport — record · play · stop + a playing/recording LED.
+    // Compact looper transport — record · grab · play · stop as a 2×2 grid,
+    // with the playing/recording LED beside its caption (narrower board).
     const tr = document.createElement('div'); tr.className = 'rig-mini-transport';
-    const trRow = document.createElement('div'); trRow.className = 'rig-mini-tr-row';
+    const trRow = document.createElement('div'); trRow.className = 'rig-mini-tr-row rig-mini-tr-grid';
     const mkBtn = (txt, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'ctrl-btn'; b.textContent = txt; b.title = title; b.addEventListener('click', fn); return b; };
     miniPlayLed = document.createElement('span'); miniPlayLed.className = 'rig-mini-play-led';
     trRow.append(
-      miniPlayLed,
       mkBtn('●', 'Record (a fresh track by default — see the rec → new prop)', () => { recording ? stopRecording() : startRecording(); }),
       mkBtn('⧉', 'Grab the last N cycles you just played into the armed track (retro-loop). Needs the live buffer on.', () => { doRetroGrab(); }),
       mkBtn('▶', 'Play loop', () => { playAll(); }),
       mkBtn('■', 'Stop', () => { stop(); }),
     );
-    const trCap = document.createElement('span'); trCap.className = 'rig-mini-cap'; trCap.textContent = 'loop';
+    const trCap = document.createElement('span'); trCap.className = 'rig-mini-cap rig-mini-cap-led';
+    trCap.append(miniPlayLed, document.createTextNode('loop'));
     tr.append(trRow, trCap);
 
     // Freeze stack — the same four pad actions as the full panel's frz button
     // + its ▾ row, through the same handlers, so the depth badge and
     // pop-disable mirror every input path (button, `;'\⌫` keys, MIDI, tether).
     const fz = document.createElement('div'); fz.className = 'rig-mini-transport';
-    const fzRow = document.createElement('div'); fzRow.className = 'rig-mini-tr-row';
+    const fzRow = document.createElement('div'); fzRow.className = 'rig-mini-tr-row rig-mini-tr-grid';   // 2×2
     miniFreezeBtn = mkBtn('frz', 'Freeze (;) — grab the last moment of the processed signal as an endless pad, LAYERING a new pad each tap (Frippertronics stack)', () => { freezePush(); });
     miniFreezePop = mkBtn('pop', "Pop (') — remove the top layer with a release fade; the remaining layers swell to hold the loudness", () => { freezePop(); });
     fzRow.append(
@@ -3896,10 +3896,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
       new ResizeObserver(() => { sizeCanvas(miniScopeIn); sizeCanvas(miniScopeOut); }).observe(sigScopes);
     }
 
-    // Order: effects+master · signal · tuner · freeze · looper — the knob
-    // block leads the board; the signal block and tuner square (the two
-    // "what am I hearing" readouts) sit right after the rig volume.
-    row.append(effects, makeSep(), miniSig, makeSep(), tune, makeSep(), fz, makeSep(), tr);
+    // Order: signal · tuner · effects+master · freeze · looper — the two
+    // "what am I hearing" readouts lead the board at its left edge, then the
+    // knob block, then the stacked freeze + loop grids.
+    row.append(miniSig, tune, effects, fz, tr);   // no group separators — the gaps read as groups
 
     miniTunerMount = document.createElement('div'); miniTunerMount.id = 'rig-mini-tuner-mount';
     miniEl.append(row, miniTunerMount);

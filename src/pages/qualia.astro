@@ -3018,7 +3018,6 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     #rig-mini { display: flex; flex-direction: column; gap: 0.4rem; padding: 0.55rem 0.6rem; }
     .rig-mini-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.45rem 0.55rem; }
     .rig-mini-group { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.45rem 0.55rem; }
-    .rig-mini-sep { align-self: stretch; width: 1px; background: var(--border); margin: 0.1rem 0.15rem; }
     /* Subtle mini-mode toggle — a quiet glyph; the cyan active state is the tell. */
     .rig-mini-toggle { opacity: 0.6; padding: 0.05rem 0.4rem; }
     .rig-mini-toggle:hover { opacity: 1; }
@@ -3113,11 +3112,17 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     .rig-mini-play-led.playing { background: var(--cyan); box-shadow: 0 0 6px var(--cyan); }
     .rig-mini-play-led.recording { background: var(--pink); box-shadow: 0 0 6px var(--pink); }
     .rig-mini-cap { font-size: 0.5rem; color: var(--muted); letter-spacing: 0.04em; }
+    /* Freeze + loop buttons stacked 2×2 (equal cells) so each group is two
+       buttons wide; the loop LED rides beside its caption instead. */
+    .rig-mini-tr-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.25rem; }
+    .rig-mini-tr-grid .ctrl-btn { min-width: 0; text-align: center; }
+    .rig-mini-cap-led { display: inline-flex; align-items: center; gap: 0.3rem; }
+    .rig-mini-cap-led .rig-mini-play-led { width: 7px; height: 7px; }
 
     /* Signal block on the pedalboard — the full view's IN/OUT scopes in
        miniature (stacked), the input dB readout under them. A clip tints the
        frame pink. Same rigColors() traces as the big scopes. */
-    .rig-mini-sig { display: flex; flex-direction: column; align-items: stretch; gap: 0.22rem; width: 104px; cursor: default; }
+    .rig-mini-sig { display: flex; flex-direction: column; align-items: stretch; gap: 0.22rem; width: 84px; cursor: default; }
     .rig-mini-sig-scopes {
       display: flex; flex-direction: column; gap: 1px;
       border: 1px solid var(--border); border-radius: 3px; overflow: hidden;
@@ -3125,7 +3130,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     }
     .rig-mini-sig.clip .rig-mini-sig-scopes { border-color: var(--pink); box-shadow: 0 0 6px rgba(255,122,230,0.45); }
     .rig-mini-scope-wrap { position: relative; }
-    .rig-mini-scope { display: block; width: 100%; height: 30px; background: rgba(0,0,0,0.34); }
+    .rig-mini-scope { display: block; width: 100%; height: 27px; background: rgba(0,0,0,0.34); }
     .rig-mini-scope-out { border-top: 1px solid rgba(255,255,255,0.09); }
     .rig-mini-scope-tag {
       position: absolute; top: 1px; left: 4px; pointer-events: none;
