@@ -18,10 +18,17 @@
 //                and the pile they build. See fx/code-meltdown.js.
 //   tetris       Cellular cousin of meltdown — matched colour runs clear and
 //                everything above cascades down.
+//   spiral       Text spiral — the source stream wound onto a logarithmic
+//                spiral, syntax-coloured, flowing inward and shrinking into
+//                a dark core. Self-similar: every turn holds the same number
+//                of glyphs, so the arms read as one continuous vortex.
 //
 // Audio bindings (declarative on params): bass + beatPulse → scrollSpeed,
 // highs → glow, midsPulse → glitch. Spectrum tilts binary column intensity.
 // meltdown/tetris additionally bind bass+beat → meltRate, mids → scatter.
+// spiral: scrollSpeed is the inward flow, beat pulse breathes the radius,
+// mids push the spin, and each turn brightens with its slice of the spectrum
+// (outer arms = bass, inner = treble). head.x nudges the core off-centre.
 // Pose: shoulderSpan → fontScale (lean-in/out for bigger/smaller code), and
 // head.x is used directly as a small tilt on rotated greenscreen panels. In
 // meltdown/tetris the engine reads pose directly: head.x tilts the melt's
@@ -141,7 +148,7 @@ export default {
 
   params: [
     { id: 'mode', label: 'mode', type: 'select',
-      options: ['greenscreen', 'mono', 'syntax', 'binary', 'drift', 'spectrum', 'heatmap', 'meltdown', 'tetris'], default: 'greenscreen' },
+      options: ['greenscreen', 'mono', 'syntax', 'binary', 'drift', 'spectrum', 'heatmap', 'meltdown', 'tetris', 'spiral'], default: 'greenscreen' },
     { id: 'palette', label: 'palette', type: 'select',
       options: PALETTE_NAMES, default: 'dracula' },
     { id: 'scrollSpeed', label: 'scroll speed', type: 'range',
@@ -206,6 +213,7 @@ export default {
     meltdown:       { mode: 'meltdown', palette: 'neon',    meltRate: 0.6, bounce: 0.55, glow: 0.4, fontScale: 1.1, blockFill: false },
     meltdown_block: { mode: 'meltdown', palette: 'monokai', meltRate: 0.8, bounce: 0.50, glow: 0.3, fontScale: 1.2, blockFill: true },
     tetris:         { mode: 'tetris',   palette: 'classic', matchLen: 5,   glow: 0.3, fontScale: 1.2, blockFill: true, scrollSpeed: 0.3 },
+    spiral:         { mode: 'spiral',   palette: 'strudel', glow: 0.6, glitch: 0.05, scrollSpeed: 0.35, fontScale: 1.0 },
   },
 
   // Phase steps walk every mode plus a couple palette variants. Stays inside
@@ -227,6 +235,7 @@ export default {
       { mode: 'meltdown', palette: 'neon' },
       { mode: 'meltdown', palette: 'monokai', blockFill: true },
       { mode: 'tetris', palette: 'classic' },
+      { mode: 'spiral', palette: 'strudel' },
     ],
   },
 
@@ -709,6 +718,177 @@ export default {
       pruneBandHistory();
     }
 
+    // ── Spiral mode ──────────────────────────────────────────────────────
+    // The source is read as one continuous glyph stream: each line trimmed,
+    // empty lines dropped, a single space between lines. `spiralPrefix[i]`
+    // is the stream offset of SOURCE_LINES[i], so any stream index maps back
+    // to (line, column) with a binary search — no giant joined string.
+    const spiralPrefix = new Int32Array(SOURCE_LINES.length + 1);
+    const spiralStart = new Int32Array(SOURCE_LINES.length); // leading-ws skip
+    for (let i = 0; i < SOURCE_LINES.length; i++) {
+      const t = SOURCE_LINES[i].text;
+      let a = 0;
+      while (a < t.length && (t.charCodeAt(a) === 32 || t.charCodeAt(a) === 9)) a++;
+      let b = t.length;
+      while (b > a && (t.charCodeAt(b - 1) === 32 || t.charCodeAt(b - 1) === 9)) b--;
+      spiralStart[i] = a;
+      spiralPrefix[i + 1] = spiralPrefix[i] + (b > a ? (b - a) + 1 : 0);
+    }
+    const SPIRAL_TOTAL = Math.max(1, spiralPrefix[SOURCE_LINES.length]);
+    // Per-line token kind per char (trimmed text, trailing separator), so a
+    // glyph knows its syntax colour without re-tokenizing each frame.
+    const KIND_KEYS = ['text', 'kw', 'str', 'num', 'com', 'op', 'punct'];
+    const KIND_INDEX = { text: 0, kw: 1, str: 2, num: 3, com: 4, op: 5, punct: 6 };
+    const spiralKinds = new Map();
+    function kindsFor(li) {
+      let k = spiralKinds.get(li);
+      if (k) return k;
+      const rec = SOURCE_LINES[li];
+      const len = spiralPrefix[li + 1] - spiralPrefix[li];
+      k = new Uint8Array(len);
+      if (rec.header) {
+        k.fill(KIND_INDEX.com);
+      } else {
+        const toks = getTokens(li);
+        const a = spiralStart[li];
+        let col = 0;
+        for (let ti = 0; ti < toks.length; ti++) {
+          const tk = toks[ti];
+          const code = KIND_INDEX[tk.t] || 0;
+          for (let c = 0; c < tk.s.length; c++, col++) {
+            const o = col - a;
+            if (o >= 0 && o < len) k[o] = code;
+          }
+        }
+      }
+      spiralKinds.set(li, k);
+      if (spiralKinds.size > 1500) spiralKinds.delete(spiralKinds.keys().next().value);
+      return k;
+    }
+    function spiralLineOf(idx) {
+      let lo = 0, hi = SOURCE_LINES.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (spiralPrefix[mid] <= idx) lo = mid; else hi = mid - 1;
+      }
+      return lo;
+    }
+    // Stream position (in glyphs) and the global spin angle.
+    const spiral = { s: 0, spin: 0 };
+
+    function renderSpiral(audio, params) {
+      const palette = SYNTAX_PALETTES[params.palette] || SYNTAX_PALETTES.strudel;
+      const bgR = parseInt(palette.bg.slice(1, 3), 16);
+      const bgG = parseInt(palette.bg.slice(3, 5), 16);
+      const bgB = parseInt(palette.bg.slice(5, 7), 16);
+      // Darker than the palette bg so the core reads as void, short smear.
+      paintBackground({ r: bgR >> 1, g: bgG >> 1, b: bgB >> 1 }, 0.55 + audio.bands.bass * 0.2);
+
+      // Glyphs per turn — constant on a log spiral. Bigger fontScale = fewer,
+      // larger glyphs per turn. `g` is the per-turn radial shrink that makes
+      // neighbouring arms sit one line-height apart.
+      const fs = Math.max(0.4, params.fontScale);
+      const perTurn = Math.max(40, Math.round(90 / fs));
+      const dTheta = (Math.PI * 2) / perTurn;
+      const g = (Math.PI * 2 * 1.2) / (0.62 * perTurn);
+      const k = -Math.log(1 - Math.min(0.6, g)) / (Math.PI * 2);
+      const decay = Math.exp(-k * dTheta);   // radius ratio per glyph step
+
+      const cx = W / 2 + smoothHeadX * W * 0.06;
+      const cy = H / 2;
+      const breathe = 1 + audio.beat.pulse * 0.05 + audio.bands.bass * 0.03;
+      const rMax = Math.hypot(W, H) * 0.55 * breathe;
+      const rMin = Math.max(3, Math.min(W, H) * 0.012);
+
+      const frac = spiral.s - Math.floor(spiral.s);
+      const head = Math.floor(spiral.s);
+      // Sub-glyph advance: slot j sits at (j + frac) steps along the path, so
+      // the stream glides inward instead of ticking.
+      let theta = spiral.spin + frac * dTheta;
+      let r = rMax * Math.exp(-k * frac * dTheta);
+
+      const glow = Math.max(0, params.glow);
+      const spec = audio.spectrum;
+      const specLen = spec ? spec.length : 0;
+      const t = scratch.time;
+      const glitch = Math.max(0, params.glitch);
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+
+      // Source reads inward along the arm (outer glyph first). Char c sits at
+      // slot c + s, so as `s` grows each glyph slides one slot further in.
+      let idx = (((-head) % SPIRAL_TOTAL) + SPIRAL_TOTAL) % SPIRAL_TOTAL;
+      let li = spiralLineOf(idx);
+      let kinds = kindsFor(li);
+      let lastFont = -1;
+      let lastStyle = null;
+      const shadowTurns = perTurn * 2;
+      const maxGlyphs = perTurn * 60;
+      for (let j = 0; j < maxGlyphs && r > rMin; j++) {
+        const fontPx = r * g / 1.2;
+        if (fontPx < 4) break;
+        const off = idx - spiralPrefix[li];
+        const text = SOURCE_LINES[li].text;
+        const col = spiralStart[li] + off;
+        const isSep = col >= text.length || off >= kinds.length - 1;
+        if (!isSep) {
+          const ch = text[col];
+          const fp = Math.round(fontPx);
+          if (fp !== lastFont) { ctx.font = `${fp}px ${FONT_FAMILY}`; lastFont = fp; }
+          const style = palette[KIND_KEYS[kinds[off]]] || palette.text;
+          if (style !== lastStyle) {
+            ctx.fillStyle = style;
+            if (j < shadowTurns && glow > 0) ctx.shadowColor = style;
+            lastStyle = style;
+          }
+          if (j === shadowTurns) ctx.shadowBlur = 0;
+          else if (j === 0) ctx.shadowBlur = glow > 0 ? 2 + 8 * glow : 0;
+
+          // Depth fade into the core + this turn's slice of the spectrum.
+          const depth = Math.min(1, Math.log(r / rMin) / Math.log(rMax / rMin));
+          let amp;
+          const turnFrac = 1 - depth;          // 0 outer → 1 core
+          if (spec) {
+            amp = spec[Math.min(specLen - 1, (turnFrac * turnFrac * specLen) | 0)] / 255;
+          } else {
+            amp = 0.5 + 0.3 * Math.sin(t * 1.1 - turnFrac * 9);
+          }
+          ctx.globalAlpha = Math.min(1, (0.15 + 0.85 * depth) * (0.55 + 0.6 * amp));
+
+          let rr = r;
+          if (glitch > 0 && Math.random() < glitch * 0.02) rr += (Math.random() - 0.5) * fontPx * 2;
+          const c = Math.cos(theta), sn = Math.sin(theta);
+          // Glyph baseline runs along the tangent in the reading direction,
+          // tops facing outward.
+          ctx.setTransform(-sn, c, -c, -sn, cx + c * rr, cy + sn * rr);
+          ctx.fillText(ch, 0, 0);
+        }
+        // Next glyph: one step inward along the spiral, one char on in source.
+        theta += dTheta;
+        r *= decay;
+        idx++;
+        if (idx >= spiralPrefix[li + 1]) {
+          if (idx >= SPIRAL_TOTAL) idx = 0;
+          li = spiralLineOf(idx);
+          kinds = kindsFor(li);
+        }
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.shadowBlur = 0;
+      ctx.textAlign = 'start';
+      ctx.textBaseline = 'top';
+
+      // Faint event-horizon ring at the core, kicked by the beat.
+      ctx.strokeStyle = palette.kw;
+      ctx.globalAlpha = 0.10 + audio.beat.pulse * 0.35;
+      ctx.lineWidth = 1 + audio.beat.pulse * 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rMin * 4 * breathe, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
     // ── Main update/render ───────────────────────────────────────────────
     const scratch = { audio: null, params: null, time: 0 };
 
@@ -730,6 +910,12 @@ export default {
 
       const dt = field.dt;
       const speed = Math.max(0, field.params.scrollSpeed);
+      if (m === 'spiral') {
+        // Glyphs/sec flowing inward; spin rides the mids.
+        spiral.s += speed * 40 * dt;
+        spiral.spin += (0.05 + audio.bands.mids * 0.5) * speed * dt;
+        if (spiral.s > SPIRAL_TOTAL) spiral.s -= SPIRAL_TOTAL; // seamless wrap
+      }
       const fontPx = fontSizeFor(field.params);
       const lineH = Math.round(fontPx * 1.25);
       // Pixels/second for the main stream.
@@ -813,6 +999,7 @@ export default {
         case 'drift':       renderDrift(audio, params);       break;
         case 'spectrum':    renderSpectrum(audio, params);    break;
         case 'heatmap':     renderHeatmap(audio, params);     break;
+        case 'spiral':      renderSpiral(audio, params);      break;
         default:            renderGreenscreen(audio, params); break;
       }
     }
@@ -833,6 +1020,7 @@ export default {
       dispose() {
         tokenCache.clear();
         bandHistory.clear();
+        spiralKinds.clear();
         dropPool.length = 0;
         melt.dispose();
       },
