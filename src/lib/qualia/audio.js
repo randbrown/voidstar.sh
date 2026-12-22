@@ -21,7 +21,8 @@ import { emptyAudioFrame, ema, PLAYER_BINS } from './field.js';
 
 // Duo sets: which adopted sources belong to which player. `a` is the rig side
 // (live input, looper, freeze), `b` is vox — on a 2-in interface that's
-// input 1 → rig, input 2 → vox (micChannel 'right').
+// input 1 → rig, input 2 → vox (micChannel 'right'); on a 4-in interface a
+// stereo player 2 can take inputs 3+4 (micChannel 'pair34').
 export const PLAYER_SOURCES = { a: ['rig', 'looper', 'freeze'], b: ['vocoder'] };
 import { makeLimiter, setLimiterEngaged } from './limiter.js';
 import { openMicStream } from './devices.js';

@@ -5617,12 +5617,16 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
         <span class="seq-prop-label">mic</span>
         <select id="voc-mic" class="ctrl-btn"><option value="">same as main mic</option></select>
       </label>
-      <label class="seq-prop" title="Input channel — 'mix' uses the capture as-is; 'ch 1'/'ch 2' take one input of a stereo interface, so e.g. vox can use input 2 while the rig takes input 1 of the same 2-in device.">
+      <label class="seq-prop" title="Input channel(s) — 'mix' uses the capture as-is; 'ch 1'/'ch 2' take one input of an interface (e.g. vox on input 2 while the rig takes input 1); 'ch 1+2'/'ch 3+4' keep a stereo pair as L/R (a duo partner's stereo board). Inputs 3/4 need the browser to see 4 channels — Chrome may only see 2; the status line says if they're missing.">
         <span class="seq-prop-label">chan</span>
         <select id="voc-mic-chan" class="ctrl-btn">
           <option value="mix">mix</option>
           <option value="left">ch 1</option>
           <option value="right">ch 2</option>
+          <option value="stereo">ch 1+2</option>
+          <option value="ch3">ch 3</option>
+          <option value="ch4">ch 4</option>
+          <option value="pair34">ch 3+4</option>
         </select>
       </label>
       <label class="seq-prop voc-range" title="Noise gate — mutes the vocoder and harmonizer when the mic drops below this level. Shared by both; also breaks acoustic feedback at silence. 0 = gate off.">

@@ -69,9 +69,11 @@ const DEFAULT_CONFIG = {
   compress:    0.45,    // master compression macro (0..1)
   deess:       0.30,    // master de-esser depth (0..1) — tames loud sibilance
   micId:       '',      // '' = follow main mic; else a pinned input deviceId
-  micChannel:  'mix',   // 'mix' (all channels as captured) | 'left' | 'right' — one input
-                        // of a stereo interface, so e.g. vox takes input 2 while the rig
-                        // takes input 1 of the same 2-in device
+  micChannel:  'mix',   // which interface inputs vox hears — see MIC_CHANNEL_MAP:
+                        // 'mix' (as captured) | 'left'/'right' (in 1 / in 2) | 'stereo'
+                        // (1+2) | 'ch3'/'ch4' | 'pair34' (3+4). So vox can take input 2 of a
+                        // 2-in device while the rig takes input 1, or a stereo player 2 on
+                        // inputs 3/4 of a 4-in device (duo sets)
   feedMix:     false,   // route vocoded output into audio-reactive modulation
   flat:        false,   // master chain transparent: no rumble cut / mud dip / presence /
                         // de-ess / compression — only the clip-insurance limiter stays.
@@ -93,6 +95,23 @@ const MIC_CONSTRAINTS = {
   // give. Helps live monitoring + pitch-tracking latency where supported.
   latency: 0,
 };
+
+// Vox input channel modes → the 0-based capture channels each one takes.
+// One channel is centred (mono into the stereo graph, like before); two are
+// kept as L/R so a stereo source (a second player's pedalboard) stays stereo
+// through the passthrough path. 'mix' (null) passes the capture as-is.
+// Keys 'left'/'right' predate the wider modes and stay for saved configs.
+export const MIC_CHANNEL_MAP = {
+  mix: null, left: [0], right: [1], stereo: [0, 1],
+  ch3: [2], ch4: [3], pair34: [2, 3],
+};
+// Highest 1-based input a mode needs — over 2 asks the browser for a
+// 4-channel capture (Chrome has historically capped capture at 2, so the
+// panel reports what actually arrived).
+function micChannelNeeds(mode) {
+  const ch = MIC_CHANNEL_MAP[mode];
+  return ch ? Math.max(...ch) + 1 : 0;
+}
 
 // Carrier voice-pool size when the harmonizer is engaged — one slot per chord
 // tone. Keep in sync with MAX_NOTES in harmonizer.js.
@@ -303,7 +322,9 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
 
   // Graph nodes — reset on every (re)build.
   let micSource    = null;
-  let micSplitter  = null;     // only when micChannel picks one interface channel
+  let micSplitter  = null;     // only when micChannel picks specific interface channels
+  let micMerger    = null;     // L/R re-pack for the two-channel modes ('stereo', 'pair34')
+  let captureChannels = 0;     // channels the browser actually delivered (0 = unknown)
   let inputGate    = null;
   let outBus       = null;
   let outputGain   = null;
@@ -407,7 +428,8 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     if (open) btnToggle.classList.add('active');
     btnToggle.textContent = active ? 'vox ●' : 'vox';
     if (status) {
-      if (active)    status.textContent = muted ? 'live · muted' : 'live';
+      const note = chanNote();
+      if (active)    status.textContent = (muted ? 'live · muted' : 'live') + (note ? ` · ${note}` : '');
       else if (open) status.textContent = '';
     }
   }
@@ -441,7 +463,24 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     // Shared fallback ladder (devices.js): try the requested device, then any
     // default — a stale stored deviceId shouldn't block startup. The vocoder's
     // own MIC_CONSTRAINTS (low-latency hint) is the capture profile.
-    return openMicStream(deviceId, MIC_CONSTRAINTS);
+    // Inputs 3/4 need a wider capture than the default stereo ask.
+    const wide = micChannelNeeds(cfg.micChannel) > 2;
+    return openMicStream(deviceId, wide ? { ...MIC_CONSTRAINTS, channelCount: { ideal: 4 } } : MIC_CONSTRAINTS);
+  }
+  // Channels the capture really has — the track's settings when the browser
+  // reports them (Chrome does), else unknown.
+  function readCaptureChannels() {
+    try { return Number(stream?.getAudioTracks?.()[0]?.getSettings?.().channelCount) || 0; }
+    catch { return 0; }
+  }
+  // Short note when the chosen inputs aren't in the capture ('' when fine).
+  function chanNote() {
+    // Duo stereo passthrough (flat master) still following the main mic is
+    // almost always player 1's interface — player 2 needs their own device.
+    if (stream && cfg.flat && cfg.micChannel === 'stereo' && !cfg.micId) return 'pin mic to player 2\'s interface';
+    const need = micChannelNeeds(cfg.micChannel);
+    if (!stream || !need || !captureChannels || need <= captureChannels) return '';
+    return `browser sees ${captureChannels} input${captureChannels === 1 ? '' : 's'} — in ${need} missing`;
   }
 
   // True when the harmonizer should drive the vocoder carrier into a chord —
@@ -664,18 +703,32 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
 
     // Mic input. `inputGate` is the single fan-out point for everything the
     // mic feeds (filterbank, sibilance, dry, gate sidechain, pitch tracker),
-    // so channel selection is one insert: 'left'/'right' take a single
-    // channel of a stereo interface (rig on input 1, vox on input 2 of the
-    // same 2-in device); 'mix' passes the capture as-is.
+    // so channel selection is one insert (MIC_CHANNEL_MAP): one channel is
+    // taken alone and centred (rig on input 1, vox on input 2 of the same
+    // 2-in device); two are re-packed as L/R so a stereo player 2 on inputs
+    // 3/4 stays stereo through the raw passthrough → master; 'mix' passes the
+    // capture as-is. A channel the capture lacks reads as silence (the status
+    // line says so).
     inputGate = c.createGain(); inputGate.gain.value = 1;
     micSource = c.createMediaStreamSource(stream);
-    if (cfg.micChannel === 'left' || cfg.micChannel === 'right') {
-      micSplitter = c.createChannelSplitter(2);
+    captureChannels = readCaptureChannels();
+    const pick = MIC_CHANNEL_MAP[cfg.micChannel];
+    if (pick) {
+      micSplitter = c.createChannelSplitter(Math.max(4, captureChannels));
       micSource.connect(micSplitter);
-      micSplitter.connect(inputGate, cfg.micChannel === 'left' ? 0 : 1);
+      if (pick.length === 1) {
+        micSplitter.connect(inputGate, pick[0]);
+      } else {
+        micMerger = c.createChannelMerger(2);
+        micSplitter.connect(micMerger, pick[0], 0);
+        micSplitter.connect(micMerger, pick[1], 1);
+        micMerger.connect(inputGate);
+      }
     } else {
       micSource.connect(inputGate);
     }
+    const note = chanNote();
+    if (note && captureChannels < micChannelNeeds(cfg.micChannel)) console.warn(`[qualia] vox chan ${cfg.micChannel}: ${note}. Chrome may cap mic capture at 2 channels — put that player on their own interface (or a virtual device), pin vox to it and use chan 'ch 1+2'.`);
 
     // Input conditioning for the modulator — a high-pass drops rumble and
     // handling noise, a compressor evens out the voice's dynamics so the
@@ -868,6 +921,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     }
     if (micSource) { disc(micSource); micSource = null; }
     if (micSplitter) { disc(micSplitter); micSplitter = null; }
+    if (micMerger)   { disc(micMerger);   micMerger   = null; }
     if (inputGate) { disc(inputGate); inputGate = null; }
     if (voiceHPF)  { disc(voiceHPF);  voiceHPF  = null; }
     if (voiceComp) { disc(voiceComp); voiceComp = null; }
@@ -1172,15 +1226,19 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     if (active) { stop(); await start(); }
   }
 
-  // Input channel — 'mix' (as captured) or one channel of a stereo interface.
-  // A graph-side splitter, so switching only needs the in-place rebuild (the
-  // stream is preserved; no permission prompt / capture restart).
-  function setMicChannel(v) {
-    const next = (v === 'left' || v === 'right') ? v : 'mix';
+  // Input channel(s) — see MIC_CHANNEL_MAP. A graph-side splitter, so
+  // switching usually only needs the in-place rebuild (the stream is
+  // preserved; no capture restart). Crossing into or out of inputs 3/4
+  // changes the capture width, so that re-opens the mic.
+  async function setMicChannel(v) {
+    const next = Object.prototype.hasOwnProperty.call(MIC_CHANNEL_MAP, v) ? v : 'mix';
     if (cfg.micChannel === next) return;
+    const wasWide = micChannelNeeds(cfg.micChannel) > 2;
     cfg.micChannel = next;
     persistSoon();
-    if (active) rebuildGraph();
+    if (!active) return;
+    if (wasWide !== (micChannelNeeds(next) > 2)) { stop(); await start(); }
+    else { rebuildGraph(); refreshButton(); }
   }
 
   // Toggle whether the vocoded output feeds audio-reactive modulation. The
@@ -1408,6 +1466,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     // bailed out on an equal value.
     syncPropsFromCfg();
     micPicker.populate();
+    refreshButton();   // status line notes (e.g. duo stereo still on the main mic)
   }
 
   // ── Wire UI controls ───────────────────────────────────────────────────
@@ -1462,7 +1521,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     }
     elPreset.addEventListener('change', () => {
       const p = VOX_PRESETS[elPreset.value];
-      // Every voice preset is voiced for the clarity chain — only Duo turns
+      // Every voice preset is voiced for the clarity chain — only the Duo presets turn
       // the master flat, so loading any other preset puts it back.
       if (p) applyConfig({ flat: false, ...p.config });
       // The page reacts to some presets beyond vox (Duo moves the rig to ch 1).
