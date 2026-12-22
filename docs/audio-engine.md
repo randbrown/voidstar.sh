@@ -487,8 +487,15 @@ A channel vocoder (mic modulator, internal oscillator/noise carrier) tuned for i
 plus host for the harmonizer's two engines. Owns its own private `AudioContext`. Master clarity
 chain: `outBus → lowcut → mud → presence → de-esser → comp → outputGain → limiter → muteGate →
 destination`. The mic capture asks for stereo (`channelCount: {ideal: 2}`) and the panel's `chan`
-select (`micChannel`: mix / ch 1 / ch 2) can take a single input of a stereo interface — pairs
-with the rig's ch 1/ch 2 input mode so a 2-in device splits rig ↔ vox. A clever pattern throughout: **sidechains drive `AudioParam`s directly** (the
+select (`micChannel`, see `MIC_CHANNEL_MAP`: mix / ch 1 / ch 2 / ch 1+2 / ch 3 / ch 4 / ch 3+4)
+picks interface inputs — one input is centred, a pair stays L/R. It pairs with the rig's ch 1/ch 2
+input mode so a 2-in device splits rig ↔ vox. For a duo partner's **stereo** board, the
+"Duo · player 2 stereo (own interface)" preset sets ch 1+2 and expects vox's mic picker pinned to
+player 2's own interface (e.g. rig on a UMC404HD, player 2 on a UMC204HD); the rig keeps its own
+device untouched. The ch 3/4 modes re-open the capture asking for 4 channels, but Chrome has
+historically capped `getUserMedia` at 2 — when the inputs don't arrive the vox status line reads
+`browser sees N inputs — in 4 missing`, and the fix is a second interface or a virtual stereo
+device made from inputs 3/4 (e.g. Loopback on macOS). A clever pattern throughout: **sidechains drive `AudioParam`s directly** (the
 de-esser sidechain feeds `deEsser.gain`; the noise-gate sidechain feeds the carrier VCAs) rather
 than gating audio. Pitch tracking is a rAF `autoCorrelate` loop. `createVocoder(...)` exposes
 lifecycle, a mixer surface, `getConfig/setConfig` (folds in harmonizer), and a `feedAnalyser`
