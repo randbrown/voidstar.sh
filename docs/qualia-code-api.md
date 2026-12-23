@@ -778,6 +778,10 @@ qualia.channel("audio.bass")       // one channel, 0..1
 qualia.channels()                  // full snapshot
 qualia.bands()                     // {bass, mids, highs, total}
 qualia.crowd()                     // audience aggregate {x, y, energy, ...}
+qualia.channel("pose.rel.head.x")  // RELATIVE pose: movement against the performer's own
+                                   // resting pose (0 wherever they sit) — also .head.y,
+                                   // .shoulderRoll, .shoulderSpan, .wristSpread, .wristMidY
+qualia.channel("pose.motion")      // 0..1 movement energy, any direction
 ```
 
 Inside a pattern, wrap a read in `signal(() => …)` so it's re-read on every

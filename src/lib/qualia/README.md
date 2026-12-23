@@ -202,6 +202,18 @@ Numeric `range` params can declare a `modulators` array. The engine resolves eac
 
 Audio modulators are additionally scaled by the fx's `reactivity` param when present, so adding an `audio.*` modulator automatically respects the global reactivity slider.
 
+**Relative pose (`pose.rel.*`, `pose.motion`) — for performers who can't move around.** The plain `pose.*` channels are *absolute*: where the head is in the frame, how wide the shoulders read. A seated steel player or a singer on a mic stand sits at a constant offset on all of them, forever. The relative channels read the same body features against the performer's **own resting pose** (a slow ~6 s baseline per feature, measured in shoulder widths so camera distance doesn't matter): wherever they sit is 0, a sway or a lean registers, and a held position eases back to 0 as it becomes the new neutral.
+
+| Channel | Reads | Sign (matches the absolute channel it shadows) |
+|---------|-------|------|
+| `pose.rel.head.x` / `pose.rel.head.y` | head sway / nod | screen-right + (mirrored) / down + |
+| `pose.rel.shoulderRoll` | shoulder tilt | right shoulder dropping + |
+| `pose.rel.shoulderSpan` | lean toward / away from the camera | toward + |
+| `pose.rel.wristSpread` / `pose.rel.wristMidY` | hands opening / lifting | apart + / rising − |
+| `pose.motion` | movement energy, any direction | 0..1, fast attack, slow release |
+
+All are 0 with no performer in frame, ease to 0 on a tracking dropout, and never snap on re-entry. Prefer them over `pose.*` for anything that should respond to *movement*; keep `pose.*` for things that should follow *position* (a cursor, a spotlight). They count as pose modulators, so `poseReactivity` scales them. The tracker is `pose-relative.js` (`createPoseRelative()` — instantiate your own if a quale needs a different baseline time); `fx/mahakala.js` is the reference consumer.
+
 **Why use modulators instead of inline audio reads?**
 - The relationship is **discoverable**: it shows up as a pill in the param panel, not buried in the renderer.
 - The user can **tune the amount** live without editing code.

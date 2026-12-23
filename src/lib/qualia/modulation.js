@@ -16,6 +16,18 @@
 //   pose.wristSpread                  ([-1, +1] wide → +)
 //   pose.wristMidY                    ([-1, +1] hands high → -)
 //   pose.confidence                   ([0, 1] mean visibility)
+//   pose.rel.head.x | pose.rel.head.y ([-1, +1] head moved from its resting spot)
+//   pose.rel.shoulderRoll             ([-1, +1] shoulders tilted from rest)
+//   pose.rel.shoulderSpan             ([-1, +1] leaned toward (+) / away from camera)
+//   pose.rel.wristSpread              ([-1, +1] hands moved apart (+) / together)
+//   pose.rel.wristMidY                ([-1, +1] hands raised → -)
+//   pose.motion                       ([0, 1] how fast head + hands are moving)
+//       The pose.rel.* / pose.motion channels are RELATIVE: each is measured
+//       against the performer's own slowly-following resting pose, in shoulder
+//       widths, so a performer locked in place (seated at a steel, at a mic)
+//       still drives them by moving — and they return to 0 when still. Prefer
+//       them over the absolute channels for anything stage-facing. See
+//       pose-relative.js.
 //   crowd.x | crowd.y                 ([-1, +1] mean audience head position)
 //   crowd.energy                      ([0, 1] mean audience motion)
 //   crowd.spread                      ([-1, +1] mean arm spread)
@@ -43,6 +55,7 @@ import {
   poseHeadX, poseHeadY, poseShoulderSpan, poseShoulderRoll,
   poseHeadPitch, poseWristSpread, poseWristMidY, poseConfidence,
 } from './pose-features.js';
+import { createPoseRelative } from './pose-relative.js';
 
 // ── Audio channels ─────────────────────────────────────────────────────
 const AUDIO_CHANNELS = {
@@ -90,6 +103,20 @@ const POSE_CHANNELS = {
   'pose.wristSpread':   poseWristSpread,
   'pose.wristMidY':     poseWristMidY,
   'pose.confidence':    poseConfidence,
+};
+
+// ── Relative pose channels (person 0, measured against their resting pose) ──
+// Stateful (a slow baseline per feature), so these come from one tracker that
+// computeChannels advances once per frame rather than from pure functions.
+const poseRel = createPoseRelative();
+const POSE_REL_CHANNELS = {
+  'pose.rel.head.x':       r => r.headX,
+  'pose.rel.head.y':       r => r.headY,
+  'pose.rel.shoulderRoll': r => r.shoulderRoll,
+  'pose.rel.shoulderSpan': r => r.shoulderSpan,
+  'pose.rel.wristSpread':  r => r.wristSpread,
+  'pose.rel.wristMidY':    r => r.wristMidY,
+  'pose.motion':           r => r.motion,
 };
 
 // ── Second-performer channels (dual camera; camera 2's first person) ────
@@ -143,6 +170,7 @@ export const CHANNEL_IDS = [
   ...Object.keys(AUDIO_CHANNELS),
   ...Object.keys(PLAYER_CHANNELS),
   ...Object.keys(POSE_CHANNELS),
+  ...Object.keys(POSE_REL_CHANNELS),
   ...Object.keys(POSE_B_CHANNELS),
   ...Object.keys(CROWD_CHANNELS),
   ...Object.keys(TIME_CHANNELS),
@@ -156,6 +184,8 @@ export function computeChannels(field, out) {
   const people = field.pose?.people;
   const p0 = people?.[0] ?? null;
   for (const id in POSE_CHANNELS) out[id] = POSE_CHANNELS[id](p0);
+  const rel = poseRel.update(p0, field.pose?.timestamp ?? null, field.dt);
+  for (const id in POSE_REL_CHANNELS) out[id] = POSE_REL_CHANNELS[id](rel);
   // Camera 2's performer, if dual camera is on (a plain loop — no allocation).
   let pB = null;
   if (people) for (let i = 0; i < people.length; i++) if (people[i].cam === 1) { pB = people[i]; break; }
