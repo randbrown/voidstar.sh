@@ -29,6 +29,23 @@ source photo isn't in the repo; only these derived textures are.
 - `pivot` — the relief height that stays put while the mask turns (≈ the
   face's mean height); `aspect` — texture width / height.
 
+## Drawing the mask without the photo
+
+The quale's digital `render` styles are drawn from these maps, not from the
+photograph, so the mask can show up elsewhere on the site as a model rather
+than a picture. What each one reads (see `shadeMask()` in the fx):
+
+| Style | Needs |
+|---|---|
+| `wire`, `points`, `topo` | relief **R** (height) for the form; the colour map only tints the lines — a flat ink colour works as well |
+| `clay`, `normal` | relief **R** only (normals are its finite differences; clay's cavity shading is a blurred copy of it) |
+| `facet` | relief **R** + one colour sample per triangle |
+| `holo` | the colour map's luminance + relief **R** for the fresnel edge |
+| silhouette, glow, outline | relief **G** (the signed distance) and **B** (alpha) alone |
+
+So a wireframe / contour / point-cloud mask costs one 512 px PNG (~170 KB) and
+no photo.
+
 ## Re-baking, or baking another mask
 
 ```sh

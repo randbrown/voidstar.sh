@@ -4,9 +4,7 @@
 // The face IS the home mask: a photograph of Randy's blue Mahākāla, cut out
 // and baked with a relief (height) map so it turns in real parallax instead of
 // sliding around as a flat sticker. Everything else is drawn in light around
-// it, the way a nagthang (black-ground thangka) draws a deity in gold line on
-// black: the fire aureole, the mala, and — for the armed forms — a squat body
-// with its garland and tiger skin, the arms and what they hold.
+// it: the fire aureole, the crown's flames, the mala, the sparks.
 //
 // What is iconography here, and what it is wired to:
 //
@@ -21,7 +19,7 @@
 //     colour (blue · yellow · white · red · green) and a flame that stands on
 //     the skull for as long as that band keeps feeding it.
 //   FIRE AUREOLE — the flames that burn off neurosis are the spectrum itself,
-//     wrapped around the figure: bass at the feet, air at the crown. They hug
+//     wrapped around the mask: bass at the chin, air at the crown. They hug
 //     the mask's true silhouette (a baked distance field).
 //   KĀLA, TIME — `kala` is the clock the fire runs on, and loudness winds it:
 //     silence slows the flames toward stillness, a loud passage makes time
@@ -33,32 +31,49 @@
 //   MOUTH — the hole between the teeth is a real hole: an inner fire burns
 //     behind it, the jaw drops with the bass, and a strong kick roars a ring.
 //
-// Forms (`form`), each the way its lineage paints it:
-//   mask         the home guardian — face and aureole only
-//   bernagchen   two-armed Black-Cloaked One: kartika raised, kapala at the heart
-//   chaturbhuja  four-armed: kartika + kapala, flaming sword, trident
-//   shadbhuja    six-armed: + damaru, skull mala, lasso
-//   chintamani   the White Protector, six-armed, a wish-fulfilling jewel at the heart
-//   daikokuten   the Japanese echo — a mallet and a sack of plenty
+// Render (`render`) — how the mask is drawn. The relief march leaves every
+// pixel knowing its point on the surface, its height and its normal, which is
+// all a 3D viewport knows too, so the same mask can be shown as a model:
+//   photo    as it hangs by the door
+//   clay     the untextured sculpt (a matcap in the colour's own material)
+//   wire     a triangle mesh; its lines bend over the relief, its vertices
+//            spark with the highs
+//   facet    low-poly: one colour and one normal per triangle
+//   points   the mesh's vertices as a point cloud, nearer points larger
+//   topo     contour lines of the height field, crawling on the kāla clock
+//   normal   the tangent-space normal pass
+//   holo     a projection: fresnel edges, scan rows, channels split by the
+//            highs — and the fire shows through it
+// `digitize` is how far a digital render takes over from the photograph (a
+// kick slams it the rest of the way), `mesh` the pitch of the lattice they
+// are all drawn on. Digitized, the surroundings follow: the fire becomes a
+// mesh of flat or wire triangles, embers become pixels and plus signs, the
+// mala a dial of 108 ticks, each eye gets a tracking ring. A change of style
+// is a scan line climbing the screen. And the music plays the model:
+//   kick          a band of light pings down the relief, nose first
+//   bass          swells how far the mesh's lines are lifted over the relief
+//   roar          tears a few rows sideways and drops the mesh one level of
+//                 detail for a few frames
 // Colours (`palette`) recolour only the blue paint of the mask, so the flame
 // brows, teeth and skulls stay as carved: blue (as it hangs, the default),
-// black (Nagpo Chenpo), white, gold, red.
+// black (Nagpo Chenpo, the Great Black One — in wire, a nagthang: gold line
+// on black), white (the White Protector, Chintamani), gold (the bringer of
+// plenty, Daikokuten's echo), red — and void, which is no legend's but
+// voidstar's own: void blue, cyan fire, neural magenta.
 // Rites (`rite`) are the four enlightened activities, as four ways of moving:
 //   pacify     slow, even fire; motes drifting up
 //   enrich     jewels in the five colours rain down
 //   magnetize  the fire swirls and everything spirals inward
 //   subjugate  the fire roars outward, the mask shakes on the kick
-// `auto` picks the rite that belongs to the form/colour. What the hands hold
-// plays too: blades and the mallet strike on the kick, the damaru rattles on
-// the highs, the skull cup and the jewel brighten with the music.
+// `auto` picks the rite that belongs to the colour.
 //
 // Pose — the performer is usually locked in place (seated at a steel), so
 // nothing here reads WHERE they are, only how they move against their own
 // resting pose (the pose.rel.* / pose.motion channels, pose-relative.js):
 //   head sway / nod      → the mask turns and nods with you; the eyes lead
 //   shoulder tilt        → the mask rolls
-//   lean toward camera   → the figure looms          (modulator on `scale`)
-//   hands lift / spread  → the arms raise / the forearms swing open
+//   lean toward camera   → the mask looms            (modulator on `scale`)
+//   hands lift / spread  → embers rise / the flames and the mala open out
 //   movement energy      → stokes the fire and winds time
 //                                          (modulators on `wrath`, `kala`)
 // All of it eases to an idle drift when nobody is in frame.
@@ -78,8 +93,8 @@ import ART from '../../../assets/qualia/mahakala/home.json';
 
 // ── Shader ───────────────────────────────────────────────────────────────────
 // One fullscreen pass. Layers, back to front: mala · fire aureole · skull
-// flames · cloak · arms + implements · the mask (relief-mapped) · sparks,
-// roar rings, third-eye flare.
+// flames · the mask (relief-mapped, in the chosen render style) · sparks,
+// roar rings, third-eye flare, the scan line.
 //
 // Spaces:  p  screen, y up, half-height = 1
 //          m  figure plane: centred on the mask, mask half-height = 1
@@ -139,22 +154,26 @@ uniform vec3  uFlame0;        // deep
 uniform vec3  uFlame1;        // body
 uniform vec3  uFlame2;        // hot core
 uniform vec4  uFlameP;        // length, gain, turbulence, swirl
-uniform vec4  uBody;          // mandorla rx, ry, centre y, 1 when there is a body
 uniform vec4  uLight;         // key light xy, key amount, rim amount
 uniform vec2  uExpo;          // mask exposure, under-light
 
-uniform vec4  uArmA[6];       // shoulder xy, elbow xy
-uniform vec4  uArmB[6];       // wrist xy, implement id, weight
-uniform vec4  uArmC[6];       // implement angle, flash, mirror, _
 uniform vec3  uLineCol;
-uniform vec3  uSkinTint;
-uniform vec4  uFig;           // body, cloak, garland, flesh core brightness
+
+// render style: 0 photo · 1 clay · 2 wire · 3 facet · 4 points · 5 topo ·
+// 6 normal · 7 holo
+uniform vec4  uDig;           // style above the scan line, below it, line height (0..1), digitize
+uniform vec4  uMesh;          // lattice cells / unit, height lift, contour phase, sparkle
+uniform vec4  uPing;          // depth-ping level, its strength, glitch tear, scan-line glow
+uniform vec4  uInk;           // the colour's line ink, how far it replaces the paint's own hue
+uniform vec3  uClay;          // the colour's untextured material
 
 uniform vec4  uMalaP;         // radius (screen), gain, head index, head pulse
 uniform float uMalaFlash;
 uniform vec4  uSpark;         // travel y, travel r, gain cartesian, gain polar
 uniform vec4  uSparkP;        // density, jewel, swirl, highs
 uniform vec4  uFlare;         // third-eye flare: xy (figure), strength, _
+
+float gDig;                   // how digital this pixel is (set first thing in main)
 
 // ── noise ──
 float hash21(vec2 p) {
@@ -235,280 +254,55 @@ vec2 warpQ(vec2 q) {
   return jawQ(q);
 }
 // The relief only needs the jaw (an iris is flat) — this runs per march step.
-float heightAt(vec2 q) { return texture(uRelief, m2uv(jawQ(q))).r; }
+float heightAt(vec2 q) { return textureLod(uRelief, m2uv(jawQ(q)), 0.0).r; }
 
 // Signed distance to the mask silhouette (+ outside), figure units. Past the
 // edge of the baked field it continues as distance to the texture's box.
 float maskSd(vec2 m) {
   vec2 uv = m2uv(m);
   vec2 cuv = clamp(uv, 0.0, 1.0);
-  float sd = (texture(uRelief, cuv).g - 0.5) * 0.5;
+  float sd = (textureLod(uRelief, cuv, 0.0).g - 0.5) * 0.5;
   vec2 o = (uv - cuv) * vec2(2.0 * uA, 2.0);
   float tex = sd + length(o);
   float oval = (length(m / vec2(0.66, 0.94)) - 1.0) * 0.66;
   return mix(oval, tex, step(0.5, uMaskOn));
 }
 
-float smin(float a, float b, float k) {
-  float h = max(k - abs(a - b), 0.0) / k;
-  return min(a, b) - h * h * k * 0.25;
-}
-float sdSeg(vec2 p, vec2 a, vec2 b) {
-  vec2 pa = p - a, ba = b - a;
-  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
-}
-float sdTaper(vec2 p, vec2 a, vec2 b, float ra, float rb, out float h) {
-  vec2 pa = p - a, ba = b - a;
-  h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
-  return length(pa - ba * h) - mix(ra, rb, h);
-}
-float sdBox(vec2 p, vec2 b, float r) {
-  vec2 d = abs(p) - b + r;
-  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
-}
-float sdRhomb(vec2 p, vec2 b) {
-  return (abs(p.x) / b.x + abs(p.y) / b.y - 1.0) * min(b.x, b.y) * 0.72;
-}
-float sdEll(vec2 p, vec2 r) { return (length(p / r) - 1.0) * min(r.x, r.y); }
-
-vec4 over(vec4 dst, vec4 src) { return src + dst * (1.0 - src.a); }
-
-// ── implements ──
-// Local frame: the fist is at the origin, +y is the implement's own "up".
-// Returns a signed distance; e marks the part that glows.
-float implSd(int id, vec2 q, float fl, out float e) {
-  e = 0.0;
-  if (id == 1) {            // kartika — crescent flaying knife on a vajra stem
-    float stem = sdSeg(q, vec2(0.0, 0.03), vec2(0.0, 0.20)) - 0.024;
-    float c1 = length(q - vec2(0.0, 0.07)) - 0.27;
-    float c2 = length(q - vec2(0.03, -0.10)) - 0.33;
-    float blade = max(c1, -c2);
-    float pommel = sdRhomb(q - vec2(0.0, -0.13), vec2(0.040, 0.070));
-    e = smoothstep(0.04, 0.0, -c1) * step(0.0, c2);
-    return min(min(stem, blade), pommel);
-  }
-  if (id == 2) {            // kapala — skull cup, and what burns in it
-    vec2 c = q - vec2(0.0, 0.14);
-    float bowl = max(sdEll(c, vec2(0.16, 0.13)), c.y - 0.012);
-    float lick = noise2(vec2(q.x * 16.0, uKala * 3.0)) * 0.07 + 0.05 + 0.10 * fl;
-    e = smoothstep(lick, 0.0, c.y) * step(0.0, c.y) * smoothstep(0.15, 0.03, abs(c.x));
-    return bowl;
-  }
-  if (id == 3) {            // damaru — hourglass drum with two strikers
-    vec2 c = q - vec2(0.0, 0.17);
-    float drum = max(abs(c.x) - 0.125, abs(c.y) - (0.03 + 0.62 * abs(c.x)));
-    float stem = sdSeg(q, vec2(0.0, 0.03), vec2(0.0, 0.15)) - 0.012;
-    float sw = 0.085 * sin(uTime * 23.0) * fl;
-    float beads = min(length(c - vec2(0.18, sw)), length(c - vec2(-0.18, -sw))) - 0.022;
-    e = smoothstep(0.03, 0.0, abs(abs(c.x) - 0.125)) * step(drum, 0.0);
-    return min(min(drum, stem), beads);
-  }
-  if (id == 4) {            // trishula — trident
-    float shaft = sdSeg(q, vec2(0.0, -0.50), vec2(0.0, 0.62)) - 0.014;
-    float mid = sdRhomb(q - vec2(0.0, 0.80), vec2(0.04, 0.17));
-    vec2 s = vec2(abs(q.x), q.y);
-    float arm = min(sdSeg(s, vec2(0.0, 0.60), vec2(0.118, 0.70)), sdSeg(s, vec2(0.118, 0.70), vec2(0.10, 0.84))) - 0.015;
-    float tip = sdRhomb(s - vec2(0.10, 0.89), vec2(0.025, 0.07));
-    float knob = length(q - vec2(0.0, 0.585)) - 0.036;
-    e = smoothstep(0.62, 0.9, q.y);
-    return min(min(min(shaft, mid), min(arm, tip)), knob);
-  }
-  if (id == 5) {            // akshamala — rosary of skull beads
-    vec2 c = q - vec2(0.0, -0.21);
-    float a = atan(c.y, c.x);
-    float k = floor(a / TAU * 14.0 + 0.5) / 14.0 * TAU;
-    e = 0.35;
-    return length(c - 0.17 * vec2(cos(k), sin(k))) - 0.025;
-  }
-  if (id == 6) {            // pasha — lasso
-    float loop = abs(length(q - vec2(0.05, 0.21)) - 0.15) - 0.012;
-    vec2 t = q; t.x += 0.03 * sin(t.y * 20.0);
-    float tail = sdSeg(t, vec2(0.0, 0.0), vec2(-0.06, -0.30)) - 0.011;
-    float ring = abs(length(q - vec2(-0.06, -0.345)) - 0.032) - 0.011;
-    e = 0.25;
-    return min(min(loop, tail), ring);
-  }
-  if (id == 7) {            // khadga — flaming sword
-    float w = 0.044 * (1.0 - smoothstep(0.58, 0.93, q.y));
-    float blade = max(abs(q.x) - w, max(0.08 - q.y, q.y - 0.93));
-    float guard = sdBox(q - vec2(0.0, 0.07), vec2(0.115, 0.02), 0.012);
-    float grip = sdSeg(q, vec2(0.0, -0.08), vec2(0.0, 0.05)) - 0.02;
-    float pom = length(q - vec2(0.0, -0.105)) - 0.03;
-    e = step(blade, 0.02) * (0.5 + 0.5 * noise2(vec2(q.x * 30.0, q.y * 9.0 - uKala * 4.0)));
-    return min(min(blade, guard), min(grip, pom));
-  }
-  if (id == 8) {            // chintamani — the wish-fulfilling jewel
-    float gem = smin(length(q - vec2(0.0, 0.14)) - 0.088, sdRhomb(q - vec2(0.0, 0.215), vec2(0.055, 0.13)), 0.04);
-    e = 1.0;
-    return gem;
-  }
-  if (id == 9) {            // uchide no kozuchi — the mallet of plenty
-    float handle = sdSeg(q, vec2(0.0, -0.13), vec2(0.0, 0.30)) - 0.021;
-    float head = sdBox(q - vec2(0.0, 0.37), vec2(0.175, 0.098), 0.03);
-    e = smoothstep(0.012, 0.0, abs(length((q - vec2(0.0, 0.37)) * vec2(0.62, 1.0)) - 0.05)) * 0.8;
-    return min(handle, head);
-  }
-  if (id == 10) {           // the sack of treasure, slung behind the shoulder
-    float neck = sdSeg(q, vec2(0.0, 0.0), vec2(0.16, -0.14)) - 0.055;
-    float bag = sdEll(q - vec2(0.36, -0.36), vec2(0.36, 0.33));
-    // a few soft folds gathered toward the neck
-    vec2 g = q - vec2(0.06, -0.04);
-    e = 0.85 + 0.30 * pow(0.5 + 0.5 * cos(atan(g.y, g.x) * 9.0), 3.0) * smoothstep(0.75, 0.15, length(g));
-    return smin(neck, bag, 0.09);
-  }
-  return 1e3;
-}
-vec3 implTone(int id) {
-  if (id == 1 || id == 4 || id == 7) return vec3(0.62, 0.74, 0.95);   // steel
-  if (id == 2 || id == 3 || id == 5) return vec3(0.92, 0.87, 0.74);   // bone
-  if (id == 8) return vec3(0.55, 0.95, 1.0);                          // jewel
-  if (id == 9) return vec3(0.95, 0.70, 0.25);                         // gold wood
-  if (id == 10) return vec3(0.85, 0.82, 0.74);                        // cloth
-  return vec3(1.0, 0.78, 0.36);                                       // rope
-}
-
-// Torso, cloak, garland, arms and implements, composited front-over-back
-// (premultiplied). Drawn nagthang-style: dark flesh, lit at its edges by the
-// fire behind it, outlined in gold.
-vec4 limbs(vec2 m, out vec3 glow) {
-  vec4 acc = vec4(0.0);
-  glow = vec3(0.0);
-  float aa = uPx * 1.5;
-  float lw = 0.008;
-  float tw = uFig.x;
-  float cloak = uFig.y;
-
-  if (tw > 0.004 && m.y < -0.55) {
-    // the squat, pot-bellied body of a wrathful protector — no neck at all
-    float chest = sdSeg(m, vec2(-0.38, -1.14), vec2(0.38, -1.14)) - 0.25;
-    float belly = sdEll(m - vec2(0.0, -1.80), vec2(0.70, 0.84));
-    float d = smin(chest, belly, 0.22);
-    // below the belt a tiger-skin skirt carries the figure off the frame
-    float ys = m.y + 2.36;
-    float skirt = max(abs(m.x) - (0.69 + max(-ys, 0.0) * 0.42), ys);
-    float inSkirt = step(skirt, d) * step(ys, 0.0);
-    d = min(d, skirt);
-    // Bernagchen's cloak: a bell that swallows the body
-    float y = m.y + 0.96;
-    float hw = 0.60 + max(-y, 0.0) * 0.62;
-    float bell = max(abs(m.x) - hw, y - 0.08 * (1.0 - smoothstep(0.0, 0.8, abs(m.x))));
-    d = mix(d, smin(d, bell, 0.20), cloak);
-    float fill = smoothstep(aa, -aa, d);
-    float line = smoothstep(lw + aa, lw, abs(d));
-    float rim = smoothstep(-0.18, 0.0, d);
-    // dark flesh, its edges lit by the fire behind it
-    vec3 flesh = uSkinTint * mix(uFig.w, 0.72, rim) + uFlame1 * rim * rim * rim * uLight.w * 0.32;
-    // the cloak: black brocade — gold folds falling from the shoulders, a lapel
-    float fx = m.x / max(hw, 0.3);
-    float fold = pow(0.5 + 0.5 * cos(fx * 15.0 + sin(m.y * 2.4) * 0.9), 10.0) * smoothstep(-0.05, -0.7, y);
-    float lapel = smoothstep(0.016, 0.006, abs(abs(m.x) - (0.04 + max(-y, 0.0) * 0.30))) * step(y, 0.0) * smoothstep(-1.5, -1.1, y);
-    vec3 cloth = vec3(0.012, 0.012, 0.022) + uLineCol * (0.30 * fold + 0.75 * lapel + 0.06 * rim)
-               + uFlame1 * rim * rim * rim * uLight.w * 0.22;
-    float stripe = smoothstep(0.20, 0.55, sin(m.x * 10.0 + sin(m.y * 6.0) * 1.6 + m.y * 3.0));
-    vec3 tiger = mix(vec3(0.82, 0.44, 0.07), vec3(0.05, 0.03, 0.02), stripe) * (0.34 + 0.46 * rim);
-    flesh = mix(flesh, tiger, inSkirt);
-    flesh = mix(flesh, uLineCol * 0.85, smoothstep(0.050, 0.034, abs(ys + 0.045)) * step(abs(m.x), 0.74));
-    vec3 c = mix(flesh, cloth, cloak);
-    c = mix(c, uLineCol, line * 0.9);
-    float a = max(fill, line) * smoothstep(0.0, 0.6, tw);
-    acc = over(acc, vec4(c * a, a));
-
-    // a garland of bone beads across the chest (the cloak covers it)
-    float gv = uFig.z * (1.0 - cloak);
-    if (gv > 0.01) {
-      vec2 g = (m - vec2(0.0, -1.26)) / vec2(0.50, 0.92);
-      if (g.y < 0.12) {
-        float ga = clamp(atan(g.y, g.x), -PI, 0.0);
-        float k = floor(ga / (PI / 15.0) + 0.5) * (PI / 15.0);
-        vec2 bc = vec2(0.50 * cos(k), -1.26 + 0.92 * sin(k));
-        float bd = length(m - bc) - 0.040;
-        float ba = smoothstep(aa, -aa, bd) * gv;
-        vec3 bcol = vec3(0.92, 0.87, 0.74) * (0.35 + 0.65 * smoothstep(-0.05, 0.0, bd));
-        acc = over(acc, vec4(bcol * ba, ba));
-      }
-    }
-  }
-
-  for (int i = 0; i < 6; i++) {
-    vec4 B = uArmB[i];
-    float w = B.w;
-    if (w < 0.004) continue;
-    vec4 A = uArmA[i];
-    vec4 C = uArmC[i];
-    vec2 S = A.xy, E = A.zw, Wr = B.xy;
-
-    vec2 fdir = normalize(Wr - E + vec2(1e-5, 0.0));
-    vec2 Hc = Wr + fdir * 0.055;
-
-    // implement first — it sits behind the fist that holds it
-    int id = int(B.z + 0.5);
-    if (id > 0) {
-      float isz = 1.12 * max(w, 0.08);
-      float ca = cos(C.x), sa = sin(C.x);
-      vec2 q = m - Hc;
-      q = vec2(ca * q.x + sa * q.y, -sa * q.x + ca * q.y) / isz;
-      q.x *= C.z;
-      if (dot(q, q) < 1.5) {              // nothing an arm holds reaches further
-        float e;
-        float di = implSd(id, q, C.y, e) * isz;
-        vec3 tone = implTone(id);
-        float fill = smoothstep(aa, -aa, di);
-        float line = smoothstep(lw + aa, lw, abs(di));
-        vec3 c = tone * (0.16 + 0.50 * smoothstep(-0.07, 0.0, di));
-        c += tone * e * (0.45 + 1.1 * C.y);
-        c = mix(c, mix(uLineCol, tone, 0.35), line * 0.9);
-        float a = max(fill, line) * smoothstep(0.0, 0.35, w);
-        acc = over(acc, vec4(c * a, a));
-        glow += tone * exp(-max(di, 0.0) * 22.0) * (0.06 + 0.42 * C.y * (0.4 + e)) * w;
-      }
-    }
-    if (length(m - E) > 1.25) continue;   // the arm itself: both bones hang off the elbow
-
-    // short, thick limbs; the cloak turns them into bell sleeves
-    float rs = 0.150 * w, re = mix(0.122, 0.180, cloak) * w, rw = mix(0.094, 0.215, cloak) * w;
-    float h1, h2;
-    float d1 = sdTaper(m, S, E, rs, re, h1);
-    float d2 = sdTaper(m, E, Wr, re, rw, h2);
-    float d = smin(d1, d2, 0.04);
-    float fist = length(m - Hc) - 0.104 * w;
-    float dAll = smin(d, fist, 0.025);
-    float band = d2 < d1
-      ? 1.0 - smoothstep(0.035, 0.05, abs(h2 - 0.80))
-      : 1.0 - smoothstep(0.035, 0.05, abs(h1 - 0.55));
-    // under a cloak the armlets become one gold cuff at the sleeve's mouth
-    float cuff = (d2 < d1 ? 1.0 : 0.0) * (1.0 - smoothstep(0.03, 0.05, abs(h2 - 0.90)));
-    band = mix(band, cuff, cloak);
-    float fill = smoothstep(aa, -aa, dAll);
-    float line = smoothstep(lw + aa, lw, abs(dAll));
-    float rim = smoothstep(-0.11, 0.0, dAll);
-    vec3 lightE = uFlame1 * rim * rim * rim * uLight.w;
-    vec3 flesh = uSkinTint * mix(uFig.w, 0.72, rim) + lightE * 0.32;
-    vec3 cloth = vec3(0.012, 0.012, 0.022) + uLineCol * 0.06 * rim + lightE * 0.22;
-    // the hand stays flesh even under a sleeve
-    vec3 c = mix(flesh, cloth, cloak * step(d, fist));
-    c = mix(c, uLineCol * 0.85, band * 0.85);
-    c = mix(c, uLineCol, line * 0.9);
-    float a = max(fill, line);
-    acc = over(acc, vec4(c * a, a));
-  }
-  return acc;
+// ── the lattice ──
+// One equilateral-triangle mesh is the grammar of every digital style: its
+// edges are the wireframe, its vertices the point cloud, its faces the
+// low-poly facets (and, at a coarser pitch, the fire's).
+// n = cells per figure unit. Returns the centroid of the triangle x falls in;
+// e = distance to the nearest edge of each of the three edge families,
+// v.xy = offset from the nearest vertex (both in figure units), v.z = that
+// vertex's own random number.
+vec2 triCell(vec2 x, float n, out vec3 e, out vec3 v) {
+  vec2 k = vec2(x.x - x.y * 0.57735, x.y * 1.15470) * n;
+  vec2 c = floor(k), f = k - c;
+  float u = f.x + f.y;
+  e = vec3(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y), min(abs(u - 1.0), min(u, 2.0 - u))) * (0.866025 / n);
+  vec2 r = floor(f + 0.5);
+  vec2 dv = f - r;
+  v = vec3(vec2(dv.x + dv.y * 0.5, dv.y * 0.866025) / n, hash21(c + r));
+  vec2 cc = c + (u > 1.0 ? vec2(2.0 / 3.0) : vec2(1.0 / 3.0));
+  return vec2(cc.x + cc.y * 0.5, cc.y * 0.866025) / n;
 }
 
 // ── fire aureole ──
-// sd is the signed distance to what the fire burns around: the mask's own
-// silhouette, or the mandorla behind an armed form. Outside it the fire is
+// sd is the signed distance to the mask's silhouette. Outside it the fire is
 // tongues, carved by noise and bent upward as they leave; how far they reach
-// at each point round the ring is the spectrum (bass at the feet, air at the
-// crown). Inside it (only ever seen behind an armed figure, and through the
-// mouth) it is a darker bed for the limbs to stand against.
-vec3 aureole(vec2 m, float sd, float ring) {
+// at each point round the ring is the spectrum (bass at the chin, air at the
+// crown). Inside it (seen through the mouth, and through the hologram) it is
+// a darker bed.
+vec3 aureole(vec2 m, float sd, float ring, out float field) {
+  field = -1.0;
   float L = uFlameP.x;
   float dOut = max(sd, 0.0);
   // soft halo, always — the figure never sits in pure black
   vec3 col = uFlame0 * exp(-dOut * (3.6 / max(L, 0.05))) * 0.20 * uFlameP.y;
   if (dOut > L * 2.6) return col;
 
-  vec2 c = m - vec2(0.0, uBody.z - 0.10 * (1.0 - uBody.w));
+  vec2 c = m + vec2(0.0, 0.10);
   float r = length(c);
   vec2 w = c - vec2(0.0, 0.50 * r * r / (1.0 + r));      // read from lower down the further out
   float sw = uFlameP.w * r * 1.5;                       // swirl
@@ -521,12 +315,13 @@ vec3 aureole(vec2 m, float sd, float ring) {
           + 0.15 * noise3(vec3(u * 15.0 + 3.0, r * 7.0 - t * 3.1));
   n = 0.5 + (n - 0.5) * (0.55 + 0.95 * uFlameP.z);       // turbulence = how ragged
 
-  float ang = atan(c.x, -c.y);                           // 0 at the feet, ±π at the crown
+  float ang = atan(c.x, -c.y);                           // 0 at the chin, ±π at the crown
   float up = 0.5 - 0.5 * cos(ang);
   float spec = texture(uSpec, vec2(abs(ang) / PI * 0.94 + 0.03, 0.5)).r;
   float len = L * (0.55 + 0.75 * up) * (0.40 + 1.30 * spec) * (1.0 + ring * 0.8);
   float hn = dOut / max(len, 1e-3);
   float body = n * 1.5 - hn * 1.2 - 0.14;
+  field = body;
   float I = smoothstep(0.0, 0.40, body);
   // the root: a hot skin of fire that hugs the outline whatever the tongues do
   float root = exp(-hn * 4.5) * (0.55 + 0.45 * n);
@@ -545,6 +340,37 @@ vec3 aureole(vec2 m, float sd, float ring) {
   return col;
 }
 
+// ── the fire, digitized ──
+// The same flames, drawn the way the mask is: sampled once per triangle of a
+// coarser lattice (flat faces for the solid styles, glowing edges for the
+// wire ones, one point per face for the point cloud), or — for topo — as the
+// contour lines of the flame field itself, flowing outward.
+vec3 meshFire(vec2 m, float sd, float ring, int style) {
+  float fld;
+  if (style == 5) {
+    vec3 f = aureole(m, sd, ring, fld);
+    float w = abs(fract(fld * 3.2 + uKala * 0.55) - 0.5);
+    float line = smoothstep(0.16, 0.03, w) * smoothstep(-0.30, 0.05, fld);
+    return f * (0.07 + 1.6 * line);
+  }
+  vec3 ed, vx;
+  float n = uMesh.x * (style == 4 ? 0.80 : 0.46);
+  vec2 c = triCell(m, n, ed, vx);
+  vec3 f = aureole(c, maskSd(c), ring, fld);
+  // every face catches the light its own way, and the dim ones go out — so
+  // the flame tips break up into loose triangles instead of ending in a slab
+  float l = dot(f, vec3(0.30, 0.59, 0.11));
+  float jit = hash21(c * n * 3.7);
+  f *= (0.45 + 1.0 * jit) * smoothstep(0.05 + 0.10 * jit, 0.32, l);
+  if (style == 4) {
+    float r = (0.06 + 0.20 * sqrt(clamp(l * 1.6, 0.0, 1.0))) / n;
+    return f * 1.6 * (1.0 - smoothstep(r - uPx, r + uPx, length(m - c)));
+  }
+  float line = 1.0 - smoothstep(0.4, 1.4, min(ed.x, min(ed.y, ed.z)) / uPx);
+  if (style == 1 || style == 3 || style == 6) return f * 0.85 * (1.0 - 0.45 * line);
+  return f * (0.08 + 1.5 * line);
+}
+
 // ── mala ──
 vec3 mala(vec2 p) {
   float R = uMalaP.x;
@@ -559,8 +385,10 @@ vec3 mala(vec2 p) {
   float guru = step(idx, 0.5);                          // the bead the count starts from
   float rad = 0.0095 * (0.8 + 0.7 * b.a + 0.9 * guru);
   float bd = length(vec2(along, dr));
-  float core = smoothstep(rad, rad * 0.5, bd);
-  float halo = exp(-bd * bd / (rad * rad * 5.0));
+  // digital: the beads become the ticks of a dial
+  float bt = mix(bd, max(abs(along) * 2.4, abs(dr) * 0.5), gDig);
+  float core = smoothstep(rad, rad * 0.5, bt);
+  float halo = exp(-bd * bd / (rad * rad * 5.0)) * (1.0 - 0.6 * gDig);
   float head = step(abs(idx - uMalaP.z), 0.5) * uMalaP.w;
   vec3 c = b.rgb * (core * (0.10 + 1.25 * b.a) + halo * b.a * 0.55);
   c += uLineCol * core * (0.085 + 0.20 * guru);          // untold beads: faint
@@ -578,6 +406,18 @@ vec3 sparkTint(float r) {
   vec3 jewel = uWisdom[k];
   return mix(ember, jewel, uSparkP.y);
 }
+// An ember is a soft dot; digitized, it is a pixel or a plus sign.
+float sparkShape(vec2 d, float s, float r) {
+  float v = exp(-dot(d, d) / (s * s));
+  if (gDig > 0.001) {
+    vec2 a = abs(d);
+    float px = r > 0.5
+      ? step(max(a.x, a.y), s * 0.75)
+      : step(min(a.x, a.y), s * 0.24) * step(max(a.x, a.y), s * 1.5);
+    v = mix(v, px, gDig);
+  }
+  return v;
+}
 vec3 sparksCart(vec2 p, float sc, float seed) {
   vec2 g = p * sc;
   g.y -= uSpark.x * sc * (0.7 + 0.5 * fract(seed * 0.37));
@@ -588,7 +428,7 @@ vec3 sparksCart(vec2 p, float sc, float seed) {
   vec2 o = (hash22(c * 1.7 + seed + 3.1) - 0.5) * 0.6;
   float tw = 0.5 + 0.5 * sin(uTime * (2.0 + r.y * 7.0) + r.x * 40.0);
   float s = 0.045 + 0.075 * r.y;
-  float v = exp(-dot(f - o, f - o) / (s * s));
+  float v = sparkShape(f - o, s, r.y);
   return sparkTint(r.y) * v * (0.35 + 0.65 * tw) * (0.6 + 0.9 * uSparkP.w);
 }
 vec3 sparksPolar(vec2 m, float seed) {
@@ -603,14 +443,27 @@ vec3 sparksPolar(vec2 m, float seed) {
   vec2 o = (hash22(c * 1.7 + seed + 5.3) - 0.5) * 0.6;
   float tw = 0.5 + 0.5 * sin(uTime * (2.0 + rr.y * 7.0) + rr.x * 40.0);
   float s = 0.05 + 0.07 * rr.y;
-  float v = exp(-dot(f - o, f - o) / (s * s));
+  float v = sparkShape(f - o, s, rr.y);
   return sparkTint(rr.y) * v * (0.35 + 0.65 * tw) * (0.6 + 0.9 * uSparkP.w) * smoothstep(0.25, 0.7, r);
 }
 
 // ── the mask ──
+// The mask's paint at a texel, in the current colour (A → B cross-fade).
+vec3 paint(vec3 c) {
+  vec3 hsv = rgb2hsv(c);
+  float blue = smoothstep(0.47, 0.53, hsv.x) * (1.0 - smoothstep(0.72, 0.78, hsv.x)) * smoothstep(0.12, 0.30, hsv.y);
+  float warm = (1.0 - smoothstep(0.17, 0.22, hsv.x)) * smoothstep(0.30, 0.50, hsv.y) * smoothstep(0.20, 0.40, hsv.z);
+  vec3 o = repaint(c, hsv, blue, warm, uSkinA, uSkinX.x, uSkinX.z);
+  if (uSkinT > 0.001) o = mix(o, repaint(c, hsv, blue, warm, uSkinB, uSkinX.y, uSkinX.w), uSkinT);
+  return o;
+}
+
 // Relief-mapped: march the view ray down through the baked height field so
-// the nose, brows and skulls slide over the face as the mask turns.
-void shadeMask(vec2 m, out float alpha, out vec3 col, out float cavity) {
+// the nose, brows and skulls slide over the face as the mask turns. That
+// leaves every pixel knowing its point on the surface, its height and its
+// normal — which is all a 3D viewport knows too, so the digital styles are
+// just other ways of drawing the same model.
+void shadeMask(vec2 m, float ring, int style, float dg, out float alpha, out vec3 col, out float cavity) {
   vec2 shift = uTilt * uDepth;
   vec2 q = m;
   float travel = length(shift);
@@ -651,12 +504,7 @@ void shadeMask(vec2 m, out float alpha, out vec3 col, out float cavity) {
   float hy = heightAt(q + vec2(0.0, e)) - hc;
   vec3 n = normalize(vec3(-hx * 0.68, -hy * 0.68, 2.0 * e));
 
-  vec3 hsv = rgb2hsv(tex.rgb);
-  float blue = smoothstep(0.47, 0.53, hsv.x) * (1.0 - smoothstep(0.72, 0.78, hsv.x)) * smoothstep(0.12, 0.30, hsv.y);
-  float warm = (1.0 - smoothstep(0.17, 0.22, hsv.x)) * smoothstep(0.30, 0.50, hsv.y) * smoothstep(0.20, 0.40, hsv.z);
-  vec3 cA = repaint(tex.rgb, hsv, blue, warm, uSkinA, uSkinX.x, uSkinX.z);
-  vec3 base = cA;
-  if (uSkinT > 0.001) base = mix(cA, repaint(tex.rgb, hsv, blue, warm, uSkinB, uSkinX.y, uSkinX.w), uSkinT);
+  vec3 base = paint(tex.rgb);
 
   // The photo carries its own soft daylight; add a moving key so the relief
   // reads, a fire rim on the faces that turn away, and a glint on the lacquer.
@@ -673,6 +521,116 @@ void shadeMask(vec2 m, out float alpha, out vec3 col, out float cavity) {
   lit += uFlame1 * base * under * uExpo.y * 0.45;
   lit += mix(uFlame1, uFlame2, 0.4) * (0.15 + 0.85 * base) * exp(-md * md) * uMouthFire * 0.26;
 
+  // ── digitized ──
+  bool digital = style > 0 && dg > 0.001;
+  if (digital) {
+    const vec3 LUM = vec3(0.30, 0.59, 0.11);
+    // the paint at full value, pulled toward the colour's own ink
+    vec3 ink = base / max(max(base.r, max(base.g, base.b)), 0.10);
+    ink = mix(clamp(mix(vec3(dot(ink, LUM)), ink, 1.6), 0.0, 1.0), uInk.rgb, uInk.a);
+    float N = uMesh.x;
+    // the surface lifted by its own height, so lines bend over the relief
+    // even when the mask faces you square on
+    vec2 ql = q + vec2(0.0, hc * uMesh.y);
+    float cov = 1.0;
+    float hp = hc;                       // the height the ping reads
+    // lines and points carry form only through their brightness, so light
+    // them off a steeper normal than the photo needs
+    float form = pow(max(dot(normalize(vec3(n.xy * 2.4, n.z)), Lk), 0.0), 1.4);
+    vec3 d;
+    vec3 ed, vx;
+    if (style == 1) {
+      // clay — the untextured sculpt: a matcap, crevices darkened by how far
+      // each point sits below its (blurred) surroundings
+      float hb = textureLod(uRelief, m2uv(jawQ(q)), 4.5).r;
+      float cav = clamp(0.5 + (hc - hb) * 3.5, 0.0, 1.0);
+      float wrap = max(dot(n, Lk) * 0.62 + 0.38, 0.0);
+      d = uClay * (0.10 + 1.05 * wrap * wrap) * (0.30 + 1.0 * cav);
+      d += vec3(1.0, 0.97, 0.92) * spec * 0.50;
+      d += uFlame1 * rim * uLight.w * 0.55;
+    } else if (style == 2) {
+      // wire — the mesh's edges, brighter where they face the light and
+      // where they are near; its vertices spark with the highs
+      triCell(ql, N, ed, vx);
+      float line = 1.0 - smoothstep(0.30, 1.25, min(ed.x, min(ed.y, ed.z)) / uPx);
+      float node = 1.0 - smoothstep(1.0, 2.2, length(vx.xy) / uPx);
+      float tw = 0.5 + 0.5 * sin(uTime * (3.0 + 7.0 * vx.z) + vx.z * 50.0);
+      d = ink * (line * (0.14 + 1.15 * form + 0.30 * hc * hc) + node * (0.15 + 1.1 * uMesh.w * tw));
+      d += lit * 0.15;
+    } else if (style == 3) {
+      // facet — low-poly: each triangle is the flat plane through its three
+      // corners' heights, in the one colour found at its centre
+      float nf = N * 1.05;
+      vec2 k = vec2(q.x - q.y * 0.57735, q.y * 1.15470) * nf;
+      vec2 c = floor(k), f = k - c;
+      float u = f.x + f.y;
+      bool top = u > 1.0;
+      vec2 A = vec2(c.x + c.y * 0.5, c.y * 0.866025) / nf;
+      vec2 B = A + vec2(1.0, 0.0) / nf, C = A + vec2(0.5, 0.866025) / nf;
+      if (top) A += vec2(1.5, 0.866025) / nf;
+      float hA = heightAt(A), hB = heightAt(B), hC = heightAt(C);
+      vec2 g;
+      g.x = (top ? hA - hC : hB - hA) * nf;
+      g.y = ((top ? hA - hB : hC - hA) * nf - 0.5 * g.x) / 0.866025;
+      vec3 fn = normalize(vec3(-g * 0.62, 1.0));
+      hp = (hA + hB + hC) / 3.0;
+      float lodF = uLod + max(log2(1.0 / (nf * uPx)) - 2.0, 0.0);
+      vec3 pc = paint(textureLod(uColor, m2uv(warpQ((A + B + C) / 3.0)), lodF).rgb);
+      pc = clamp(mix(vec3(dot(pc, LUM)), pc, 1.35), 0.0, 1.0);
+      float df = max(dot(fn, Lk), 0.0);
+      float sf = pow(max(dot(reflect(-Lk, fn), vec3(0.0, 0.0, 1.0)), 0.0), 14.0);
+      d = pc * uExpo.x * (0.22 + 0.95 * df) + vec3(1.0, 0.96, 0.90) * sf * 0.16;
+      d += uFlame1 * pow(clamp(1.0 - fn.z, 0.0, 1.0), 1.5) * uLight.w * 0.4;
+      float de = min(min(f.x, 1.0 - f.x), min(min(f.y, 1.0 - f.y), abs(u - 1.0))) * 0.866025 / nf;
+      d *= 1.0 - 0.45 * (1.0 - smoothstep(0.3, 1.4, de / uPx));
+    } else if (style == 4) {
+      // points — the mesh's vertices as a scan: nearer points are larger,
+      // and the highs make them twinkle
+      float np = N * 1.3;
+      triCell(ql, np, ed, vx);
+      float tw = 0.5 + 0.5 * sin(uTime * (2.0 + 6.0 * vx.z) + vx.z * 50.0);
+      float r = (0.15 + 0.20 * hc + 0.13 * tw * uMesh.w) / np;
+      float pt = 1.0 - smoothstep(r - uPx, r + uPx, length(vx.xy));
+      d = ink * pt * (0.22 + 1.05 * form + 0.30 * hc) + lit * 0.05;
+    } else if (style == 5) {
+      // topo — contour lines of the height field, every fourth one heavier,
+      // crawling down the relief on the kāla clock
+      const float L = 13.0;
+      float t = hc * L + uMesh.z;
+      float idx = floor(t + 0.5);
+      float major = step(mod(idx, 4.0), 0.5);
+      float dpx = abs(t - idx) / (max(length(vec2(hx, hy)) / e, 0.30) * L * uPx);
+      float line = 1.0 - smoothstep(0.5 + 0.7 * major, 1.5 + 0.9 * major, dpx);
+      float band = clamp((floor(t) + 0.5 - uMesh.z) / L, 0.0, 1.0);
+      d = ink * (0.05 + 0.26 * band * band) + ink * line * (0.50 + 0.55 * hc + 0.35 * major);
+    } else if (style == 6) {
+      // normal — the tangent-space normal pass
+      d = (normalize(vec3(n.xy * 2.4, n.z)) * 0.5 + 0.5) * (0.80 + 0.25 * dif);
+    } else {
+      // holo — a projection: fresnel edges, rolling scan rows, the channels
+      // pulled apart by the highs, and you can see the fire through it
+      float off = 0.004 + 0.012 * uMesh.w;
+      float lr = dot(textureLod(uColor, uv + vec2(off, 0.0), uLod + 1.0).rgb, LUM);
+      float lb = dot(textureLod(uColor, uv - vec2(off, 0.0), uLod + 1.0).rgb, LUM);
+      float lg = dot(tex.rgb, LUM);
+      float fres = pow(clamp(1.0 - n.z, 0.0, 1.0), 1.2);
+      float rows = 0.5 + 0.5 * sin(gl_FragCoord.y * 1.5708 + uTime * 5.0);
+      float bar = smoothstep(0.90, 1.0, sin(gl_FragCoord.y / uRes.y * 9.0 - uTime * 1.7));
+      float fl = 0.90 + 0.10 * hash21(vec2(floor(uTime * 24.0), 3.0));
+      d = uInk.rgb * (0.10 + 1.4 * fres) + mix(vec3(lg), vec3(lr, lg, lb), 0.8) * mix(vec3(1.0), uInk.rgb, 0.55) * 1.1;
+      d *= (0.55 + 0.45 * rows) * fl;
+      d += uInk.rgb * bar * 0.22;
+      cov = clamp(0.25 + 0.7 * lg + 0.8 * fres, 0.0, 1.0);
+    }
+    // a kick pings the model: a band of light runs down the relief, from the
+    // tip of the nose out to the rim
+    float pg = (hp - uPing.x) / 0.045;
+    d += ink * exp(-pg * pg) * uPing.y * (style == 6 ? 0.35 : 1.0);
+    d *= 1.0 + ring * 0.9;
+    lit = mix(lit, d, dg);
+    alpha *= mix(1.0, cov, dg);
+  }
+
   // three eyes: the painted iris itself brightens, with a halo over the white
   for (int i = 0; i < 3; i++) {
     vec3 ey = uEyePos[i];
@@ -682,6 +640,15 @@ void shadeMask(vec2 m, out float alpha, out vec3 col, out float cavity) {
     float pupil = smoothstep(ey.z * 0.26, ey.z * 0.44, d);
     lit += base * iris * g * 1.7;
     lit += uEyeCol * exp(-d * d / (ey.z * ey.z * 2.6)) * g * 0.36 * pupil;
+    if (digital) {
+      // …and the model tracks them: a broken ring turning round each eye
+      vec2 r = q - ey.xy;
+      float rr = ey.z * (i == 1 ? 1.55 : 1.9);
+      float a = atan(r.y, r.x) / TAU + uTime * (i == 1 ? -0.07 : 0.05);
+      float arc = step(0.14, abs(fract(a * 4.0) - 0.5));
+      float rl = 1.0 - smoothstep(0.6, 1.6, abs(length(r) - rr) / uPx);
+      lit += uEyeCol * rl * arc * (0.22 + 0.9 * g) * dg;
+    }
   }
   // five skulls: tinted by their charge, flashed by their burst
   for (int i = 0; i < 5; i++) {
@@ -701,6 +668,12 @@ void main() {
   vec2 m = vec2(uRot.x * v.x + uRot.y * v.y, -uRot.y * v.x + uRot.x * v.y);
   vec2 mf = m / uFore;
 
+  // The render style. A change of style is a scan line climbing the screen:
+  // below it the new style, above it the old one.
+  int style = int((vUv.y < uDig.z ? uDig.y : uDig.x) + 0.5);
+  float dg = style > 0 ? uDig.w : 0.0;
+  gDig = dg;
+
   // roar rings leaving the mouth
   float ring = 0.0;
   {
@@ -715,15 +688,22 @@ void main() {
     }
   }
 
+  // a roar tears the digitized mask: a few rows slip sideways for a frame
+  float tear = dg * uPing.z;
+  if (tear > 0.004) {
+    float row = floor(p.y * 19.0), tk = floor(uTime * 30.0);
+    if (hash21(vec2(row, tk)) > 0.66) mf.x += (hash21(vec2(tk, row + 7.0)) - 0.5) * 0.30 * tear;
+  }
+
   // Only pixels the turned mask can actually reach pay for the relief march:
-  // its silhouette can move by the parallax travel, the foreshortening and
-  // the jaw's drop, no further.
+  // its silhouette can move by the parallax travel, the foreshortening, the
+  // jaw's drop and a tear, no further.
   float sdM = maskSd(m);
-  float reach = length(uTilt) * uDepth + (1.0 - min(uFore.x, uFore.y)) * 1.3 + uJaw + 0.03;
+  float reach = length(uTilt) * uDepth + (1.0 - min(uFore.x, uFore.y)) * 1.3 + uJaw + 0.03 + 0.16 * tear;
   float mAlpha = 0.0, cavity = 0.0;
   vec3 mCol = vec3(0.0);
   if (uMaskOn > 0.001 && sdM < reach) {
-    shadeMask(mf, mAlpha, mCol, cavity);
+    shadeMask(mf, ring, style, dg, mAlpha, mCol, cavity);
     mAlpha *= uMaskOn;
   }
 
@@ -732,10 +712,11 @@ void main() {
     vec3 back = vec3(0.004, 0.004, 0.016);
     back += mala(p);
 
-    vec2 bc = m - vec2(0.0, uBody.z);
-    float sdB = sdEll(bc, uBody.xy);
-    float sd = smin(sdM, sdB, 0.14);
-    back += aureole(m, sd, ring);
+    // the fire: flames, or (digitized) a mesh of them
+    float fm = smoothstep(0.35, 0.65, dg);
+    float fld;
+    if (fm < 0.999) back += aureole(m, sdM, ring, fld) * (1.0 - fm);
+    if (fm > 0.001) back += meshFire(m, sdM, ring, style) * fm;
 
     // wisdom flames standing on the crown
     for (int i = 0; i < 5; i++) {
@@ -757,12 +738,6 @@ void main() {
         float x = (length(m - uSkullPos[i].xy) - rb) / 0.022;
         back += uWisdom[i] * exp(-x * x) * st.y * 0.60;
       }
-    }
-
-    if (uFig.x > 0.004) {
-      vec3 lg;
-      vec4 lb = limbs(m, lg);
-      back = back * (1.0 - lb.a) + lb.rgb + lg;
     }
 
     // the fire behind the teeth
@@ -803,6 +778,11 @@ void main() {
                + exp(-abs(dv.y) * 46.0) * exp(-abs(dv.x) * 9.0) * 0.7
                + exp(-length(dv) * 17.0) * 0.9;
     front += mix(uEyeCol, vec3(1.0), 0.55) * star * uFlare.z;
+  }
+  // the scan line itself, and the glow it leaves on what it has just redrawn
+  if (uPing.w > 0.003) {
+    float dy = (vUv.y - uDig.z) * uRes.y;
+    front += uInk.rgb * (exp(-abs(dy) * 0.55) + 0.16 * exp(dy * 0.012) * step(dy, 0.0)) * uPing.w;
   }
   col += front;
 
@@ -854,31 +834,47 @@ const WISDOM = [
 
 // ── Colours ──────────────────────────────────────────────────────────────────
 // skin: [hue, hue-replace 0|1, saturation x, value x], lift, accent hue shift.
+// ink: the line colour of the digital styles, and how far it replaces the
+// paint's own hue there (black is a nagthang: all gold line). clay: the
+// untextured material of the `clay` style.
 const PALETTES = {
   blue: {
-    skin: [0.60, 0, 1.00, 1.00], lift: 0, accent: 0, core: 0.26,
+    skin: [0.60, 0, 1.00, 1.00], lift: 0, accent: 0,
     flame: [[0.50, 0.035, 0.02], [1.00, 0.40, 0.06], [1.00, 0.88, 0.50]],
-    eye: [1.00, 0.80, 0.30], line: [1.00, 0.74, 0.30], tint: [0.10, 0.38, 0.80], rite: 'subjugate',
+    eye: [1.00, 0.80, 0.30], line: [1.00, 0.74, 0.30], rite: 'subjugate',
+    ink: [0.20, 0.62, 1.00, 0.34], clay: [0.13, 0.36, 0.86],
   },
   black: {
-    skin: [0.62, 0, 0.32, 0.30], lift: 0, accent: 0, core: 0.24,
+    skin: [0.62, 0, 0.32, 0.30], lift: 0, accent: 0,
     flame: [[0.42, 0.015, 0.03], [0.96, 0.20, 0.05], [1.00, 0.72, 0.36]],
-    eye: [1.00, 0.34, 0.12], line: [0.98, 0.60, 0.24], tint: [0.085, 0.10, 0.17], rite: 'subjugate',
+    eye: [1.00, 0.34, 0.12], line: [0.98, 0.60, 0.24], rite: 'subjugate',
+    ink: [1.00, 0.68, 0.24, 0.86], clay: [0.10, 0.11, 0.16],
   },
   white: {
-    skin: [0.62, 0, 0.07, 1.10], lift: 0.40, accent: 0, core: 0.58,
+    skin: [0.62, 0, 0.07, 1.10], lift: 0.40, accent: 0,
     flame: [[0.08, 0.14, 0.40], [0.50, 0.74, 1.00], [1.00, 0.97, 0.90]],
-    eye: [0.72, 0.92, 1.00], line: [1.00, 0.90, 0.64], tint: [0.86, 0.90, 0.98], rite: 'pacify',
+    eye: [0.72, 0.92, 1.00], line: [1.00, 0.90, 0.64], rite: 'pacify',
+    ink: [0.78, 0.90, 1.00, 0.50], clay: [0.84, 0.87, 0.94],
   },
   gold: {
-    skin: [0.118, 1, 0.92, 1.42], lift: 0.07, accent: -0.045, core: 0.40,
+    skin: [0.118, 1, 0.92, 1.42], lift: 0.07, accent: -0.045,
     flame: [[0.40, 0.11, 0.02], [1.00, 0.62, 0.10], [1.00, 0.94, 0.64]],
-    eye: [1.00, 0.92, 0.55], line: [1.00, 0.86, 0.46], tint: [0.86, 0.60, 0.13], rite: 'enrich',
+    eye: [1.00, 0.92, 0.55], line: [1.00, 0.86, 0.46], rite: 'enrich',
+    ink: [1.00, 0.80, 0.28, 0.50], clay: [0.90, 0.62, 0.14],
   },
   red: {
-    skin: [0.995, 1, 1.00, 0.96], lift: 0, accent: 0.035, core: 0.30,
+    skin: [0.995, 1, 1.00, 0.96], lift: 0, accent: 0.035,
     flame: [[0.40, 0.0, 0.10], [1.00, 0.10, 0.24], [1.00, 0.64, 0.58]],
-    eye: [1.00, 0.52, 0.42], line: [1.00, 0.70, 0.42], tint: [0.80, 0.08, 0.10], rite: 'magnetize',
+    eye: [1.00, 0.52, 0.42], line: [1.00, 0.70, 0.42], rite: 'magnetize',
+    ink: [1.00, 0.24, 0.30, 0.42], clay: [0.82, 0.09, 0.11],
+  },
+  // Not from the legends: voidstar's own colours (void blue, cyan, neural
+  // magenta) — the mask as the house wears it.
+  void: {
+    skin: [0.715, 1, 0.92, 0.82], lift: 0, accent: -0.21,
+    flame: [[0.04, 0.05, 0.34], [0.00, 0.78, 1.00], [0.78, 1.00, 1.00]],
+    eye: [0.40, 0.94, 1.00], line: [0.40, 0.94, 1.00], rite: 'magnetize',
+    ink: [0.00, 0.83, 1.00, 0.72], clay: [0.30, 0.20, 0.78],
   },
 };
 const PALETTE_IDS = Object.keys(PALETTES);
@@ -896,45 +892,18 @@ const RITES = {
 const RITE_IDS = ['auto', ...Object.keys(RITES)];
 const RITE_KEYS = Object.keys(RITES.pacify);
 
-// ── Forms ────────────────────────────────────────────────────────────────────
-const IMPL = { none: 0, kartika: 1, kapala: 2, damaru: 3, trident: 4, mala: 5, lasso: 6, sword: 7, jewel: 8, mallet: 9, sack: 10 };
-// Rest poses for an arm on the SCREEN-LEFT (the deity's right); mirrored for
-// the other side. Figure units: the mask is centred on the origin with
-// half-height 1, so its chin is near y = -0.95 and the body hangs below it.
-const SHOULDER = [-0.50, -1.16];
-const ARM_POSES = {
-  heartHi: { e: [-0.86, -1.72], w: [-0.30, -1.50] },   // the hand that holds the knife over the cup
-  heartLo: { e: [-0.86, -1.80], w: [-0.26, -1.72] },   // the hand that holds the cup
-  upper:   { e: [-1.10, -1.00], w: [-1.34, -0.32] },
-  mid:     { e: [-1.26, -1.50], w: [-1.78, -1.24] },
-  raise:   { e: [-1.08, -1.52], w: [-1.32, -0.94] },
-  sack:    { e: [-1.02, -1.66], w: [-0.84, -1.10] },
-};
-// Slots are in draw order: 0-1 behind (the outstretched pair), 2-3 the raised
-// pair, 4-5 in front (the hands at the heart). side: -1 = screen-left.
-const arm = (slot, side, pose, impl, ang = 0) => ({ slot, side, pose, impl: IMPL[impl], ang });
-// zoom: mask half-height as a fraction of the screen's; cy: where the mask sits;
-// body: the fire mandorla [rx, ry, centre y]; halfW: the width that must fit
-// (portrait screens shrink the figure to keep it).
-const FORMS = {
-  mask:        { zoom: 0.74, cy: 0.00, body: [0.42, 0.56, 0.0], fig: 0, cloak: 0, halfW: 1.05, arms: [] },
-  bernagchen:  { zoom: 0.58, cy: 0.26, body: [1.80, 1.80, -0.62], fig: 1, cloak: 1, halfW: 1.45,
-    arms: [arm(2, -1, 'raise', 'kartika', 0.35), arm(5, 1, 'heartLo', 'kapala', 0)] },
-  chaturbhuja: { zoom: 0.56, cy: 0.26, body: [1.95, 1.84, -0.62], fig: 1, cloak: 0, halfW: 1.50,
-    arms: [arm(2, -1, 'upper', 'sword', 0.20), arm(3, 1, 'upper', 'trident', 0.14),
-           arm(4, -1, 'heartHi', 'kartika', -0.62), arm(5, 1, 'heartLo', 'kapala', 0)] },
-  shadbhuja:   { zoom: 0.54, cy: 0.26, body: [2.25, 1.90, -0.64], fig: 1, cloak: 0, halfW: 1.55,
-    arms: [arm(0, -1, 'mid', 'damaru', 0.50), arm(1, 1, 'mid', 'lasso', 0.35),
-           arm(2, -1, 'upper', 'mala', 0), arm(3, 1, 'upper', 'trident', 0.14),
-           arm(4, -1, 'heartHi', 'kartika', -0.62), arm(5, 1, 'heartLo', 'kapala', 0)] },
-  chintamani:  { zoom: 0.54, cy: 0.26, body: [2.25, 1.90, -0.64], fig: 1, cloak: 0, halfW: 1.55, rite: 'enrich',
-    arms: [arm(0, -1, 'mid', 'damaru', 0.50), arm(1, 1, 'mid', 'lasso', 0.35),
-           arm(2, -1, 'upper', 'kartika', 0.30), arm(3, 1, 'upper', 'trident', 0.14),
-           arm(4, -1, 'heartHi', 'jewel', 0), arm(5, 1, 'heartLo', 'kapala', 0)] },
-  daikokuten:  { zoom: 0.58, cy: 0.26, body: [1.80, 1.80, -0.62], fig: 1, cloak: 0, halfW: 1.45, rite: 'enrich',
-    arms: [arm(2, -1, 'raise', 'mallet', 0.50), arm(5, 1, 'sack', 'sack', 0)] },
-};
-const FORM_IDS = Object.keys(FORMS);
+// ── Render styles ────────────────────────────────────────────────────────────
+// How the mask is drawn; the index is what the shader switches on. `photo` is
+// the mask as it hangs, the rest are the viewport modes of a 3D package, drawn
+// from the same height field the relief turns on.
+const STYLES = ['photo', 'clay', 'wire', 'facet', 'points', 'topo', 'normal', 'holo'];
+const STYLE_ID = Object.fromEntries(STYLES.map((s, i) => [s, i]));
+
+// Framing: the mask's half-height as a fraction of the screen's, and the
+// half-width that must fit (a portrait screen shrinks the mask to keep it).
+const ZOOM = 0.74;
+const HALF_W = 1.05;
+const MESH_N = 24;            // lattice cells per figure unit at mesh = 1
 
 const SPEC_W = 64;
 const BEADS = 108;
@@ -988,9 +957,14 @@ export default {
   maxDpr: 1.0,
 
   params: [
-    { id: 'form',    label: 'form',   type: 'select', options: FORM_IDS,    default: 'mask' },
+    { id: 'render',  label: 'render', type: 'select', options: STYLES,      default: 'photo' },
     { id: 'palette', label: 'colour', type: 'select', options: PALETTE_IDS, default: 'blue' },
     { id: 'rite',    label: 'rite',   type: 'select', options: RITE_IDS,    default: 'auto' },
+    // how far a digital render takes over from the photograph (nothing to do
+    // while `render` is photo): a kick slams it the rest of the way
+    { id: 'digitize', label: 'digitize', type: 'range', min: 0, max: 1, step: 0.01, default: 0.85,
+      modulators: [{ source: 'audio.beatPulse', mode: 'add', amount: 0.15 }] },
+    { id: 'mesh',    label: 'mesh density', type: 'range', min: 0.4, max: 2.5, step: 0.02, default: 1.0 },
     { id: 'wrath',   label: 'wrath',  type: 'range', min: 0, max: 2, step: 0.02, default: 1.0,
       modulators: [
         { source: 'audio.rms',       mode: 'mul', amount: 0.60 },
@@ -1022,28 +996,39 @@ export default {
     { id: 'poseReactivity', label: 'pose react', type: 'range', min: 0, max: 2, step: 0.05, default: 1.0 },
   ],
 
-  // The forms in the order the lineages tell them, each in its own colour.
-  // `rite` is left alone so a rite the performer pinned survives the walk.
+  // The mask as it hangs, then the same mask through each viewport — every
+  // step in the colour that suits it. `rite` is left alone so a rite the
+  // performer pinned survives the walk.
   autoPhase: {
     steps: [
-      { form: 'mask',        palette: 'blue' },
-      { form: 'bernagchen',  palette: 'black' },
-      { form: 'chaturbhuja', palette: 'blue' },
-      { form: 'shadbhuja',   palette: 'black' },
-      { form: 'chintamani',  palette: 'white' },
-      { form: 'chaturbhuja', palette: 'red' },
-      { form: 'daikokuten',  palette: 'gold' },
+      { render: 'photo',  palette: 'blue' },
+      { render: 'wire',   palette: 'blue' },
+      { render: 'facet',  palette: 'red' },
+      { render: 'points', palette: 'white' },
+      { render: 'wire',   palette: 'black' },
+      { render: 'clay',   palette: 'gold' },
+      { render: 'topo',   palette: 'void' },
+      { render: 'photo',  palette: 'black' },
+      { render: 'holo',   palette: 'void' },
+      { render: 'normal', palette: 'blue' },
     ],
   },
 
   presets: {
-    default:    { form: 'mask', palette: 'blue', rite: 'auto', wrath: 1.0, kala: 1.0, scale: 1.0, relief: 1.0, gaze: 1.0, mala: 0.8, sparks: 1.0, reactivity: 1.0, poseReactivity: 1.0 },
-    still:      { form: 'mask', palette: 'blue', rite: 'pacify', wrath: 0.6, kala: 0.5, sparks: 0.6 },
-    nagpo:      { form: 'shadbhuja', palette: 'black', rite: 'subjugate', wrath: 1.3 },
-    bernagchen: { form: 'bernagchen', palette: 'black', rite: 'auto' },
-    chintamani: { form: 'chintamani', palette: 'white', rite: 'enrich', wrath: 0.8, sparks: 1.3 },
-    wang:       { form: 'chaturbhuja', palette: 'red', rite: 'magnetize' },
-    daikokuten: { form: 'daikokuten', palette: 'gold', rite: 'enrich', wrath: 0.7, sparks: 1.4 },
+    default:    { render: 'photo', palette: 'blue', rite: 'auto', digitize: 0.85, mesh: 1.0, wrath: 1.0, kala: 1.0, scale: 1.0, relief: 1.0, gaze: 1.0, mala: 0.8, sparks: 1.0, reactivity: 1.0, poseReactivity: 1.0 },
+    still:      { render: 'photo', palette: 'blue', rite: 'pacify', wrath: 0.6, kala: 0.5, sparks: 0.6 },
+    // the colours the legends give him
+    nagpo:      { render: 'photo', palette: 'black', rite: 'subjugate', wrath: 1.3 },
+    chintamani: { render: 'photo', palette: 'white', rite: 'enrich', wrath: 0.8, sparks: 1.3 },
+    wang:       { render: 'photo', palette: 'red', rite: 'magnetize' },
+    daikokuten: { render: 'photo', palette: 'gold', rite: 'enrich', wrath: 0.7, sparks: 1.4 },
+    // the digital ones
+    wireframe:  { render: 'wire', palette: 'blue', rite: 'auto', digitize: 0.85, mesh: 1.0 },
+    nagthang:   { render: 'wire', palette: 'black', rite: 'subjugate', digitize: 1.0, mesh: 1.2 },
+    lowpoly:    { render: 'facet', palette: 'blue', rite: 'auto', digitize: 1.0, mesh: 0.8 },
+    pointcloud: { render: 'points', palette: 'white', rite: 'pacify', digitize: 1.0, mesh: 1.0 },
+    sculpt:     { render: 'clay', palette: 'gold', rite: 'enrich', digitize: 1.0 },
+    voidstar:   { render: 'holo', palette: 'void', rite: 'magnetize', digitize: 1.0, mesh: 1.0 },
   },
 
   create(canvas, { gl }) {
@@ -1090,6 +1075,9 @@ export default {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.bindTexture(gl.TEXTURE_2D, reliefTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, art.relief);
+      // mips for the clay style's cavity shading; every other read asks for level 0
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.bindTexture(gl.TEXTURE_2D, null);
       texH = art.color.height;
       artUploaded = true;
@@ -1141,28 +1129,21 @@ export default {
     let gazeX = 0, gazeY = 0, sacX = 0, sacY = 0, sacT = 1.5;
     let shakeX = 0, shakeY = 0, nodS = 0;
     let flareS = 0;
-    // form / colour / rite cross-fades
+    // colour / rite cross-fades
     const rite = { ...RITES.subjugate };
-    let formCur = null;
-    const body = new Float32Array([0.42, 0.56, 0, 0]);   // rx, ry, cy, glow
-    let cloakS = 0, figS = 0, zoomForm = 0.74, cyForm = 0, halfWForm = 1.05;
     let palA = 'blue', palB = 'blue', palT = 0;
-    const flame = new Float32Array(9), eyeCol = new Float32Array(3), lineCol = new Float32Array(3), tintCol = new Float32Array(3);
-    let coreS = PALETTES.blue.core;
+    const flame = new Float32Array(9), eyeCol = new Float32Array(3), lineCol = new Float32Array(3);
+    const inkCol = new Float32Array(4), clayCol = new Float32Array(3);
     {
       const P = PALETTES.blue;
       for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) flame[i * 3 + k] = P.flame[i][k];
-      eyeCol.set(P.eye); lineCol.set(P.line); tintCol.set(P.tint);
+      eyeCol.set(P.eye); lineCol.set(P.line); inkCol.set(P.ink); clayCol.set(P.clay);
     }
-
-    // arms: slot state eased toward the active form's spec
-    const arms = [];
-    for (let i = 0; i < 6; i++) {
-      arms.push({ w: 0, impl: 0, side: i % 2 ? 1 : -1, pose: ARM_POSES.heartLo, ang: 0, angS: 0,
-                  ex: 0, ey: 0, wx: 0, wy: 0, primed: false, flash: 0, chop: 0, phase: i * 1.7 + 0.4 });
-    }
-    const armA = new Float32Array(24), armB = new Float32Array(24), armC = new Float32Array(24);
-    const formSpec = new Array(6).fill(null);
+    // render style: a change is a scan line climbing the screen (old above
+    // it, new below); -1 = take the first frame's style without a scan
+    let styA = -1, styB = -1, scanT = 1;
+    // digital extras: the depth ping, the roar's tear, a level-of-detail pop
+    let pingLevel = 0, pingS = 0, pingIdle = 2.5, tearS = 0, lodT = 0;
 
     // uniform scratch
     const uEyePos   = new Float32Array(9);
@@ -1178,7 +1159,7 @@ export default {
       jaw: 0, gx: 0, gy: 0, fire: 0.3, flameLen: 0.3, flameGain: 1, lightX: 0.4, lightY: 0.5,
       key: 0.4, rim: 0.4, expo: 0.95, under: 0.2, malaR: 0.9, malaGain: 0.8,
       sparkCart: 0, sparkPolar: 0, density: 0.3, highs: 0, flare: 0, flareX: 0, flareY: 0,
-      skinT: 0,
+      skinT: 0, digit: 0, scan: 0, scanGlow: 0, meshN: MESH_N, lift: 0.1, tear: 0,
     };
 
     function tellBead(strength, r, g, b, t) {
@@ -1198,6 +1179,9 @@ export default {
       }
       ring[slot * 3] = 0; ring[slot * 3 + 1] = strength; ring[slot * 3 + 2] = strength;
       lastRingT = t;
+      // digitized, a roar also tears the mask and drops its mesh a level of detail
+      tearS = Math.min(1, strength);
+      lodT = 0.11;
     }
 
     function update(field) {
@@ -1211,24 +1195,22 @@ export default {
       const pg = p.poseReactivity == null ? 1 : p.poseReactivity;
       scr.time = t;
 
-      // ── form / colour / rite targets ────────────────────────────────────
-      const form = FORMS[p.form] || FORMS.mask;
-      if (form !== formCur) {
-        formCur = form;
-        formSpec.fill(null);
-        for (const a of form.arms) formSpec[a.slot] = a;
+      // ── render style / colour / rite targets ────────────────────────────
+      const styWant = STYLE_ID[p.render] ?? 0;
+      if (styB < 0) { styA = styB = styWant; scanT = 1; }
+      if (styWant !== styB) {
+        if (scanT > 0.5) styA = styB;           // changed mid-scan: start from the nearer style
+        styB = styWant;
+        scanT = 0;
       }
-      const kForm = 1 - Math.exp(-dt * 2.6);
-      body[0] += (form.body[0] - body[0]) * kForm;
-      body[1] += (form.body[1] - body[1]) * kForm;
-      body[2] += (form.body[2] - body[2]) * kForm;
-      body[3] += (form.fig - body[3]) * kForm;
-      figS += (form.fig - figS) * kForm;
-      if (figS < 0.003 && !form.fig) figS = 0;
-      cloakS += (form.cloak - cloakS) * kForm;
-      zoomForm += (form.zoom - zoomForm) * kForm;
-      cyForm += (form.cy - cyForm) * kForm;
-      halfWForm += (form.halfW - halfWForm) * kForm;
+      if (styA !== styB) {
+        scanT = Math.min(1, scanT + dt / 1.1);
+        if (scanT >= 1) styA = styB;
+      }
+      const scanning = styA !== styB;
+      scr.scan = scanning ? scanT * 1.04 - 0.02 : 0;
+      scr.scanGlow = scanning ? Math.sin(Math.PI * scanT) ** 0.5 : 0;
+      scr.digit = clamp(p.digitize == null ? 0.85 : p.digitize, 0, 1);
 
       // colour: cross-fade A → B, then B becomes A
       const palWant = PALETTES[p.palette] ? p.palette : 'blue';
@@ -1248,14 +1230,14 @@ export default {
           for (let c = 0; c < 3; c++) flame[i * 3 + c] = A.flame[i][c] + (B.flame[i][c] - A.flame[i][c]) * k;
           eyeCol[i]  = A.eye[i]  + (B.eye[i]  - A.eye[i])  * k;
           lineCol[i] = A.line[i] + (B.line[i] - A.line[i]) * k;
-          tintCol[i] = A.tint[i] + (B.tint[i] - A.tint[i]) * k;
+          clayCol[i] = A.clay[i] + (B.clay[i] - A.clay[i]) * k;
         }
-        coreS = A.core + (B.core - A.core) * k;
+        for (let i = 0; i < 4; i++) inkCol[i] = A.ink[i] + (B.ink[i] - A.ink[i]) * k;
       }
 
       const riteId = p.rite && p.rite !== 'auto' && RITES[p.rite]
         ? p.rite
-        : (form.rite || PALETTES[palWant].rite);
+        : PALETTES[palWant].rite;
       const R = RITES[riteId];
       const kRite = 1 - Math.exp(-dt * 1.6);
       for (let i = 0; i < RITE_KEYS.length; i++) {
@@ -1394,7 +1376,6 @@ export default {
       const relRol = (ch ? ch['pose.rel.shoulderRoll'] || 0 : 0) * pg;
       const relSpr = (ch ? ch['pose.rel.wristSpread'] || 0 : 0) * pg;
       const relLift = -(ch ? ch['pose.rel.wristMidY'] || 0 : 0) * pg;       // hands up → +
-      const motion = clamp((ch ? ch['pose.motion'] || 0 : 0) * pg, 0, 1.5);
       const crowdSway = ch ? ch['crowd.sway'] || 0 : 0;
 
       // The mask turns with the performer; with nobody there it drifts alone.
@@ -1431,19 +1412,23 @@ export default {
       scr.depth = 0.52 * relief;
       scr.rot = clamp(rollS, -0.4, 0.4);
 
-      // placement: fit the form to the screen, portrait included
+      // placement: fit the mask to the screen, portrait included
       const asp = W / Math.max(1, H);
       const userScale = p.scale == null ? 1 : p.scale;
-      const want = zoomForm * userScale * (1 + beatPulse * 0.012 * rite.shake);
-      // a narrow (portrait) screen shrinks the figure until its width fits
-      scr.scale = Math.min(want, (asp / halfWForm) * 0.96 * userScale);
+      const want = ZOOM * userScale * (1 + beatPulse * 0.012 * rite.shake);
+      // a narrow (portrait) screen shrinks the mask until its width fits
+      scr.scale = Math.min(want, (asp / HALF_W) * 0.96 * userScale);
       scr.cx = shakeX;
-      scr.cy = cyForm * Math.min(1, scr.scale / Math.max(0.05, zoomForm)) + shakeY;
-      scr.malaR = Math.min(0.90, asp * 0.93);
+      scr.cy = shakeY;
+      // open hands open the ring a little
+      scr.malaR = Math.min(0.90, asp * 0.93) * (1 + 0.05 * clamp(relSpr, -1, 1));
       scr.malaGain = p.mala == null ? 0.8 : p.mala;
 
       // fire
-      scr.flameLen = (0.20 + 0.30 * energyS + 0.16 * bass + 0.07 * beatPulse) * rite.len * (0.35 + 0.65 * wrath) * (1 + body[3] * 0.25);
+      // (hands spreading apart fan the flames out; hands lifting send the embers up)
+      scr.flameLen = (0.20 + 0.30 * energyS + 0.16 * bass + 0.07 * beatPulse) * rite.len * (0.35 + 0.65 * wrath)
+                   * (1 + 0.30 * clamp(relSpr, -1, 1));
+      travelY += dt * 0.45 * clamp(relLift, -1, 1);
       scr.flameGain = (0.52 + 0.50 * energyS + 0.20 * beatPulse) * rite.gain * (0.30 + 0.70 * Math.min(1.6, wrath));
       // light: a slow orbit, pulled toward the mouth fire on a hit
       scr.lightX = 0.55 * Math.sin(kalaT * 0.35) + yawS * 0.6;
@@ -1455,7 +1440,7 @@ export default {
 
       // sparks
       const sparks = p.sparks == null ? 1 : p.sparks;
-      scr.density = clamp(0.10 + 0.22 * sparks + 0.10 * energyS, 0, 0.62);
+      scr.density = clamp(0.10 + 0.22 * sparks + 0.10 * energyS + 0.10 * Math.min(1, Math.abs(relLift)), 0, 0.62);
       scr.sparkCart = rite.cart * sparks * (0.45 + 0.9 * energyS);
       scr.sparkPolar = rite.polar * sparks * (0.35 + 0.9 * energyS + 0.5 * beatPulse);
       scr.highs = clamp(highs * 0.8 + highsPulse * 0.7, 0, 1);
@@ -1473,78 +1458,26 @@ export default {
         uSkullTop[i * 4 + 3] = s.ay;
       }
 
-      // ── arms ────────────────────────────────────────────────────────────
-      const kArm = 1 - Math.exp(-dt * 7);
-      const kW = 1 - Math.exp(-dt * 3.2);
-      for (let i = 0; i < 6; i++) {
-        const a = arms[i];
-        const spec = formSpec[i];
-        let wT = spec ? 1 : 0;
-        if (spec && (a.impl !== spec.impl || a.side !== spec.side || a.pose !== ARM_POSES[spec.pose])) {
-          if (a.w > 0.04) wT = 0;                   // fold away before changing hands
-          else { a.impl = spec.impl; a.side = spec.side; a.pose = ARM_POSES[spec.pose]; a.primed = false; }
-        }
-        if (spec && wT) a.ang = spec.ang;
-        a.w += (wT - a.w) * kW;
-        if (a.w < 0.003 && wT === 0) { a.w = 0; }
-        const o = i * 4;
-        const side = a.side;
-        const sxh = SHOULDER[0] * -side, syh = SHOULDER[1];       // side -1 → x negative
-        // Swing, as two angles (+ lifts the arm / curls the forearm toward the
-        // body): an idle sway that movement stirs up, the performer's hands
-        // lifting (raise) and opening (the forearms swing out), a lean into the
-        // bass — then, on top, whatever this hand's implement does on the kick.
-        const heart = a.pose === ARM_POSES.heartHi || a.pose === ARM_POSES.heartLo;
-        a.chop += ((beatPulse * rite.jaw) - a.chop) * (1 - Math.exp(-dt * 20));
-        let raise = 0.045 * Math.sin(t * 0.7 + a.phase) * (1 + 2.2 * motion)
-                  + (heart ? 0.10 : 0.28) * relLift + (heart ? 0 : 0.10) * bass;
-        raise = clamp(raise, -0.30, 0.42);
-        let fore = 0.05 * Math.sin(t * 0.9 + a.phase * 1.3) - (heart ? 0.10 : 0.22) * relSpr;
-        let flash = 0;
-        let angOff = 0;
-        if (a.impl === IMPL.kartika || a.impl === IMPL.mallet || a.impl === IMPL.sword) {
-          // the strike lands ON the kick: a raised arm drops, the knife at the
-          // heart comes down toward the cup
-          if (heart) fore += a.chop * 0.30; else raise -= a.chop * 0.50;
-          flash = a.chop;
-        } else if (a.impl === IMPL.kapala) {
-          flash = clamp(mids * 1.2 + beatPulse * 0.3, 0, 1);
-        } else if (a.impl === IMPL.damaru) {
-          flash = clamp(highsPulse * 1.2 + highs * 0.4, 0, 1);
-          angOff = 0.5 * Math.sin(t * 21) * flash;
-        } else if (a.impl === IMPL.trident) {
-          flash = clamp(beatPulse * 0.8 + bass * 0.4, 0, 1);
-        } else if (a.impl === IMPL.jewel) {
-          flash = clamp(0.35 + total * 1.1 + malaFlash, 0, 1.4);
-        } else if (a.impl === IMPL.mala) {
-          angOff = 0.22 * Math.sin(t * 1.3 + a.phase) * (1 + motion);
-          flash = malaPulse * 0.6;
-        } else if (a.impl === IMPL.lasso) {
-          angOff = 0.18 * Math.sin(t * 1.1 + a.phase);
-          flash = clamp(mids * 0.6, 0, 1);
-        }
-        const grow = a.w * a.w * (3 - 2 * a.w);
-        const P = a.pose;
-        // pose vectors for the screen-left arm, mirrored by side
-        const vex = (P.e[0] - SHOULDER[0]) * -side, vey = P.e[1] - SHOULDER[1];
-        const vwx = (P.w[0] - P.e[0]) * -side,      vwy = P.w[1] - P.e[1];
-        const a1 = raise * side, a2 = (raise * 0.25 + fore) * side;
-        const c1 = Math.cos(a1), s1 = Math.sin(a1);
-        const c2 = Math.cos(a1 + a2), s2 = Math.sin(a1 + a2);
-        const exT = sxh + (c1 * vex - s1 * vey) * grow, eyT = syh + (s1 * vex + c1 * vey) * grow;
-        const wxT = exT + (c2 * vwx - s2 * vwy) * grow, wyT = eyT + (s2 * vwx + c2 * vwy) * grow;
-        if (!a.primed) { a.ex = exT; a.ey = eyT; a.wx = wxT; a.wy = wyT; a.primed = true; }
-        a.ex += (exT - a.ex) * kArm; a.ey += (eyT - a.ey) * kArm;
-        a.wx += (wxT - a.wx) * kArm; a.wy += (wyT - a.wy) * kArm;
-        a.flash += (flash - a.flash) * (1 - Math.exp(-dt * 16));
-        // implement angle: authored for the screen-left hand, mirrored with it;
-        // the arm's swing carries into it so a strike tips the blade too
-        const angT = (a.ang + angOff) * -side + (heart ? a2 * 0.6 : a1 + a2 * 0.5);
-        a.angS += (angT - a.angS) * kArm;
-        armA[o] = sxh; armA[o + 1] = syh; armA[o + 2] = a.ex; armA[o + 3] = a.ey;
-        armB[o] = a.wx; armB[o + 1] = a.wy; armB[o + 2] = a.impl; armB[o + 3] = a.w;
-        armC[o] = a.angS; armC[o + 1] = a.flash; armC[o + 2] = -side; armC[o + 3] = 0;
+      // ── digital extras ──────────────────────────────────────────────────
+      // The ping: every kick sends a band of light down the relief, nose
+      // first. With no audio one goes out every few seconds on its own.
+      if (beatEdge) {
+        pingLevel = 1.05; pingS = clamp(0.45 + beatPulse * 0.6, 0, 1);
+      } else if (!audioOn) {
+        pingIdle -= dt;
+        if (pingIdle <= 0) { pingIdle = 4.5; pingLevel = 1.05; pingS = 0.5; }
       }
+      pingLevel -= dt * (audioOn ? 2.4 : 0.9);
+      pingS *= Math.exp(-dt * (audioOn ? 3.2 : 1.1));
+      tearS *= Math.exp(-dt * 9);
+      lodT = Math.max(0, lodT - dt);
+      scr.tear = tearS * Math.min(1, wrath);
+      // The mesh: `mesh` sets its pitch (never finer than the screen can
+      // draw), a roar drops it a level of detail for a few frames, and the
+      // bass swells how far its lines are lifted over the relief.
+      const pxFig = 2 / (scr.scale * Math.max(1, H));
+      scr.meshN = Math.min(MESH_N * (p.mesh == null ? 1 : p.mesh), 0.079 / pxFig) * (lodT > 0 ? 0.5 : 1);
+      scr.lift = 0.17 * relief * (1 + 0.7 * bass + 0.4 * beatPulse);
 
       // fade the art in once it has landed
       maskOn += ((artUploaded ? 1 : 0) - maskOn) * (1 - Math.exp(-dt * 3.5));
@@ -1619,16 +1552,16 @@ export default {
       gl.uniform3f(U('uFlame1'), flame[3], flame[4], flame[5]);
       gl.uniform3f(U('uFlame2'), flame[6], flame[7], flame[8]);
       gl.uniform4f(U('uFlameP'), scr.flameLen, scr.flameGain, rite.turb, rite.swirl);
-      gl.uniform4f(U('uBody'), body[0], body[1], body[2], body[3]);
       gl.uniform4f(U('uLight'), scr.lightX, scr.lightY, scr.key, scr.rim);
       gl.uniform2f(U('uExpo'), scr.expo, scr.under);
 
-      gl.uniform4fv(U('uArmA[0]'), armA);
-      gl.uniform4fv(U('uArmB[0]'), armB);
-      gl.uniform4fv(U('uArmC[0]'), armC);
       gl.uniform3fv(U('uLineCol'), lineCol);
-      gl.uniform3fv(U('uSkinTint'), tintCol);
-      gl.uniform4f(U('uFig'), figS, cloakS, 1, coreS);
+
+      gl.uniform4f(U('uDig'), Math.max(0, styA), Math.max(0, styB), scr.scan, scr.digit);
+      gl.uniform4f(U('uMesh'), scr.meshN, scr.lift, kalaT * 0.5, scr.highs);
+      gl.uniform4f(U('uPing'), pingLevel, pingS, scr.tear, scr.scanGlow);
+      gl.uniform4fv(U('uInk'), inkCol);
+      gl.uniform3fv(U('uClay'), clayCol);
 
       gl.uniform4f(U('uMalaP'), scr.malaR, scr.malaGain, malaHead, malaPulse);
       gl.uniform1f(U('uMalaFlash'), malaFlash);
