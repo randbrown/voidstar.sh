@@ -130,6 +130,7 @@ const float M_MID = ${fl(0.5 * (EYE_L[0] + EYE_R[0]))};                         
 const vec3  M_BLUE = vec3(0.071, 0.231, 0.604);          // the canon blue
 const vec3  M_LUMA = vec3(0.30, 0.59, 0.11);
 const vec3  M_KEY = vec3(-0.4795, 0.6193, 0.6193);       // the kit's key light
+const float M_KEPT = 0.55;                               // how much of its own light the photograph keeps in a dark look
 const float M_DEPTH = 0.42;                              // height of relief 1, world units
 const float M_SPREAD = ${fl(SPREAD)}, M_SPAN = ${fl(SPAN)};          // how far the bloom's front lags from brow to chin; the mask's span from the third eye
 
@@ -236,7 +237,7 @@ vec3 mBeadPaint(vec3 p, float chance) {
   float cool = ss(-0.03, 0.10, p.b - p.r) * ss(0.10, 0.30, sat);
   float warm = ss(0.03, 0.16, p.r - p.b) * ss(0.22, 0.50, sat);
   float yel = ss(0.30, 0.82, p.g / max(p.r, 0.02));
-  vec3 wt = mWarm(mix(mix(candy(1.0), candy(0.0), ss(0.0, 0.5, yel)), candy(6.0), ss(0.5, 1.0, yel)));
+  vec3 wt = mWarm(mix(mix(candy(1.0, 0.0), candy(0.0, 0.0), ss(0.0, 0.5, yel)), candy(6.0, 0.0), ss(0.5, 1.0, yel)));
   wt = mix(wt * wt * 0.55, wt * 1.10, ss(0.06, 0.60, l));               // its shade is deeper, not browner
   vec3 bt = mix(M_BLUE * 1.10, vec3(0.08, 0.36, 0.95), ss(0.06, 0.20, l));
   bt = mix(bt, vec3(0.14, 0.60, 1.00), ss(0.18, 0.40, l));
@@ -248,8 +249,21 @@ vec3 mBeadPaint(vec3 p, float chance) {
   vec3 dk = mix(vec3(0.10, 0.20, 0.62), vec3(0.30, 0.14, 0.55), step(0.5, chance)) * (0.45 + 1.5 * l);
   c = mix(c, dk, neither * ss(0.48, 0.30, l) * 0.80);                                           // cool glass
   // here and there on the blue, a pearl of the palette
-  c = mix(c, mix(candy(6.0), vec3(0.40, 0.94, 1.00), step(0.965, chance)) * (0.55 + 0.5 * l), cool * step(0.93, chance) * 0.8);
+  c = mix(c, mix(candy(6.0, 0.0), vec3(0.40, 0.94, 1.00), step(0.965, chance)) * (0.55 + 0.5 * l), cool * step(0.93, chance) * 0.8);
   return c * (0.92 + 0.20 * chance);
+}
+
+// A drawing of the mask in light, for a look that turns its body dark: a line wherever one paint meets the
+// next, in the colour of the brighter of the two. a: the point in the art.
+vec3 mLines(vec2 a, float lodC, float texH) {
+  float h = max(0.0075, 1.25 * gPx), lod = max(lodC, log2(h * texH * 0.40));
+  vec3 l = textureLod(uMaskColor, mUv(a - vec2(h, 0.0)), lod).rgb, r = textureLod(uMaskColor, mUv(a + vec2(h, 0.0)), lod).rgb;
+  vec3 d = textureLod(uMaskColor, mUv(a - vec2(0.0, h)), lod).rgb, u = textureLod(uMaskColor, mUv(a + vec2(0.0, h)), lod).rgb;
+  vec3 gx = r - l, gy = u - d;
+  float ln = sqrt(dot(gx, gx) + dot(gy, gy));
+  vec3 c = max(max(l, r), max(d, u));
+  c = max(mix(vec3(dot(c, M_LUMA)), c, 1.9), 0.0);
+  return c / max(max(c.r, max(c.g, c.b)), 0.12) * ss(0.16, 0.62, ln);
 }
 
 // ── backdrop: the sky, a few stars where it is dark, a breath of blue round the figure ──
@@ -275,7 +289,7 @@ vec3 mBackdrop(vec2 q, float sd, vec2 v, vec3 skyTop, vec3 skyLow) {
     float ray = pow(abs(cos(PI * ph)), 7.0) * exp(-r * 0.85) + 0.6 * pow(abs(sin(PI * ph)), 12.0) * exp(-r * 2.0);
     vec4 kd = r - 0.10 - 1.5 * uKick;
     float wave = dot(exp(-kd * kd * 26.0), exp(-uKick * 1.6) * (1.0 - exp(-uKick * 14.0)));
-    col = mix(col, candy(floor(ph + 0.5) * 3.0) * 1.35 + 0.15, min(ray * (0.85 + 0.9 * wave), 1.0) * ME_RAD * 0.92);
+    col = mix(col, candy(floor(ph + 0.5) * 3.0) * 1.35 + 0.15 * (1.0 - uVoid), min(ray * (0.85 + 0.9 * wave), 1.0) * ME_RAD * 0.92);
     col += GLOW * (exp(-r * r * 1.6) * 0.42 + wave * exp(-r * 1.2) * 0.12) * ME_RAD;
   }
   return col;
@@ -314,6 +328,7 @@ vec3 world(vec2 q) {
 
   vec3 bg = mBackdrop(q, sd, m - M_EYE_3.xy, skyTop, skyLow);
   kitReset();
+  ripple(length(m - M_EYE_3.xy));                                        // a kick lands on the third eye, and its ring crosses the mask from there
 
   // ── aureole: strings of beads streaming out from behind the silhouette; their reach is the spectrum ──
   // A build draws them in tight; a roar, or the drop, stands them out like a mane and throws beads off their ends.
@@ -341,8 +356,12 @@ vec3 world(vec2 q) {
     float rb = min(0.47 * pitch, 0.45 * arc) * size;
     if (rb > gPx * 0.3) {
       vec2 l = vec2((fa - ai - 0.5) * r * TAU / N, dr);
-      vec3 col = mix(candy(k + 6.0), candy(7.0), 0.25 * ss(L * 0.5, L, sdc));
-      putOrn(length(l) - rb + gPx * ss(1.5 * gPx, 0.0, rb), rb, col, 0.9);
+      vec3 col = mix(candy(k + 6.0, 0.0), candy(7.0, 0.0), 0.25 * ss(L * 0.5, L, sdc));
+      float dl = length(l);
+      rb *= 1.0 + 0.12 * gWave;
+      float cb = tagBead(putOrn(dl - rb + gPx * ss(1.5 * gPx, 0.0, rb), rb, col, 0.9), k * 3.1 + ai * 17.3, rb);
+      // (every third bead of a string is a lamp, and the kicks walk them out along it)
+      lamp(cb, col, dl / rb, rb, (0.25 + 0.90 * X_BEAT) * walk(k / 3.0));
     }
   }
 
@@ -372,11 +391,12 @@ vec3 world(vec2 q) {
           if (sdj < sdF) { sdF = sdj; rF = fw; uF = u; }
         }
         vec3 wis = M_WISDOM[k];
-        float cv = putForm(sdF, rF, mix(wis, vec3(1.0, 0.96, 0.84), 0.45 * ss(0.45, 1.0, uF)) * 1.15 * expo, 0.80);
+        // (light comes through a flame; and it keeps its wisdom's colour, whatever film the look lays on it)
+        float cv = tagFilm(tagThin(putForm(sdF, rF, mix(wis, vec3(1.0, 0.96, 0.84), 0.45 * ss(0.45, 1.0, uF)) * 1.15 * expo, 0.80), 0.7), 0.4);
         if (cv > 0.0) {
           ribs(cv, fract((al + 0.10) / 0.040 - tm * 0.5), rF * 0.20);
-          cv = putOrn(sdF + 0.70 * rF, 0.30 * rF, mix(wis, vec3(1.0, 0.97, 0.88), 0.40), 0.95);
-          gEm += wis * (0.16 + 0.55 * highs + 0.55 * ME_SUN) * ss(0.0, 0.6, uF) * cv;
+          cv = tagFilm(putOrn(sdF + 0.70 * rF, 0.30 * rF, mix(wis, vec3(1.0, 0.97, 0.88), 0.40), 0.95), 0.4);
+          gEm += wis * (0.16 + 0.55 * highs + 0.55 * ME_SUN) * ss(0.0, 0.6, uF) * cv * (1.0 + 1.6 * L_EMIS * small(rF));
         }
       }
     }
@@ -398,9 +418,15 @@ vec3 world(vec2 q) {
   // Everything on it is painted into a layer of its own, then laid over what is behind by the cutout's coverage.
   if (cov > 0.0) {
     vec3 uC = gCol, uEm = gEm;
-    float uH = gH, uB = gB, uGl = gGl, uAl = gA;
+    float uH = gH, uB = gB, uGl = gGl, uAl = gA, uEdge = gEdge;
+    vec4 uTag = gTag;
     float hM = 0.10 + rel.r * M_DEPTH;
     gCol = mPaint(tex.rgb) * expo; gB = hM; gH = hM; gGl = 0.42; gEm = vec3(0.0);
+    // The photograph stays itself in every look: next to no film, and most of its own light where the look
+    // turns bodies dark. There the paint draws itself in lines of light instead.
+    tagBare(1.0); tagFilm(1.0, 0.12); tagKeep(1.0, M_KEPT);
+    float drawn = L_NEON * uVoid;
+    if (drawn > 0.0) gEm += mLines(a, lodC, texH) * (drawn * (0.55 + 0.35 * X_BASS) * ss(0.0, 0.03, -sd) * ss(0.0, 1.0, small(0.02)));
 
     // Beads: the photograph retold in candy. Concentric rows round the point between the eyes, laid in the
     // art so that they ride the jaw; each takes the paint under its centre. Inside the mouth's own room they
@@ -428,7 +454,10 @@ vec3 world(vec2 q) {
       float inset = (0.5 - form.g) * 0.5;
       float room = seeds ? min(-mMouth(ctr) * 2.0, (paint.a - 0.62) * pitch * 2.4) : min(mRoom(ctr), inset - pitch * 0.15);
       float grow = seeds ? close : mGrow(length(ctr - M_EYE_3.xy), inset, (chance - 0.5) * 0.12);
-      float rb = pitch * 0.47 * grow * ss(0.0, pitch * 0.9, room);
+      // (the kick's ring, taken at the bead's centre: a bead swells and turns colour as one)
+      float wave = gWave, turnP = gTurn;
+      ripple(length(ctr - M_EYE_3.xy));
+      float rb = pitch * 0.47 * grow * ss(0.0, pitch * 0.9, room) * (1.0 + 0.16 * gWave);
       // the paint between the beads sinks into shadow as they close up (worked out at the pixel, not per
       // bead, so the cells' borders never show)
       float growP = seeds ? close : mGrow(length(a - M_EYE_3.xy), -sd, 0.0);
@@ -460,8 +489,13 @@ vec3 world(vec2 q) {
           gCol = mix(gCol, mBeadPaint(paint.rgb, chance) * (0.56 + 0.44 * prof) * (0.62 + 0.62 * ss(0.15, 0.95, formLit)) * expo, cv);
           gH = mix(gH, gB + rb * prof, cv);
           gGl = mix(gGl, 0.86, cv);
+          wear(cv, sb, rb, 0.86);
+          tagBead(cv, chance * 97.0, rb);
+          tagKeep(cv, 0.6 * M_KEPT);
+          gEm *= 1.0 - 0.85 * cv;                                         // (a bead covers the lines drawn under it)
         }
       }
+      gWave = wave; gTurn = turnP;
     }
 
     // ── the eyes ──
@@ -505,7 +539,8 @@ vec3 world(vec2 q) {
         // The kit's eye is whole: white, iris, ribbed lids. Of it the iris is always kept; its white comes as
         // the lids do, and the lids as far in from their outer edge as they have grown.
         vec3 pC = gCol, pEm = gEm;
-        float pH = gH, pB = gB, pGl = gGl;
+        float pH = gH, pB = gB, pGl = gGl, pEdge = gEdge, pKeep = gKeep;
+        vec4 pTag = gTag;
         vec2 gaze = (rot(vec2(0.0, -fit.z * ep.z), -tilt) + ME_GAZE * vec2(0.30 * sg, 0.16) * ep.z * (third ? 0.55 : 1.0)) / ea;
         float glow = third ? 0.10 + 1.6 * ME_RAD + 0.3 * beat : mix(0.25 * beat, 0.15 + 0.5 * beat, lids);   // (painted pupils are black)
         drawEye(e, ea, eb, 1.26 * ep.z / ea, gaze, MG_IRIS + (third ? 0.62 : 0.0), glow, third ? 4.0 : 2.0);
@@ -514,6 +549,7 @@ vec3 world(vec2 q) {
                          max(grown, ss(Ri + gPx, Ri - gPx, length(e - gaze * ea))), cvA);
         gCol = mix(pC, gCol, keep); gEm = mix(pEm, gEm, keep);
         gH = mix(pH, gH, keep); gB = mix(pB, gB, keep); gGl = mix(pGl, gGl, keep);
+        gEdge = mix(pEdge, gEdge, keep); gTag = mix(pTag, gTag, keep); gKeep = mix(pKeep, gKeep, keep);
         if (third) gEm += hue(MG_IRIS + 0.62) * exp(-dot(e, e) / (ea * ea * 2.0)) * ME_RAD * 0.35;
       }
       vec2 v3 = m - M_EYE_3.xy;
@@ -524,6 +560,7 @@ vec3 world(vec2 q) {
     gCol = mix(uC * (1.0 - 0.40 * exp(-max(sd, 0.0) / 0.05) * (1.0 - cov)), gCol, cov);
     gB = mix(uB, gB, cov); gH = mix(uH, gH, cov); gGl = mix(uGl, gGl, cov);
     gEm = mix(uEm, gEm, cov); gA = max(uAl, cov);
+    gEdge = mix(uEdge, gEdge, cov); gTag = mix(uTag, gTag, cov); gKeep *= cov;
   } else if (sd < 0.25) {
     gCol *= 1.0 - 0.40 * exp(-max(sd, 0.0) / 0.05);                       // the mask's shadow on its aureole
   }

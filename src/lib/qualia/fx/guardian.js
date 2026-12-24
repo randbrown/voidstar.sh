@@ -23,6 +23,7 @@
 //   ./guardian/director.js     the journey: life phases, the dive camera, palettes (pure)
 //   ./guardian/senses.js       the one door for what comes from outside: sliders, clock, music, performer (pure)
 //   ./guardian/brain.js        ears: kicks, tempo and beat grid, builds and drops, spectrum (pure)
+//   ./guardian/material.js     the looks: what a world is made of, and the drivers its light moves by (pure)
 //   ./guardian/engine.js       shader builds that do not stall the page; render targets
 //   ./guardian/post.js         compose, bloom, grade
 //   ./guardian/post-drive.js   what that chain is driven by: the mirrors' ease, the kick's rings (pure)
@@ -41,6 +42,7 @@ import { makeBuilder, makeTargets, makeImages } from './guardian/engine.js';
 import { makePost } from './guardian/post.js';
 import { makePostDrive, MIRRORS, AUTO } from './guardian/post-drive.js';
 import { makeDirector, PALETTE_IDS } from './guardian/director.js';
+import { LOOK_IDS, NM } from './guardian/material.js';
 import { makeSenses } from './guardian/senses.js';
 import { makeGovernor } from './guardian/governor.js';
 import { clamp, ease } from './guardian/util.js';
@@ -60,6 +62,7 @@ const ASSETS = {
 // What the selects offer (the first is where each starts: see ./guardian/senses.js).
 const MODES = ['journey', ...Object.keys(TYPES).filter((id) => id !== 'sigil')];
 const COLOURS = ['drift', ...PALETTE_IDS];
+const MATTER = ['drift', ...LOOK_IDS];
 const BACKDROPS = ['mandala', 'void', 'sky'];
 const MIRROR_COUNTS = ['auto', 'off', ...MIRRORS.map(String)];
 
@@ -90,6 +93,8 @@ export default {
     // what kind of world to travel through: any change arrives by a dive
     { id: 'mode',     label: 'world',    type: 'select', options: MODES, default: 'journey' },
     { id: 'palette',  label: 'colour',   type: 'select', options: COLOURS, default: 'drift' },
+    // what the figure is made of: on drift each world has its own (and a change arrives by the dive); a look chosen here eases in
+    { id: 'look',     label: 'look',     type: 'select', options: MATTER, default: 'drift' },
     // what stands behind the figure: a lotus mandala in the world's colours, the bare void, or a day sky
     { id: 'backdrop', label: 'backdrop', type: 'select', options: BACKDROPS, default: 'mandala' },
     // a momentary key: on = dive now (it puts itself back)
@@ -123,33 +128,33 @@ export default {
     { id: 'poseReactivity', label: 'pose react', type: 'range', min: 0, max: 2, step: 0.05, default: 1.0 },
   ],
 
-  // The phase key walks the kinds of world, their colours and the mirrors.
-  // A step that changes the kind of world is answered with a dive, never a
-  // cut; colours ease, and the mirrors open and close.
+  // The phase key walks the kinds of world, their colours, what they are made
+  // of and the mirrors. A step that changes the kind of world is answered with
+  // a dive, never a cut; colours and looks ease, and the mirrors open and close.
   autoPhase: {
     steps: [
-      { mode: 'journey',    palette: 'drift',    mirrors: 'auto' },
-      { mode: 'mahakala',   palette: 'mahakala', mirrors: 'off' },
-      { mode: 'mahakala',   palette: 'voidstar', mirrors: '6' },
-      { mode: 'deity',      palette: 'candy',    mirrors: 'off' },
-      { mode: 'deity',      palette: 'acid',     mirrors: '4' },
-      { mode: 'eye',        palette: 'dusk',     mirrors: 'off' },
-      { mode: 'eye',        palette: 'candy',    mirrors: '8' },
-      { mode: 'kirtimukha', palette: 'ember',    mirrors: 'off' },
-      { mode: 'kirtimukha', palette: 'voidstar', mirrors: '3' },
+      { mode: 'journey',    palette: 'drift',    look: 'drift', mirrors: 'auto' },
+      { mode: 'mahakala',   palette: 'mahakala', look: 'candy', mirrors: 'off' },
+      { mode: 'mahakala',   palette: 'voidstar', look: 'neon',  mirrors: '6' },
+      { mode: 'deity',      palette: 'candy',    look: 'candy', mirrors: 'off' },
+      { mode: 'deity',      palette: 'acid',     look: 'neon',  mirrors: '4' },
+      { mode: 'eye',        palette: 'dusk',     look: 'pearl', mirrors: 'off' },
+      { mode: 'eye',        palette: 'candy',    look: 'candy', mirrors: '8' },
+      { mode: 'kirtimukha', palette: 'ember',    look: 'pearl', mirrors: 'off' },
+      { mode: 'kirtimukha', palette: 'voidstar', look: 'neon',  mirrors: '3' },
     ],
   },
 
   presets: {
-    default: { mode: 'journey', palette: 'drift', backdrop: 'mandala', dive: false, auto: true, pace: 1.0, wrath: 1.0, glow: 1.0, trails: 0.30, mirrors: 'auto', echo: 0, trip: 0.5, seed: 0, detail: 'auto', reactivity: 1.0, poseReactivity: 1.0 },
+    default: { mode: 'journey', palette: 'drift', look: 'drift', backdrop: 'mandala', dive: false, auto: true, pace: 1.0, wrath: 1.0, glow: 1.0, trails: 0.30, mirrors: 'auto', echo: 0, trip: 0.5, seed: 0, detail: 'auto', reactivity: 1.0, poseReactivity: 1.0 },
     // the figure alone in the dark: no mandala behind it, no mirrors
-    void:     { backdrop: 'void', glow: 1.0, trails: 0.30, mirrors: 'off', echo: 0, trip: 0.5 },
+    void:     { look: 'drift', backdrop: 'void', glow: 1.0, trails: 0.30, mirrors: 'off', echo: 0, trip: 0.5 },
     // the look of the reel that started this: bright sky, rainbow candy
-    daylight: { mode: 'journey', palette: 'candy', backdrop: 'sky', glow: 0.6, trails: 0.0, mirrors: 'off', echo: 0, trip: 0.5 },
-    still:    { auto: false, pace: 0.5, wrath: 0.5, backdrop: 'void', glow: 0.8, trails: 0.15, mirrors: 'off', echo: 0, trip: 0.25 },
-    rush:     { auto: true, pace: 2.2, wrath: 1.5, backdrop: 'mandala', glow: 1.4, trails: 0.55, mirrors: 'auto', echo: 0, trip: 0.8 },
+    daylight: { mode: 'journey', palette: 'candy', look: 'candy', backdrop: 'sky', glow: 0.6, trails: 0.0, mirrors: 'off', echo: 0, trip: 0.5 },
+    still:    { look: 'pearl', auto: false, pace: 0.5, wrath: 0.5, backdrop: 'void', glow: 0.8, trails: 0.15, mirrors: 'off', echo: 0, trip: 0.25 },
+    rush:     { look: 'neon', auto: true, pace: 2.2, wrath: 1.5, backdrop: 'mandala', glow: 1.4, trails: 0.55, mirrors: 'auto', echo: 0, trip: 0.8 },
     // the figure in a wheel of its own reflections, echoes fanning out behind it
-    kaleido:  { auto: true, pace: 1.2, backdrop: 'mandala', glow: 1.2, trails: 0.45, mirrors: '6', echo: 0.6, trip: 0.8 },
+    kaleido:  { look: 'drift', auto: true, pace: 1.2, backdrop: 'mandala', glow: 1.2, trails: 0.45, mirrors: '6', echo: 0.6, trip: 0.8 },
   },
 
   create(canvas, { gl }) {
@@ -221,7 +226,7 @@ export default {
     const scene = targets.make({ depth: true, wrap: gl.MIRRORED_REPEAT });
 
     // Everything that comes in from outside (sliders, clock, music, the performer) is taken here, and only here.
-    const senses = makeSenses({ mode: MODES, palette: COLOURS, backdrop: BACKDROPS, mirrors: MIRROR_COUNTS, detail: Object.keys(DETAIL) });
+    const senses = makeSenses({ mode: MODES, palette: COLOURS, look: MATTER, backdrop: BACKDROPS, mirrors: MIRROR_COUNTS, detail: Object.keys(DETAIL) });
     const director = makeDirector(TYPES, memory);
     const S = director.S;
     const postDrive = makePostDrive();
@@ -229,12 +234,11 @@ export default {
 
     // Everything render() needs, stashed by update(); nothing is allocated per frame.
     const inp = {
-      aspect: 1, height: 1, pace: 1, auto: true, mode: 'journey', palette: 'drift',
+      aspect: 1, height: 1, pace: 1, auto: true, mode: 'journey', palette: 'drift', look: 'drift',
       o: senses.o, gazeX: 0, gazeY: 0, wrath: 1, ready, usable,
     };
     const audio4 = new Float32Array(4);
     const spec = new Float32Array(senses.o.spec.length);   // the spectrum as the shaders get it: with a little mass
-    const fx4 = new Float32Array(4);
     let reseed = false, diveSeen = null, frames = 0;
     // What the picture follows, each eased toward where it is wanted: so neither a
     // modulator's edge (a kick on `glow`) nor a jump from code or a controller ever
@@ -287,11 +291,12 @@ export default {
       gl.uniform1fv(U('uE[0]'), E);
       gl.uniform1fv(U('uG[0]'), world.G);
       gl.uniform3fv(U('uPal[0]'), world.pal);
-      gl.uniform1f(U('uFlow'), now.flow);
+      gl.uniform1f(U('uFlow'), (now.flow + world.chase) % 8);
       gl.uniform1fv(U('uSpec[0]'), spec);
       gl.uniform4fv(U('uAudio'), audio4);
       gl.uniform1f(U('uVoid'), now.dark);
-      gl.uniform4fv(U('uFx'), fx4);
+      gl.uniform1fv(U('uM[0]'), world.look, 0, NM);
+      gl.uniform1fv(U('uMx[0]'), S.mx);
       gl.uniform4fv(U('uKick'), senses.o.kicks);
       // the mandala: the bass lends it light, and a kick's rings light it as they pass
       gl.uniform3f(U('uGround'), now.ground > 0.004 ? now.ground * (0.7 + 0.3 * S.swell) : 0, postDrive.o.ground[0], postDrive.o.ground[1]);
@@ -441,6 +446,7 @@ export default {
         inp.auto = p.auto;
         inp.mode = p.mode;
         inp.palette = p.palette;
+        inp.look = p.look;
         inp.gazeX = now.lookX; inp.gazeY = now.lookY;
         inp.wrath = now.wrath;
         if (reseed) { reseed = false; director.redeal(); }
@@ -468,7 +474,8 @@ export default {
         const c = post.controls;
         c.dt = dt;
         c.trails = now.trails;
-        c.glow = now.glow;
+        // (a look made of light asks for less bloom and for echoes; against a bright sky it is not, and does not)
+        c.glow = now.glow * (1 + (S.bloom - 1) * now.dark);
         c.kick = S.kick;
         c.lift = 0.05 * Math.min(1, c.glow);
         c.reOut.set(S.reOut);
@@ -476,7 +483,7 @@ export default {
         c.win[0] = S.win[0]; c.win[1] = S.win[1]; c.win[2] = S.drawInner ? S.win[2] : 0;
         c.anchor.set(S.anchor);
         c.reach = S.reach;
-        c.echo = now.echo;
+        c.echo = Math.max(now.echo, S.echo * now.dark);
         driveIn.mirrors = p.mirrors === 'auto' ? AUTO : +p.mirrors || 0;
         driveIn.phrase = o.phrases;
         driveIn.drops = o.drops;

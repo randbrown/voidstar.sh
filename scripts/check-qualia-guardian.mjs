@@ -11,6 +11,7 @@ import { WORLDS } from '../src/lib/qualia/fx/guardian/worlds.js';
 import { G as DEITY, SP as DEITY_SET } from '../src/lib/qualia/fx/guardian/world-deity.js';
 import { ART as MASK_ART, JAW as MASK_JAW } from '../src/lib/qualia/fx/guardian/world-mahakala.js';
 import { makeDirector, PALETTES, PALETTE_IDS } from '../src/lib/qualia/fx/guardian/director.js';
+import { LOOK_IDS } from '../src/lib/qualia/fx/guardian/material.js';
 import { makeBrain } from '../src/lib/qualia/fx/guardian/brain.js';
 import { makeSenses } from '../src/lib/qualia/fx/guardian/senses.js';
 import { rng, num } from '../src/lib/qualia/fx/guardian/util.js';
@@ -1397,7 +1398,7 @@ if (WORLDS.eye) {
 // the app's beat detector: scripts/check-qualia-guardian-ears.mjs.)
 
 const SELECTS = {
-  mode: ['journey', ...regJourney], palette: ['drift', ...PALETTE_IDS], backdrop: ['mandala', 'void', 'sky'],
+  mode: ['journey', ...regJourney], palette: ['drift', ...PALETTE_IDS], look: ['drift', ...LOOK_IDS], backdrop: ['mandala', 'void', 'sky'],
   mirrors: ['auto', 'off', ...MIRRORS.map(String)], detail: ['auto', 'full', 'balanced', 'light'],
 };
 // The quale's sliders and toggles as guardian.js declares them. (It cannot be loaded

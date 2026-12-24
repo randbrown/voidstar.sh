@@ -50,9 +50,17 @@ const float IRIS  = 0.48;                  // iris radius
 const vec2  ORBIT = vec2(2.00, 1.36);      // the lids have dissolved into the backdrop by here
 const vec3  VOIDC = vec3(0.004, 0.004, 0.016);
 
+// Palette slot i, ph of a slot further on, and turned by the kick's ring where
+// one is passing: what candy(i, ph) is to the other worlds. (This one paints
+// from fixed slots, so its colours keep their places whatever the time.)
+vec3 yPal(float i, float ph) {
+  float x = i + ph + gTurn, k = floor(x);
+  return mix(uPal[int(mod(k, 8.0))], uPal[int(mod(k + 1.0, 8.0))], ss(0.28, 0.72, x - k));
+}
 // A paint on its way from one palette slot to another: the face keeps
 // changing, and a colour is never switched.
-vec3 yPaint(vec2 s) { return mix(uPal[int(s.x + 0.5)], uPal[int(s.y + 0.5)], G_MIX); }
+vec3 yPaint(vec2 s, float ph) { return mix(yPal(floor(s.x + 0.5), ph), yPal(floor(s.y + 0.5), ph), G_MIX); }
+vec3 yPaint(vec2 s) { return yPaint(s, 0.0); }
 // A colour no brighter than l: the dark of whatever hue the palette has there.
 vec3 yDark(vec3 c, float l) { return c * (l / max(dot(c, vec3(0.30, 0.59, 0.11)), l)); }
 // A distance for something of radius rad that must vanish, its shadow with it,
@@ -87,7 +95,11 @@ void yRibs(float cov, float ph, float depth, float px) {
   cov *= ss(0.75, 0.30, px);
   gH -= cov * depth * (1.0 - b);
   gCol *= 1.0 - cov * 0.42 * (1.0 - b);
+  if (gWorn) gEdge = max(gEdge, cov * 0.62 * (1.0 - b));     // (the grooves between ribs are edges too)
 }
+// Which of a ring's n beads are lamps: about every third, and the kicks walk
+// them round it (dir: which way). A whole number goes round, whatever n is.
+float yLamps(float id, float n, float dir) { return walk(dir * id * max(floor(n / 3.0 + 0.5), 1.0) / max(n, 1.0)); }
 
 // What lies beyond the lids: the void or a sky, a few stars, the aureole's light.
 vec3 yBackdrop(vec2 q, vec2 e, float ko, out vec3 skyTop, out vec3 skyLow) {
@@ -133,6 +145,7 @@ void yPupil(float r, float an, float inset, float cc) {
   gCol = mix(gCol, wall, cc);
   gH = mix(gH, gB, cc);
   gGl = mix(gGl, 0.12, cc);                                  // matt: a glossy wall draws a hair of light round the rim
+  tagBare(cc);
   gEm *= 1.0 - cc;
   if (r > disc * 1.05) {
     const float NB = 16.0, LS = TAU / NB;
@@ -146,7 +159,9 @@ void yPupil(float r, float an, float inset, float cc) {
     float rc = r * exp((0.5 - fract(fl)) * LS);                           // where this bead's centre is
     float rb = 0.40 * LS * r * ss(0.3, 1.6, (Rp - rc) / (0.40 * LS * rc)) * ss(1.05, 1.6, rc / disc);
     float big = deep * ss(1.2, 4.0, rb / gPx);
-    putOrn(ySmall(length(l) - rb, rb), max(rb, 1e-5), candy(ring) * mix(0.07, 1.05, big), 0.30 + 0.60 * big);
+    vec3 bc = candy(ring, 0.0) * mix(0.07, 1.05, big);
+    float cb = tagBead(big * putOrn(ySmall(length(l) - rb, rb), max(rb, 1e-5), bc, 0.30 + 0.60 * big), ring * 7.3 + floor(ta), rb);
+    if (cb * L_EMIS > 0.0) gEm += bc * cb * (L_EMIS * 0.55 * farK * ss(16.0, 5.0, onScreen(rb)));     // (the beads nearest the light take it up, while they are small)
     // ...and seed pearls in the gaps
     ring = floor(fl + 0.5);
     ta = an * NB + fract(ring * 0.31) + 0.5 * mod(ring, 2.0) + 0.5;
@@ -154,7 +169,7 @@ void yPupil(float r, float an, float inset, float cc) {
     rc = r * exp((0.5 - fract(fl + 0.5)) * LS);
     rb = 0.17 * LS * r * ss(0.3, 1.6, (Rp - rc) / (0.17 * LS * rc)) * ss(1.05, 1.6, rc / disc);
     big = deep * ss(1.2, 4.0, rb / gPx);
-    putOrn(ySmall(length(l) - rb, rb), max(rb, 1e-5), uPal[7] * mix(0.08, 0.90, big), 0.30 + 0.60 * big);
+    tagBead(big * putOrn(ySmall(length(l) - rb, rb), max(rb, 1e-5), yPal(7.0, 0.0) * mix(0.08, 0.90, big), 0.30 + 0.60 * big), ring * 5.1 + floor(ta) + 300.0, rb);
   }
   // the light at the far end (the next world, once it is big enough to draw)
   float dg = ss(disc + gPx, disc - gPx, r);
@@ -175,6 +190,7 @@ vec3 world(vec2 q) {
   vec3 skyTop, skyLow;
   vec3 bg = yBackdrop(q, e, ko, skyTop, skyLow);
   kitReset();
+  ripple(length(e - pe));                               // a kick lands in the pupil, and its ring runs out over iris, petals and lids
   float lid = E_LID;
   vec3 irisCol = yPaint(G_IRIS);
   float hot = E_SUN * (0.62 + 0.38 * uVoid);                // the sun's own light (less of it against a bright sky)
@@ -192,12 +208,14 @@ vec3 world(vec2 q) {
     if (L > 0.01) {
       float t;
       float sd = sdFang(sl, vec2(0.0, r0), vec2(0.0, r0 + L), wid, 0.004, t);
-      vec3 c = mix(uPal[6], uPal[0], ss(0.0, 0.70, t));
-      c = mix(c, uPal[7], ss(0.70, 1.0, t) * 0.55);
+      float flow = -L_FLOW * 2.4 * t;                                 // (flow: bands of colour climb the rays)
+      vec3 c = mix(yPal(6.0, flow), yPal(0.0, flow), ss(0.0, 0.70, t));
+      c = mix(c, yPal(7.0, flow), ss(0.70, 1.0, t) * 0.55);
       float cv = putForm(sd, mix(wid, 0.004, t), c, 0.55);
       if (cv > 0.0) {
         yRibs(cv, t * L / 0.060, wid * 0.10 * (1.0 - t), gPx / 0.060);
         gEm += c * cv * 0.22 * rays;
+        burn(cv, c, t, wid, 0.15 + 0.90 * X_HIGH);
       }
     }
   }
@@ -247,6 +265,7 @@ vec3 world(vec2 q) {
       float x = r / IRIS;
       float cornea = dome + IRIS * 0.24 * sqrt(max(1.0 - x * x, 0.0));
       gA = 1.0; gEm = vec3(0.0);                        // (opaque: no ray behind it shows through)
+      tagBare(1.0); tagFilm(1.0, 0.25);
 
       if (r < Rp - 2.0 * gPx) {
         // deep in the pupil nothing shows but the tunnel (for most of a dive
@@ -288,9 +307,12 @@ vec3 world(vec2 q) {
               float og = 1.0 - 0.46 * t * t;                            // ...drawn in toward the tip: a lotus point
               float sd = (length(vec2(abs(pc.x) / og + Rq - hw, pc.y)) - Rq) * og;
               // the back row lies on the ball, the front row over it at a height of its own
-              vec3 pcol = mix(yPaint(k == 0 ? G_BACK : G_FRONT), uPal[k == 0 ? 7 : 6], ss(0.32, 1.0, t));
-              pcol = mix(pcol, mix(uPal[6], uPal[1], t), 0.85 * E_SUN);   // alight, they are flames
-              float cv = putLift(ySmall(sd, hw), hw * 0.70, dome + 0.055 * fk, pcol, 0.26);
+              // (flow: colour runs out along the petals, the two rows out of step; light comes through them)
+              float flow = -L_FLOW * (1.6 * t + 1.5 * fk);
+              vec3 pcol = mix(yPaint(k == 0 ? G_BACK : G_FRONT, flow), yPal(k == 0 ? 7.0 : 6.0, flow), ss(0.32, 1.0, t));
+              pcol = mix(pcol, mix(yPal(6.0, 0.0), yPal(1.0, 0.0), t), 0.85 * E_SUN);   // alight, they are flames
+              float cv = tagThin(putLift(ySmall(sd, hw), hw * 0.70, dome + 0.055 * fk, pcol, 0.26), 0.8);
+              tagFilm(cv, 0.6);
               if (cv > 0.0) {
                 // veins: soft chevrons off a crease down the middle, neither finer
                 // than a pixel, and gone before they reach the petal's edge
@@ -302,6 +324,7 @@ vec3 world(vec2 q) {
                 gH -= cv * hw * (0.09 * vv * fine + 0.22 * mid);
                 gCol *= 1.0 - cv * 0.28 * vv * fine;
                 gEm += pcol * cv * hot * (0.06 + 0.22 * t);
+                burn(cv, pcol, t, hw, 0.08 + 0.80 * sp);
               }
             }
           }
@@ -318,6 +341,7 @@ vec3 world(vec2 q) {
             gB = mix(gB, cornea, ci);
             gH = mix(gH, gB, ci);
             gGl = mix(gGl, 0.55, ci);
+            tagBare(ci); tagFilm(ci, 0.35);
             // fibres: fine crooked ribs, twice as many beyond the mid rope; tension winds them into a spiral
             float nf = G_FIB * (f < 0.5 ? 0.5 : 1.0);
             float crook = 0.24 * sin(f * 9.0 + an * TAU * 7.0 + G_SEED) + 0.10 * mids * sin(f * 15.0 - tm * 1.3 + an * TAU * 3.0);
@@ -331,27 +355,32 @@ vec3 world(vec2 q) {
           }
           // a rope round the middle
           float wm = 0.040 * Wd;
-          float cm = putOrn(abs(r - (Rp + 0.50 * Wd)) - wm, wm, uPal[0], 0.85);
+          float cm = putOrn(abs(r - (Rp + 0.50 * Wd)) - wm, wm, yPal(0.0, 0.0), 0.85);
           if (cm > 0.0) yRibs(cm, an * 72.0 - E_SPIN * 2.0, wm * 0.40, 72.0 * gPx / (TAU * r));
           // beads near the pupil, turning one way...
           float id;
-          float rb = 0.085 * Wd * sw * G_BEADG;
+          float rb = 0.085 * Wd * sw * G_BEADG * (1.0 + 0.28 * gWave);
           float db = yRing(an, r, Rp + 0.27 * Wd, G_BEADN, E_SPIN * 2.2 + E_WHIRL, id);
-          putOrn(ySmall(db - rb, rb), max(rb, 1e-4), candy(id * 3.0), 0.92);
+          float lit = 0.30 + 0.90 * X_BEAT;                         // (about every third bead of the rings is a lamp, burning on the beat)
+          vec3 bc = candy(id * 3.0, 0.0);
+          float cb = tagBead(putOrn(ySmall(db - rb, rb), max(rb, 1e-4), bc, 0.92), id * 3.1 + 7.0, rb);
+          lamp(cb, bc, db / max(rb, 1e-4), rb, lit * yLamps(id, G_BEADN, 1.0));
           // ...the limbus: a dark band with its own height over the petals' roots,
           // and pearls set in it turning the other
           float RL = IRIS + 0.030;
           putLift(abs(r - RL) - 0.050, 0.050, dome + 0.075, yDark(uPal[3], 0.14), 0.75);
-          rb = 0.022 * sw * G_PEARLG;
+          rb = 0.022 * sw * G_PEARLG * (1.0 + 0.28 * gWave);
           db = yRing(an, r, RL, G_PEARLN, -E_SPIN * 2.8 - 1.5 * E_WHIRL, id);
-          putOrn(ySmall(db - rb, rb), max(rb, 1e-4), mod(id, 4.0) < 0.5 ? uPal[0] : uPal[7], 0.95);
+          bc = yPal(mod(id, 4.0) < 0.5 ? 0.0 : 7.0, 0.0);
+          cb = tagBead(putOrn(ySmall(db - rb, rb), max(rb, 1e-4), bc, 0.95), id * 5.7 + 90.0, rb);
+          lamp(cb, bc, db / max(rb, 1e-4), rb, lit * yLamps(id, G_PEARLN, -1.0));
           if (db < rb * 2.4) {                                      // highs: a few of the pearls catch the light
             float hh = hash11(id + G_SEED);
             gEm += vec3(1.0, 0.97, 0.90) * (E_GLINT * 0.8 + E_SUN) * pow(0.5 + 0.5 * sin(tm * (3.0 + 5.0 * hh) + hh * 40.0), 6.0) * ss(rb * 2.4, 0.0, db);
           }
           // the pupil's lip
           float lw = 0.060 * Wd;
-          float cp = putForm(abs(r - Rp - lw) - lw, lw, mix(uPal[0], uPal[7], 0.25), 0.80);
+          float cp = putForm(abs(r - Rp - lw) - lw, lw, mix(yPal(0.0, 0.0), yPal(7.0, 0.0), 0.25), 0.80);
           if (cp > 0.0) yRibs(cp, an * 48.0 + E_SPIN * 1.5, lw * 0.30, 48.0 * gPx / (TAU * r));
         }
 
@@ -398,20 +427,23 @@ vec3 world(vec2 q) {
         float dim = 1.0 / (1.0 + 0.10 * past * past);              // the rolls sink into the dark, away from the opening
         vec3 lc;
         float lh, sph, pitch = 0.062, seg = 1.0;
+        float le = 0.0, lf = 0.55, flow = -L_FLOW * (1.3 * abs(s) + 0.9 * row);   // (its edge and film; flow: colour runs along the rolls to the corners, roll after roll out of step)
         if (dr < 0.0) {                                           // the rim: a tube of the palette's metal
           float x1 = d / LW - 1.0;
           lh = sqrt(max(1.0 - x1 * x1, 0.0));
-          lc = uPal[0] * (0.56 + 0.44 * lh);
+          lc = yPal(0.0, flow) * (0.56 + 0.44 * lh);
+          le = ss(0.45, 1.0, abs(x1)); lf = 1.0;
           lh *= LW;
           sph = s / 0.046 + E_SPIN * 2.0;
           pitch = 0.046;
         } else if (row == 1.0) {                                  // a bed for the pearls
-          lc = yDark(uPal[3], 0.07); lh = 0.0; sph = 0.0; seg = 0.0;
+          lc = yDark(uPal[3], 0.07); lh = 0.0; sph = 0.0; seg = 0.0; lf = 0.0;
         } else {                                                  // one roll of its own colour, then deep and body, roll after roll
           float fr = fract(dr);
           float b2 = sqrt(max(4.0 * fr * (1.0 - fr), 0.0));
           lh = 0.034 * b2;
-          lc = (row < 0.5 ? yPaint(G_ROLL) : mod(row, 2.0) < 0.5 ? uPal[2] : uPal[3] * 1.25) * (0.50 + 0.50 * b2);
+          lc = (row < 0.5 ? yPaint(G_ROLL, flow) : mod(row, 2.0) < 0.5 ? yPal(2.0, flow) : yPal(3.0, flow) * 1.25) * (0.50 + 0.50 * b2);
+          le = ss(0.80, 0.25, b2) * dim;
           sph = s / 0.062 + E_SPIN * (mod(row, 2.0) < 0.5 ? -1.6 : 1.6) + row * 0.37;
         }
         lc *= (1.0 - 0.30 * E_SUN) * mix(1.0, dim, uVoid);         // (against a sky they keep their colour to the last)
@@ -424,14 +456,18 @@ vec3 world(vec2 q) {
         gH = mix(gH, gB, wl);
         gGl = mix(gGl, 0.60, wl);
         gEm *= 1.0 - wl;
+        if (gWorn) { gEdge = mix(gEdge, le, wl); gTag = mix(gTag, vec4(0.5, 0.0, 0.0, lf), wl); }
         gA = mix(gA, tot, cl);
         float ga = gA;                                            // (what is set on the lids thins out with them)
         yRibs(wl * seg, sph, 0.012, gPx / pitch);
         if (seg < 0.5) {                                          // the pearls, creeping along the lid
           float pa = s / PITCH + E_SPIN * 0.9;
           vec2 l = vec2(fract(pa) - 0.5, dr - 1.5) * PITCH;
-          vec3 tint = mod(floor(pa), 3.0) < 0.5 ? uPal[4] : uPal[7];
-          gEm += tint * 0.22 * beat * al * putOrn(ySmall(length(l) - 0.42 * PITCH, 0.42 * PITCH), 0.42 * PITCH, tint, 0.95);   // (they take the kick as light)
+          float pi = floor(pa), pr = 0.42 * PITCH * (1.0 + 0.16 * gWave), pd = length(l);
+          vec3 tint = yPal(mod(pi, 3.0) < 0.5 ? 4.0 : 7.0, 0.0);
+          float cb = tagBead(putOrn(ySmall(pd - pr, pr), pr, tint, 0.95), pi * 3.7 + (dU > dL ? 0.0 : 500.0), pr);
+          gEm += tint * 0.22 * beat * al * cb;                    // (they take the kick as light)
+          lamp(cb * al, tint, pd / pr, pr, (0.25 + 0.90 * X_BEAT) * walk(pi / 3.0));
         }
         // lashes: cones standing out from the rim, longest over the middle of the eye
         if (G_LASH > 0.01 && d < 0.50) {
@@ -444,7 +480,10 @@ vec3 world(vec2 q) {
             float t;
             float ra = 0.034 * ss(0.0, 0.10, len);
             float sd = sdFang(vec2(s - li * LP, d), vec2(0.0, 0.05), vec2(0.06 * len * clamp(li, -4.0, 4.0), 0.05 + len), ra, 0.12 * ra, t);
-            putLift(ySmall(sd, ra), max(ra * mix(1.0, 0.12, t), 1e-5), 0.70 + dome, mix(uPal[0], uPal[6], t), 0.70);
+            float fl = -L_FLOW * 1.8 * t;
+            vec3 c = mix(yPal(0.0, fl), yPal(6.0, fl), t);
+            float cv = putLift(ySmall(sd, ra), max(ra * mix(1.0, 0.12, t), 1e-5), 0.70 + dome, c, 0.70);
+            burn(cv * al, c, t, ra, 0.20 + 1.20 * X_HIGH);         // (their tips burn on the highs)
           }
         }
         // light: the seam between lids nearly shut, brightest where the pupil

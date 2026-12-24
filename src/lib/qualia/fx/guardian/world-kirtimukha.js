@@ -96,7 +96,7 @@ vec3 kBackdrop(vec2 q, vec2 v, vec3 skyTop, vec3 skyLow) {
     // radiance: beams from behind the head, in the palette
     float ph = a * 18.0 + uTime * 0.03;
     float beam = pow(abs(cos(PI * ph)), 5.0);
-    col = mix(col, candy(floor(ph + 0.5) * 3.0) * 1.25 + 0.15, beam * exp(-r * 0.55) * KE_RAD * 0.85);
+    col = mix(col, candy(floor(ph + 0.5) * 3.0) * 1.25 + 0.15 * (1.0 - uVoid), beam * exp(-r * 0.55) * KE_RAD * 0.85);
     col += GLOW * exp(-r * r * 1.6) * KE_RAD * 0.75;
   }
   if (KE_WHEEL > 0.003) {
@@ -162,6 +162,7 @@ vec3 world(vec2 q) {
 
   vec3 bg = kBackdrop(q, fa - Mn, skyTop, skyLow);
   kitReset();
+  ripple(length(fa - kJc));                                               // a kick lands on the jewel, and its ring crosses the face from there
 
   // The skull, the jaw and the mouth's opening. Whatever lies behind the skull or the
   // jaw is wiped by them, and whatever the opening covers is never seen: neither is drawn.
@@ -198,23 +199,29 @@ vec3 world(vec2 q) {
         // tallest at the crown, shorter down the sides, parted round the ears, none under the chin — until it flares
         float win = ss(2.72 + 1.3 * flare, 2.02 + 1.3 * flare, aa)
                   * (1.0 - (0.36 * ss(0.5, 1.5, aa) + 0.45 * ss(0.36, 0.14, abs(aa - 1.12))) * (1.0 - flare));
+        float sp = spec(aa / PI * 0.9);
         float L = KG_MANEL * (1.50 - 0.50 * fk) * (0.66 + 0.50 * rnd(idx * 1.7 + fk * 9.1))
-                * win * (0.62 + 0.80 * spec(aa / PI * 0.9) + 0.06 * beat) * (1.0 + 0.45 * flare);
+                * win * (0.62 + 0.80 * sp + 0.06 * beat) * (1.0 + 0.45 * flare);
         float wid = 0.42 * sec * (r0 + 0.08) * ss(0.0, 0.06, L) * (1.0 + 0.30 * KE_SPOTS);
         float t;
         float sd = sdFang(sl, vec2(0.0, r0), vec2(0.0, r0 + L), wid + 0.004, 0.004, t);
-        vec3 c = mix(candy(6.0), candy(1.0 - fk), ss(0.05, 0.70, t)) * (0.80 + 0.20 * fk);
+        // (flow: bands of colour climb each tongue, and chase round the mane from its crown)
+        float flow = -L_FLOW * (2.4 * t + 1.2 * aa);
+        vec3 c = mix(candy(6.0, flow), candy(1.0 - fk, flow), ss(0.05, 0.70, t)) * (0.80 + 0.20 * fk);
         float cv = putForm(sd, wid * (1.0 - t) + 0.004, mix(c, vec3(1.0, 0.95, 0.80), ss(0.72, 1.0, t) * 0.6), 0.80);
         if (cv > 0.0) {
           ribs(cv, fract(t * L / 0.05), wid * 0.12 * (1.0 - t));
+          burn(cv, c, t, wid, 0.15 + 1.5 * sp);                          // the tips burn, each with its own band of the spectrum
           // an eye opens on every tongue, like the eyes of a peacock's fan
           float er = length(sl - vec2(0.0, r0 + 0.36 * L)) / max(0.70 * wid * KE_SPOTS, 1e-5);
           if (er < 1.0) {
-            vec3 ic = candy(4.0 + idx);
+            vec3 ic = candy(4.0 + idx, 0.0);
             float m = cv * ss(1.0, 0.92, er);
             gCol = mix(gCol, mix(mix(vec3(0.02), ic, ss(0.30, 0.42, er)), vec3(1.0, 0.95, 0.84), ss(0.70, 0.80, er)), m);
             gGl = mix(gGl, 1.0, m);
-            gEm += ic * ss(0.75, 0.35, er) * ss(0.28, 0.40, er) * (0.25 + 0.9 * highs) * m;
+            tagBare(m);
+            gEdge = max(gEdge, m * ss(0.80, 0.95, er));
+            gEm += ic * ss(0.75, 0.35, er) * ss(0.28, 0.40, er) * (0.25 + 0.9 * highs) * m * (1.0 + 1.5 * L_EMIS * small(wid));
           }
         }
       }
@@ -228,7 +235,7 @@ vec3 world(vec2 q) {
     if (!behind && length(fa - hc) < R0 + 0.16) {
       float t;
       float sd = sdArc(fa, hc, -0.5 * PI, 2.05 + 1.30 * KG_HORNC, R0, R0 * (0.98 - 0.38 * KG_HORNC), w0, 0.006, t);
-      vec3 c = mix(mix(vec3(1.0, 0.94, 0.82), vec3(0.98, 0.78, 0.50), ss(0.0, 0.6, t)), candy(1.0) * 0.8, ss(0.60, 1.0, t));
+      vec3 c = mix(mix(vec3(1.0, 0.94, 0.82), vec3(0.98, 0.78, 0.50), ss(0.0, 0.6, t)), candy(1.0, -L_FLOW * 1.5 * t) * 0.8, ss(0.60, 1.0, t));
       float cv = putLift(sd, mix(w0, 0.006, t), 0.20, c, 0.9);
       gEm *= 1.0 - cv;                                                    // (it hides whatever glows behind it)
       if (cv > 0.0) ribs(cv, fract(t * (8.0 + 5.0 * KG_HORNC) * KG_HORN), w0 * 0.30 * (1.0 - t));
@@ -246,7 +253,7 @@ vec3 world(vec2 q) {
         float Rv = (l * l + w * w) / (2.0 * w);
         vec2 o = v + vec2(0.0, 0.03 * KG_EAR * fk);
         float sd = max(length(o - vec2(Rv - w, 0.0)), length(o + vec2(Rv - w, 0.0))) - Rv;
-        float cv = putForm(sd, 0.045 * KG_EAR, candy(4.0 - 2.0 * fk) * (1.0 - 0.30 * fk), 0.6);
+        float cv = tagThin(putForm(sd, 0.045 * KG_EAR, candy(4.0 - 2.0 * fk, 0.0) * (1.0 - 0.30 * fk), 0.6), 1.0);   // (light comes through an ear)
         gEm *= 1.0 - cv;
         if (cv > 0.0 && k == 0) ribs(cv, fract(v.y / (0.034 * KG_EAR)), 0.010 * KG_EAR);
       }
@@ -254,8 +261,8 @@ vec3 world(vec2 q) {
   }
 
   // ── the lower jaw: it drops with the mouth, beaded round the lip ──
-  if (sdJ < 0.25) {
-    gEm *= 1.0 - putDome(sdJ, jk, 0.0, 0.30, mix(candy(2.0), candy(3.0), 0.5) * 0.42, 0.35);
+  if (sdJ < 0.25 * gWide) {
+    gEm *= 1.0 - putDome(sdJ, jk, 0.0, 0.30, mix(candy(2.0, 0.0), candy(3.0, 0.0), 0.5) * 0.42, 0.35);
     if (sdJ < 0.0 && sdSkull > -0.02 && !gullet) {
       vec2 id, ctr;
       float pitch = KG_SKINP * 1.05, k1, k2;
@@ -263,19 +270,28 @@ vec3 world(vec2 q) {
       vec2 c = ctr + kMc;                                                 // this bead's centre on the face
       float room = min(sdEll(kMouth(c), kMr + 0.080, k1), -sdEll(vec2(abs(c.x), c.y) - Jc, Jr, k2) - pitch * 0.15);
       float rb = pitch * 0.44 * ss(0.0, pitch * 0.9, room);
-      if (rb > pitch * 0.05) putOrn(bd - rb, rb, candy(id.y * 2.0 + floor(id.x * 0.34)), 0.75);
+      if (rb > pitch * 0.05) {
+        // the kick's ring, taken at the bead's centre: a bead swells and turns colour as one
+        float wave = gWave, turn = gTurn;
+        ripple(length(vec2(abs(c.x), c.y) - kJc));
+        rb *= 1.0 + 0.20 * gWave;
+        tagBead(putOrn(bd - rb, rb, candy(id.y * 2.0 + floor(id.x * 0.34), 0.0), 0.75), id.x * 13.7 + id.y * 101.3, rb);
+        gWave = wave; gTurn = turn;
+      }
     }
   }
 
   // ── the skull: a broad mask, its skin ribbed round the features ──
-  if (sdSkull < 0.25) {
-    vec3 skin = mix(candy(3.0), candy(2.0), 0.5 + 0.5 * sin(fa.y * 5.0 + tm * 0.2)) * 0.42;
+  throwShadow(sdSkull, 0.10, 0.50);                                       // (the skull's, on the mane, the ears and the jaw)
+  if (sdSkull < 0.25 * gWide) {
+    vec3 skin = mix(candy(3.0, 0.0), candy(2.0, 0.0), 0.5 + 0.5 * sin(fa.y * 5.0 + tm * 0.2)) * 0.42;
     float cv = putDome(sdSkull, hk, 0.0, 0.42, skin, 0.4);
     gEm *= 1.0 - cv;
     if (sdSkull < 0.0 && !gullet) {
       float s = kField(fa) / KG_SKINP - KE_SPIN * 1.1;
       float on = ss(0.0, 0.03, -sdSkull);
-      gCol = mix(gCol, candy(2.0 + mod(floor(s), 3.0)) * 0.66, cv * on * 0.9);
+      // (flow: rib after rib a little further on, so a rainbow lies over the skin round every feature)
+      gCol = mix(gCol, candy(2.0 + mod(floor(s), 3.0), -L_FLOW * 0.30 * floor(s)) * 0.66, cv * on * 0.9);
       ribs(cv * on, fract(s), KG_SKINP * 0.40);
     }
   }
@@ -283,7 +299,7 @@ vec3 world(vec2 q) {
   // ── mouth: the grin ──
   if (sdCav < 0.30) {
     // lips: a ribbed roll round the opening
-    float cv = putForm(abs(sdCav - lw) - lw, lw, mix(candy(1.0), candy(0.0), 0.25), 0.8);
+    float cv = tagThin(putForm(abs(sdCav - lw) - lw, lw, mix(candy(1.0, 0.0), candy(0.0, 0.0), 0.25), 0.8), 0.35);   // (lacquer, and a little light through it)
     if (cv > 0.0) ribs(cv, fract(atan(mw.x, mw.y * 2.0 + 1e-7) / TAU * 54.0), lw * 0.30);
     // the cavity, and down it the tunnel to the next world
     if (sdCav < gPx) throat(q - E_THROAT, clamp(0.5 - sdCav / gPx, 0.0, 1.0), -sdCav, KE_FLOW, 1.0);
@@ -304,7 +320,8 @@ vec3 world(vec2 q) {
         float ra = tp * (0.46 + 0.10 * can) * fade, rb = tp * mix(0.07, 0.30, blunt) * fade;
         float t;
         float sd = sdFang(mw, vec2(xc, up * (yb + 0.012)), vec2(xc * (1.0 + 0.03 * can), up * (yb - L)), ra, rb, t);
-        putForm(sd, mix(ra, rb, t), mix(vec3(1.0, 0.95, 0.84), candy(0.0), ss(0.45, 1.0, t) * (0.25 + 0.5 * (1.0 - blunt))), 0.9);
+        // (teeth glint as beads do, while they are small)
+        tagBead(putForm(sd, mix(ra, rb, t), mix(vec3(1.0, 0.95, 0.84), candy(0.0, 0.0), ss(0.45, 1.0, t) * (0.25 + 0.5 * (1.0 - blunt))), 0.9), xi + 50.0 + 20.0 * fk, tp);
       }
     }
   }
@@ -314,14 +331,20 @@ vec3 world(vec2 q) {
     float t;
     float sd = sdArc(fa, sc, -0.5 * PI + 0.012, a1 - 0.012, Rs, Rs, 0.024, 0.038, t);
     float s = t * a1 * Rs / 0.030;
-    float cv = putForm(sd, mix(0.024, 0.038, t), mix(candy(5.0), candy(6.0), step(0.5, fract(s * 0.5))), 0.8);
+    // (flow: a rainbow runs down the sweep, rib by rib, and on into the coil)
+    float flow = -L_FLOW * 0.16 * floor(s);
+    float cv = putForm(sd, mix(0.024, 0.038, t), mix(candy(5.0, flow), candy(6.0, flow), step(0.5, fract(s * 0.5))), 0.8);
     if (cv > 0.0) ribs(cv, fract(s), 0.011);
     // the coil takes over where the sweep ends, and winds in
     sd = sdArc(fa, kCc, ae, 5.3, kCr, kCr * 0.26, 0.038, 0.011, t);
     s = t * 5.3 * kCr * 0.63 / 0.027;
-    cv = putForm(sd, mix(0.038, 0.011, t), mix(candy(6.0), candy(5.0), step(0.5, fract(s * 0.5))), 0.8);
+    flow = -L_FLOW * 0.16 * (a1 * Rs / 0.030 + floor(s));
+    cv = putForm(sd, mix(0.038, 0.011, t), mix(candy(6.0, flow), candy(5.0, flow), step(0.5, fract(s * 0.5))), 0.8);
     if (cv > 0.0) ribs(cv, fract(s), 0.010 * (1.0 - 0.6 * t));
-    putOrn(length(fa - kCc) - kCr * 0.21, kCr * 0.21, candy(7.0), 1.0);
+    // the pearl in its heart is a lamp
+    vec3 pc = candy(7.0, 0.0);
+    float pr = kCr * 0.21, pd = length(fa - kCc);
+    lamp(tagBead(putOrn(pd - pr, pr, pc, 1.0), 71.0, pr), pc, pd / pr, pr, 0.40 + 0.90 * X_BEAT);
   }
 
   // ── tusks: from the corners of the grin, out round the coils and up ──
@@ -340,19 +363,20 @@ vec3 world(vec2 q) {
   {
     float t;
     float sd = sdFang(fa, vec2(0.0, 0.215), vec2(0.0, -0.07), 0.032, 0.070 * kNw, t);
-    float cv = putForm(sd, mix(0.032, 0.070 * kNw, t), mix(candy(6.0), candy(0.0), t), 0.8);
+    float cv = putForm(sd, mix(0.032, 0.070 * kNw, t), mix(candy(6.0, 0.0), candy(0.0, 0.0), t), 0.8);
     if (cv > 0.0) ribs(cv, fract(t * 7.0 - tm * 0.10), 0.013);
     float snort = clamp(0.20 + 0.60 * KE_ANGER + 0.55 * bass, 0.0, 1.3);
     float fl = 1.0 + 0.20 * snort;
     vec2 wc = vec2(0.088 * kNw * fl, -0.150);
     float wr = 0.064 * kNw * (0.92 + 0.16 * snort);
-    putForm(length(fa - wc) - wr, wr, candy(1.0) * 0.86, 0.85);
-    putForm(length(fa - vec2(0.0, -0.122)) - 0.078 * kNw, 0.078 * kNw, candy(1.0), 0.9);
+    putForm(length(fa - wc) - wr, wr, candy(1.0, 0.0) * 0.86, 0.85);
+    putForm(length(fa - vec2(0.0, -0.122)) - 0.078 * kNw, 0.078 * kNw, candy(1.0, 0.0), 0.9);
     float nk = length(rot(fa - wc - vec2(-0.012, -0.018) * kNw, 0.45) / (vec2(0.036, 0.022) * kNw * fl));
     if (nk < 1.6) {
       float cc = clamp(0.5 - (nk - 1.0) * 0.022 * kNw / gPx, 0.0, 1.0);
       gCol = mix(gCol, vec3(0.10, 0.01, 0.05), cc);
       gH -= 0.018 * cc * ss(1.0, 0.3, nk);
+      tagBare(cc);
     }
   }
 
@@ -363,10 +387,8 @@ vec3 world(vec2 q) {
     float er = length(e);
     if (er < kEr * 1.8) {
       // the socket: a boss ringed with beads
-      putForm(er - kEr, a * 0.40, candy(4.0) * 0.50, 0.5);
-      float idx;
-      float sb = beadRing(e, kEr * 0.985, 24.0, kEr * 0.105, KE_SPIN * 2.0, idx);
-      putOrn(sb, kEr * 0.105, candy(idx * 0.5 + 5.0), 0.9);
+      putForm(er - kEr, a * 0.40, candy(4.0, 0.0) * 0.50, 0.5);
+      putBeads(e, kEr * 0.985, 24.0, kEr * 0.105, KE_SPIN * 2.0, 0.5, 5.0, 0.30 + 0.90 * X_BEAT);
       // both eyes look the same way: the left one lives in a mirrored frame, so its x is turned back
       drawEye(rot(e, -(0.06 + 0.10 * KE_ANGER)), a, a * min(0.09 + 1.08 * KE_EYE, 0.85),
               KE_GAZE * vec2(f.x < 0.0 ? -0.22 : 0.22, 0.16), KG_IRIS, 0.15 + 0.5 * beat, 2.0);
@@ -389,11 +411,16 @@ vec3 world(vec2 q) {
         float hgt = KG_BROW * a * (0.80 + 0.46 * fi) * (1.0 + 0.35 * ag + 0.15 * beat);
         float t = clamp(v / hgt, 0.0, 1.0);
         float fw = 0.50 * cell * (1.0 - t * t) + 0.003;                   // a flame: full, then drawn to a point
-        float cv = putForm(length(vec2(sp - (fi + 0.5) * cell, v - hgt * t)) - fw, fw, mix(candy(6.0), candy(1.0), ss(0.10, 0.85, t)), 0.8);
-        if (cv > 0.0) ribs(cv, fract(t * hgt / 0.026), fw * 0.16);
+        float flow = -L_FLOW * (1.6 * t + 0.7 * fi);                      // (flow: colour climbs them, flame after flame)
+        float cv = putForm(length(vec2(sp - (fi + 0.5) * cell, v - hgt * t)) - fw, fw, mix(candy(6.0, flow), candy(1.0, flow), ss(0.10, 0.85, t)), 0.8);
+        if (cv > 0.0) {
+          ribs(cv, fract(t * hgt / 0.026), fw * 0.16);
+          burn(cv, candy(1.0, flow), t, fw, 0.20 + 0.90 * X_HIGH);
+        }
         float tc = clamp(sPar, 0.0, 1.0);
         float wr = bw * mix(1.0, 0.62, tc), bs = tc * len / 0.024 + tm * 0.3;
-        cv = putLift(length(bq - Rb * vec2(cos(a0 + sw * tc), sin(a0 + sw * tc))) - wr, wr, 0.52, mix(candy(6.0), candy(0.0), 0.5 + 0.5 * sin(bs * 1.5)), 0.8);
+        flow = -L_FLOW * 2.8 * tc;                                        // (…and runs out along the ridge)
+        cv = putLift(length(bq - Rb * vec2(cos(a0 + sw * tc), sin(a0 + sw * tc))) - wr, wr, 0.52, mix(candy(6.0, flow), candy(0.0, flow), 0.5 + 0.5 * sin(bs * 1.5)), 0.8);
         if (cv > 0.0) ribs(cv, fract(bs), wr * 0.30);
       }
     }
@@ -404,13 +431,11 @@ vec3 world(vec2 q) {
     vec2 v = fa - kJc + vec2(1e-7, 0.0);
     float r = length(v), R = kJr;
     if (r < R * 1.8) {
-      putDome(r - R * 1.34, r / (R * 1.34), 0.40, R * 0.55, mix(candy(6.0), candy(0.0), 0.3) * 0.62, 0.6);
-      float idx;
-      float sb = beadRing(v, R * 1.17, 18.0, R * 0.115, KE_SPIN * 2.0, idx);
-      putOrn(sb, R * 0.115, candy(idx + 1.0), 0.9);
-      vec3 jc = candy(4.0);
+      putDome(r - R * 1.34, r / (R * 1.34), 0.40, R * 0.55, mix(candy(6.0, 0.0), candy(0.0, 0.0), 0.3) * 0.62, 0.6);
       float shut = 1.0 - ss(0.0, 0.6, KE_EYE3);                           // 1: a stone … 0: an open eye
       float blaze = KE_RAD + 0.8 * KE_WHEEL;
+      putBeads(v, R * 1.17, 18.0, R * 0.115, KE_SPIN * 2.0, 1.0, 1.0, 0.30 + 0.90 * X_BEAT + 0.8 * blaze);
+      vec3 jc = candy(4.0, 0.0);
       if (r < R + gPx) {
         // the stone: a table and two tiers of facets, turning slowly
         float cv = clamp(0.5 - (r - R) / gPx, 0.0, 1.0);
@@ -424,7 +449,14 @@ vec3 world(vec2 q) {
         gH = mix(gH, gB, cv);
         gGl = mix(gGl, 1.0, cv);
         gA = max(gA, cv);
-        gEm += (jc * (0.16 + 0.75 * blaze + 0.20 * beat) * hgt + vec3(1.0, 0.95, 0.85) * tw) * cv * (0.12 + 0.88 * shut);
+        if (gWorn) {
+          // (cut glass: light comes through it, and neon runs along the edges of its facets)
+          float fy = max(1.55 - 1.30 * s1.y / (R * cs), 0.0), fz = max(1.95 - 1.80 * s2.y / (R * cs), 0.0);
+          gEdge = mix(gEdge, max(ss(0.10, 0.0, abs(fy - fz)) * 0.8, ss(0.88, 1.0, r / R)), cv);
+          gTag = mix(gTag, vec4(0.62, 0.0, 0.8, 0.5), cv);
+          gKeep *= 1.0 - cv;
+        }
+        gEm += (jc * (0.16 + (0.42 * blaze + 0.20 * beat) * hgt) * hgt + vec3(1.0, 0.95, 0.85) * tw) * cv * (0.12 + 0.88 * shut);
         // …and the eye inside it (on the axis: drawn unmirrored, or a sideways glance would split its pupil)
         if (KE_EYE3 > 0.01) {
           float a3 = R * 0.86 * (1.0 - shut);
@@ -432,7 +464,7 @@ vec3 world(vec2 q) {
         }
       }
       // the blaze: over the whole stone, or round the eye once it has opened
-      gEm += jc * ss(1.75 * R, 0.90 * R, r) * mix(ss(0.60 * R, 1.30 * R, r), 1.0, shut) * blaze * 0.40 * gA;
+      gEm += jc * ss(1.75 * R, 0.90 * R, r) * mix(ss(0.60 * R, 1.30 * R, r), mix(0.35, 1.0, ss(0.70 * R, 1.10 * R, r)), shut) * blaze * 0.34 * gA;
     }
   }
 
@@ -451,26 +483,34 @@ vec3 world(vec2 q) {
         float bi = floor(d / pb - ph);
         float yc = (bi + 0.5 + ph) * pb;                                  // this pearl's depth
         float rb = pb * 0.47 * ss(-0.5 * pb, 0.6 * pb, yc) * ss(Ls, Ls - 1.2 * pb, yc);
-        if (rb > pb * 0.04) putOrn(length(vec2(x - xc, d - yc)) - rb, rb, candy(bi + ci * 3.0), 0.9);
+        if (rb > pb * 0.04) {
+          // (every third pearl of a strand is a lamp, and the kicks walk them down it)
+          vec3 bc = candy(bi + ci * 3.0, 0.0);
+          float dc = length(vec2(x - xc, d - yc));
+          lamp(tagBead(putOrn(dc - rb, rb, bc, 0.9), bi * 1.31 + ci * 7.7, rb), bc, dc / rb, rb,
+               (0.25 + 0.90 * X_BEAT) * walk(bi / 3.0));
+        }
         // the drop at the end
-        float rd = p * 0.46 * ss(0.0, 0.05, Ls);
-        putOrn(length(vec2(x - xc, d - Ls - rd * 0.5)) - rd, rd, candy(7.0), 1.0);
+        float rd = p * 0.46 * ss(0.0, 0.05, Ls), dd = length(vec2(x - xc, d - Ls - rd * 0.5));
+        vec3 dc = candy(7.0, 0.0);
+        float cb = tagBead(putOrn(dd - rd, rd, dc, 1.0), ci * 5.3 + 0.5, rd);
+        if (rd > 0.0) lamp(cb, dc, dd / rd, rd, 0.30 + 0.60 * X_BEAT);
       }
     }
   }
 
   // ── satellites: eyes that leave the face and circle it, a flame above and below each ──
   if (KE_SAT > 0.01) {
-    float idx, bi, t;
+    float idx, t;
     vec2 sl = polarRep(fa - vec2(-1e-7, 0.10), KG_SATN, tm * 0.16 * TAU / KG_SATN, idx);  // the orbit, counted in satellites
     float sz = 0.105 * KE_SAT * (0.8 + 0.4 * rnd(idx + 31.0));
     vec2 e = sl - vec2(0.0, mix(0.66, 0.98 + 0.10 * sin(tm * 0.7 + idx * 2.0), KE_SAT));
     if (length(e) < sz * 3.2) {
       float sd = sdFang(vec2(e.x, abs(e.y)), vec2(0.0, sz * 0.8), vec2(0.0, sz * 2.1), sz * 0.40, 0.003, t);
-      putLift(sd, mix(sz * 0.40, 0.003, t), 0.70, mix(candy(6.0), candy(0.0), t), 0.8);
-      putLift(length(e) - sz * 1.18, sz * 0.5, 0.74, candy(idx * 3.0 + 1.0) * 0.7, 0.6);
-      float sb = beadRing(e, sz * 1.02, 14.0, sz * 0.13, tm * 0.3, bi);
-      putOrn(sb, sz * 0.13, candy(bi + idx), 0.9);
+      float flow = -L_FLOW * 2.0 * t;                                     // (flow: colour runs out along the flames)
+      putLift(sd, mix(sz * 0.40, 0.003, t), 0.70, mix(candy(6.0, flow), candy(0.0, flow), t), 0.8);
+      putLift(length(e) - sz * 1.18, sz * 0.5, 0.74, candy(idx * 3.0 + 1.0, 0.0) * 0.7, 0.6);
+      putBeads(e, sz * 1.02, 14.0, sz * 0.13, tm * 0.3, 1.0, idx, 0.5);
       drawEye(e, sz * 0.72, sz * 0.72 * (0.50 + 0.25 * sin(tm * 1.3 + idx * 1.7)), vec2(0.0), KG_IRIS + 0.17 * idx, 0.5, idx);
     }
   }

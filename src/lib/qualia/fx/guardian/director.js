@@ -11,6 +11,7 @@
 import { NP, ZOOM } from './kit.js';
 import { BUILD_ON } from './brain.js';
 import { clamp, smooth, ease, rng } from './util.js';
+import { LOOKS, LOOK_SIZE, ECHO, BLOOM, CHASE, lookRow, dealLook, easeLook, makeMaterial, stepMaterial } from './material.js';
 
 /** Eight colours each: 0 warm lead · 1 hot · 2 deep · 3 body · 4 cool · 5 fresh · 6 bright · 7 pearl. */
 export const PALETTES = {
@@ -24,8 +25,12 @@ export const PALETTES = {
 export const PALETTE_IDS = Object.keys(PALETTES);
 
 // t0: where the world's own clock began (see deal); mu: how far it has morphed from the face it woke with;
-// mem: the world's own scratch for that
-const makeWorld = () => ({ type: '', desc: null, seed: 0, kind: 0, t0: 0, mu: 0, mem: {}, palId: 'candy', G: new Float32Array(NP), pal: new Float32Array(24) });
+// mem: the world's own scratch for that; lookId, look: what it is made of, and that look's row as eased
+// (lookMid: the ease's own scratch; see ./material.js); chase: how far the kicks have stepped its palette on
+const makeWorld = () => ({
+  type: '', desc: null, seed: 0, kind: 0, t0: 0, mu: 0, mem: {}, palId: 'candy', G: new Float32Array(NP), pal: new Float32Array(24),
+  lookId: 'plain', look: new Float32Array(LOOK_SIZE), lookMid: new Float32Array(LOOK_SIZE), chase: 0,
+});
 
 const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 /** A level, envelope or phase from the ears: whatever arrives, a number from 0 up to `hi`. */
@@ -67,6 +72,8 @@ export function makeDirector(types, memory) {
     kick: 0,                   // the kick's envelope with a few milliseconds of attack: a hit lands as a push, not a one-frame step
     bass: 0, mids: 0, highs: 0, // the bands, likewise given mass: what they move has weight
     swell: 0,                  // the bass again, slower: a push that rolls through a thing instead of shaking it
+    mx: null,                  // the looks' drivers, as the shaders get them (uMx: see ./material.js)
+    echo: 0, bloom: 1,         // what the looks ask of the post chain: echoes behind the figure, a factor on the bloom
     E: new Float32Array(NP),   // current world's events
     R: new Float32Array(NP),   // next world's events, at rest
     R2: new Float32Array(NP),
@@ -97,6 +104,8 @@ export function makeDirector(types, memory) {
   const prevOut = new Float32Array(3), prevIn = new Float32Array(3);
   let havePrev = false;
   const ctx = { t: 0, u: 0, kind: 0, piece: 1, bass: 0, mids: 0, highs: 0, kick: 0, swell: 0, gazeX: 0, gazeY: 0, wrath: 1, build: 0, drop: 0 };
+  const material = makeMaterial();
+  S.mx = material.mx;
 
   // Which kind of world comes at `index`. The journey goes round: every kind
   // of world once a round, in an order drawn from the seed, and never the same
@@ -160,6 +169,10 @@ export function makeDirector(types, memory) {
     else world.desc.genome(world.seed, world.G, world.kind);
     repaint(world, inp);
     world.pal.set(PALETTES[world.palId]);
+    relook(world, inp);
+    world.look.set(lookRow(world.lookId));
+    world.lookMid.set(world.look);
+    world.chase = 0;
     return world;
   }
   function easePal(world, k) {
@@ -171,6 +184,18 @@ export function makeDirector(types, memory) {
     world.palId = own(PALETTES, inp.palette) ? inp.palette
       : PALETTE_IDS[Math.floor(rng(world.seed * 31 + 7)() * PALETTE_IDS.length) % PALETTE_IDS.length];
   }
+  // What a world is made of: the look the performer chose, or (on "drift") its own, drawn from its seed, the
+  // first world of a journey always candy. A world drawn without the kit has nothing to wear a look with.
+  function relook(world, inp) {
+    world.lookId = world.desc.bare ? 'plain'
+      : own(LOOKS, inp.look) ? inp.look
+      : dealLook(world.seed, world.seed === memory.seed * 1000);
+  }
+  // …eased toward it, and its palette stepped on by as much of each kick as its look chases
+  function wear(world, dt) {
+    easeLook(world.look, world.lookMid, lookRow(world.lookId), dt);
+    world.chase = (world.chase + world.look[CHASE] * material.stepped) % 8;
+  }
   // A ready world that may come after the one we are in: another kind of world
   // if there is one, the same again only if it has more than one face.
   function readyType(inp) {
@@ -178,7 +203,7 @@ export function makeDirector(types, memory) {
     return cur.type !== 'sigil' && !types[cur.type].single && inp.ready(cur.type) ? cur.type : '';
   }
 
-  let started = false, redeal = false, rewind = false, hurried = false, lastMode = '', lastPalette = '';
+  let started = false, redeal = false, rewind = false, hurried = false, lastMode = '', lastPalette = '', lastLook = '';
   let lastBeat = -1, lastBar = -1;
   // A journey chosen afresh starts at its beginning.
   function toTheStart() {
@@ -192,7 +217,7 @@ export function makeDirector(types, memory) {
     deal(nxt, memory.index, inp, '');
     deal(nx2, memory.index + 1, inp, nxt.type);
     S.u = 0; S.w = 0; S.hurry = false; S.grip = 1; S.piece = 1; S.hold = 0; S.wait = 0; S.held = 0; S.lean = 0; S.dir = 1; S.vel = 1; S.diving = false;
-    lastMode = inp.mode; lastPalette = inp.palette;
+    lastMode = inp.mode; lastPalette = inp.palette; lastLook = inp.look;
     started = true;
   }
 
@@ -208,7 +233,7 @@ export function makeDirector(types, memory) {
 
   /**
    * Advance one frame.
-   * inp: { aspect, height (px of the render target), pace, auto, mode, palette,
+   * inp: { aspect, height (px of the render target), pace, auto, mode, palette, look,
    *        o (brain output), gazeX, gazeY, wrath, ready(type), usable(type) }
    */
   function step(dt, inp) {
@@ -227,8 +252,8 @@ export function makeDirector(types, memory) {
     S.highs += (highs - S.highs) * ease(dt, 45);
     S.swell += (bass - S.swell) * ease(dt, bass > S.swell ? 12 : 3.5);
 
-    // The performer changed what kind of world they want, or its colours:
-    // colours ease; the kind of world arrives by diving into it.
+    // The performer changed what kind of world they want, its colours, or what
+    // it is made of: colours and looks ease; the kind of world arrives by diving into it.
     if (inp.mode !== lastMode) { lastMode = inp.mode; redeal = true; }
     if (redeal && !S.diving) {
       // (a dive under way finishes first: what is in the window stays what it is)
@@ -244,6 +269,12 @@ export function makeDirector(types, memory) {
     }
     const kp = ease(dt, 1.2);
     easePal(cur, kp); easePal(nxt, kp); easePal(nx2, kp);
+    if (inp.look !== lastLook) {
+      lastLook = inp.look;
+      relook(cur, inp); relook(nxt, inp); relook(nx2, inp);
+    }
+    stepMaterial(material, dt, S.bass, S.mids, S.highs, S.kick, !!o.kick);
+    wear(cur, dt); wear(nxt, dt); wear(nx2, dt);
 
     // ── the world's life ──
     const d = cur.desc;
@@ -413,6 +444,12 @@ export function makeDirector(types, memory) {
     S.drawInner = discPx > 18 && inp.ready(nxt.type);
     S.discOut = rin / ZOOM;
     S.discIn = 1.30 * diag / camN2[2] / ZOOM;
+
+    // ── what the looks ask of the post chain ──
+    // One echo and one bloom for the whole frame: those of the world we are in,
+    // gliding to the next world's as the dive carries us into it.
+    S.echo = cur.look[ECHO] + (nxt.look[ECHO] - cur.look[ECHO]) * ws;
+    S.bloom = cur.look[BLOOM] + (nxt.look[BLOOM] - cur.look[BLOOM]) * ws;
 
     // ── where the figure is ──
     // At rest: the world's own anchor and reach, through its camera. Through a
