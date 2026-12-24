@@ -770,6 +770,66 @@ for (const bpm of [92, 126, 174]) {
   assert.ok(diveAt > 0 && diveAt - pressed < 2.3, `"dive now" is answered promptly, on a beat (${(diveAt - pressed).toFixed(2)} s)`);
 }
 
+// ── the eye: it never blinks into a dive, and its face only ever drifts ──
+if (WORLDS.eye) {
+  const eye = WORLDS.eye;
+  const quiet = { bass: 0, kick: 0, gazeX: 0, gazeY: 0, wrath: 1, build: 0, drop: 0 };
+  const c = { t: 0, u: 0, kind: 0, mids: 0.3, highs: 0.2, ...quiet };
+  const e = new Float32Array(NP);
+  let blinks = 0, wasShut = false;
+  for (let i = 0; i < 6000; i++) {                           // 100 s of its clock
+    c.t = i / 60;
+    Object.assign(c, quiet); c.u = 0.4; c.kind = 0;
+    eye.events(c, e);
+    const shut = e[0] < 0.05;
+    if (shut && !wasShut) blinks++;
+    wasShut = shut;
+    // whatever the room and the music do to it, at their extremes
+    c.gazeX = i % 2 ? 1 : -1; c.gazeY = i % 3 ? -1 : 1; c.wrath = i % 5 ? 2.2 : 0.2;
+    c.bass = (i % 4) / 3; c.kick = i % 7 ? 0 : 1; c.build = (i % 9) / 8; c.drop = i % 11 ? 0 : 1; c.kind = i % 3;
+    c.u = 0; eye.events(c, e);
+    assert.ok(e[0] > 0.3, `the eye wakes open (lids ${e[0].toFixed(2)} at t=${c.t.toFixed(2)})`);
+    for (const u of [eye.diveAt - 0.12, eye.diveAt - 0.05, eye.diveAt, 0.9, 1]) {
+      c.u = u; eye.events(c, e);
+      assert.ok(e[0] > 0.3, `the eye: no lid crosses the pupil near the dive (lids ${e[0].toFixed(2)} at u=${u.toFixed(2)}, t=${c.t.toFixed(2)})`);
+      if (u >= eye.diveAt) assert.ok(e[0] === 1 && e[1] === 1 && e[14] === 0 && e[15] === 0, 'the eye: through the dive the lids are drawn right back and the pupil rests, wide, in the middle');
+    }
+  }
+  assert.ok(blinks >= 18 && blinks <= 26, `the eye blinks, on two clocks that never agree (${blinks} in 100 s)`);
+
+  // Its face: sizes, shapes and shades drift; a count changes only while what
+  // it counts is folded away; a paint is blended from slot to slot, never
+  // switched; and what is counted out in the open stays as it woke.
+  const counted = [[1, 4], [2, 5], [6, 7], [8, 9], [10, 11]];   // [count, the size that folds it away]
+  const P = PALETTES.candy;
+  const paint = (g, i, ch) => { const a = P[g[i] * 3 + ch], b = P[g[i + 1] * 3 + ch]; return a + (b - a) * g[16]; };
+  for (const seed of [1, 2, 77, 4242]) {
+    const mem = {}, g = new Float32Array(NP), p = new Float32Array(NP);
+    eye.morph(seed, 1, 0, g, mem);
+    assert.deepEqual([...g], [...eye.genome(seed, new Float32Array(NP), 1)], 'the eye wakes with its genome');
+    p.set(g);
+    let changes = 0;
+    for (let k = 1; k <= 8000; k++) {
+      const mu = k / 1000;
+      eye.morph(seed, 1, mu, g, mem);
+      for (const [n, size] of counted) {
+        if (g[n] === p[n]) continue;
+        changes++;
+        assert.ok(g[size] < 1e-6 && p[size] < 1e-6, `the eye: count ${n} changes only while folded away (seed ${seed}, mu ${mu})`);
+      }
+      for (const i of [3, 4, 5, 7, 9, 11, 12, 13, 14, 15]) assert.ok(Math.abs(g[i] - p[i]) < 0.02, `the eye: trait ${i} drifts (seed ${seed}, mu ${mu}: ${p[i]} to ${g[i]})`);
+      const shift = (((g[0] - p[0]) % 8) + 12) % 8 - 4;          // the palette is a ring of eight
+      assert.ok(Math.abs(shift) < 0.02, `the eye: the palette shift drifts (seed ${seed}, mu ${mu})`);
+      for (const i of [23, 25, 27, 29]) {
+        for (let ch = 0; ch < 3; ch++) assert.ok(Math.abs(paint(g, i, ch) - paint(p, i, ch)) < 0.01, `the eye: paint ${i} is never switched (seed ${seed}, mu ${mu})`);
+      }
+      for (const i of [18, 19, 20, 21, 22]) assert.equal(g[i], p[i], `the eye: trait ${i} stays as it woke`);
+      p.set(g);
+    }
+    assert.ok(changes >= 4, `the eye's counts do change (${changes} times in eight faces)`);
+  }
+}
+
 // ── the ears ──
 function audioFrame() {
   return { bands: { bass: 0, mids: 0, highs: 0, total: 0 }, beat: { active: false, pulse: 0 }, mids: { active: false, pulse: 0 }, highs: { active: false, pulse: 0 }, rms: 0, spectrum: new Uint8Array(512), waveform: null };

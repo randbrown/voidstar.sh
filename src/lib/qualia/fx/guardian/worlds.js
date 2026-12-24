@@ -32,5 +32,6 @@
 import sigil from './world-sigil.js';
 import deity from './world-deity.js';
 import kirtimukha from './world-kirtimukha.js';
+import eye from './world-eye.js';
 
-export const WORLDS = { sigil, deity, kirtimukha };
+export const WORLDS = { sigil, deity, kirtimukha, eye };
