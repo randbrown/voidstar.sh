@@ -34,6 +34,7 @@
 //   anchor    [x, y]: the figure's visual centre in world units (default the origin): what the
 //             post chain centres its mirrors, its echoes and its rings on
 //   reach     the figure's radius about that point, in world units (default 1)
+//   ground    false: it stands on the bare void: no mandala is laid in behind it
 //
 // The sigil is the odd one out: it is only ever the first world, on screen
 // while the others' shaders build.

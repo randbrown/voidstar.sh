@@ -7,7 +7,7 @@
 // so any fold, zoom or warp of the domain is lit correctly for free, and a
 // whole world costs one fragment pass.
 //
-// A world program is  HEAD + (KIT) + a world chunk + MAIN.  The chunk defines
+// A world program is  HEAD + (KIT) + a world chunk + (its mandala) + MAIN.  The chunk defines
 //   vec3 world(vec2 q)      — the colour at world point q
 // and reads its events from uE[], its traits from uG[]. The portal (the point
 // the next world lives in) is always uE[14..15]. Two things in uG[] belong to
@@ -447,12 +447,90 @@ vec3 shade(vec3 bg, vec3 skyTop, vec3 skyLow) {
 }
 `;
 
+// ── the mandala ─────────────────────────────────────────────────────────────
+/** Petals round each ring of a mandala… */
+export const PETALS = 24;
+/** …and how many rings on a ring is what it was again (its colour, and which way it is set). */
+export const PETAL_RINGS = 16;
+const PETAL_LINE = 0.028;      // half the width of a petal's edge, in petals
+const PETAL_LIGHT = 0.75;      // how bright that edge is…
+const PETAL_KICK = 1.0;        // …and how much brighter where a kick's ring is passing (above 1 it blooms)
+const JEWEL = 0.085;           // the radius of the jewel where three petals meet, in petals
+
+/**
+ * The mandala behind a figure: a lotus, ring on ring of petals round its
+ * anchor, each petal springing from the tips of two in the ring inside it. A
+ * ring is as deep as its petals are wide, so it is alike at every scale, and a
+ * dive falls through it as it falls through the world: it is drawn in the
+ * world's own units and colours, and the next world's is there in the window,
+ * small, round the figure we are falling toward.
+ * @param desc the world's descriptor (its anchor and its reach are built into the program)
+ */
+export function mandala(desc) {
+  if (desc.ground === false) return '';
+  const f = (v) => v.toFixed(5), an = desc.anchor || [0, 0];
+  return /* glsl */`
+#define MANDALA
+uniform vec3 uGround;      // how bright it is (0: none), how far its rings have travelled outward (rings), how far it has turned (petals)
+uniform vec3 uWave[5];     // the rings of a kick, on screen: radius, how strong (0..1), 1 / width
+uniform vec2 uWaveAt;      // …and the point they spread from
+// q is a point of the world, p that point on screen
+vec3 mandala(vec2 q, vec2 p) {
+  const float K = ${f(PETALS / (2 * Math.PI))};
+  vec2 v = q - vec2(${f(an[0])}, ${f(an[1])});
+  float r = max(length(v), 1e-5);
+  float ring = log(r) * K - uGround.y;
+  float k = floor(ring);
+  // (neighbouring rings sit half a petal apart; the whole turns as one, or no tip would stay on the two it springs from)
+  float t = atan(v.x, v.y) * K + 0.5 * mod(k, 2.0) + uGround.z;
+  float h = abs(2.0 * fract(t) - 1.0), y = ring - k;  // within the petal: 0..1 from its midrib to its side, from its root to its tip
+  // its edge: straight up from the root, closing to a point at the tip
+  float f = h + y * y - 1.0;
+  float edge = abs(f) / sqrt(4.0 + 4.0 * y * y);      // how far off the edge is, in petals
+  float soft = gPx * K / r;                           // a pixel, in petals
+  // (an edge too fine for the pixels is drawn wider and fainter: the light in it stays the same, whatever
+  // the resolution and however far off the ring)
+  float wide = 1.5 * max(soft, 0.012);
+  float line = (1.0 - smoothstep(${f(PETAL_LINE)}, ${f(PETAL_LINE)} + wide, edge)) * (${f(PETAL_LINE + 0.009)} / (${f(PETAL_LINE)} + 0.5 * wide)) + 0.35 * exp(-edge * 14.0);
+  // the rings of a kick light it as they pass
+  float light = 0.0, d = length(p - uWaveAt);
+  for (int i = 0; i < 5; i++) {
+    float x = (d - uWave[i].x) * uWave[i].z;
+    float b = max(1.0 - x * x, 0.0);
+    light += uWave[i].y * b * b;
+  }
+  light = ${f(PETAL_LIGHT)} + ${f(PETAL_KICK)} * light;
+  // the petal's own colour inside its edge, lighter toward its tip; between two petals, the root of the one
+  // behind them, which belongs to the next ring out
+  vec3 paint = uPal[int(mod(k, 8.0))];
+  vec3 tint = paint / max(max(paint.r, max(paint.g, paint.b)), 0.08);
+  vec3 col = mix(uPal[int(mod(k + 1.0, 8.0))] * 0.07, paint * (0.07 + 0.20 * y * y), 1.0 - smoothstep(-soft, soft, f));
+  col += tint * (line * light);
+  // a jewel where three petals meet: at this one's tip, and at the tips of the two it springs from (those are the ring's inside it)
+  float tip = min(length(vec2(0.5 * h, y - 1.0)), length(vec2(0.5 * (h - 1.0), y)));
+  float below = y < 0.5 ? 1.0 : 0.0;
+  col = mix(col, uPal[int(mod(k - below + 4.0, 8.0))] * 1.3 + 0.25, 1.0 - smoothstep(${f(JEWEL)} - soft, ${f(JEWEL)} + soft, tip));
+  // rings too fine to draw fade into their own average: bands of their colour, all that is seen of the
+  // next world's mandala while its window is still small
+  col = mix(tint * (0.23 * light) + paint * 0.10, col, 1.0 - smoothstep(0.10, 0.30, soft));
+  // the figure stands in a pool of dark, and the rings come up out of the depth behind it
+  float far = r * ${f(1 / (desc.reach || 1))};                       // (in radii of the figure)
+  return col * (smoothstep(0.75, 1.5, far) * mix(0.5, 1.0, smoothstep(0.6, 2.4, far)));
+}
+`;
+}
+
 export const MAIN = /* glsl */`
 void main() {
   vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / (0.5 * uRes.y);
   gPx = 2.0 / (uRes.y * uCam.z);
   gMatte = -1.0;
-  vec3 col = world((p - uCam.xy) / uCam.z);
+  vec2 q = (p - uCam.xy) / uCam.z;
+  vec3 col = world(q);
+#ifdef MANDALA
+  // (behind the figure: only where the figure is not)
+  if (uGround.x > 0.0 && gMatte < 1.0) col += mandala(q, p) * (uGround.x * (1.0 - clamp(gMatte, 0.0, 1.0)));
+#endif
   // The portal's window. Seen from outside it is a disc of light with a soft
   // halo; from inside, the picture resolves out of that same light and returns
   // to it at the rim — so the edge between two worlds (two programs) is never

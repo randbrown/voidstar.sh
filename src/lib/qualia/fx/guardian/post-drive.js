@@ -1,18 +1,36 @@
-// Guardian — what the post chain is driven by: the kaleidoscope opening round
-// the figure and closing again, the rings a kick sends out, the lens that
-// breathes. This is the part of the chain that remembers and eases; the
-// shaders (./post.js) only draw what they are handed. Pure (no GL, no DOM) and
+// Guardian — what everything round the figure is driven by: the kaleidoscope
+// opening and closing, the rings a kick sends out, the lens that breathes
+// (./post.js draws those), and the mandala's own slow life (each world draws
+// its own: see ./kit.js). This is the part that remembers and eases; the
+// shaders only draw what they are handed. Pure (no GL, no DOM) and
 // allocation-free per step, so it can be checked in node.
 
-import { clamp, smooth } from './util.js';
+import { PETALS, PETAL_RINGS } from './kit.js';
+import { clamp, smooth, rng } from './util.js';
 
 const TAU = Math.PI * 2;
+// A level, 0..1 (anything that is no number: 0).
+const unit = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
+const STEP_MAX = 2;            // s: the longest frame there is; anything else is no time at all
 
 /** The mirror counts a kaleidoscope can be asked for. */
 export const MIRRORS = [2, 3, 4, 6, 8];
+/** …or, asked for in place of a count: the kaleidoscope is left to itself, and keeps time with the music. */
+export const AUTO = -1;
 
 const OPEN_SEC = 3.0;          // the kaleidoscope opens over this long…
 const CLOSE_SEC = 2.0;         // …and closes over this
+
+// Left to itself it is closed for a few phrases and open for a couple, a drop
+// throws it open, and the build before a drop shuts it: the figure stands
+// alone while the tension climbs, and the frame fills when it breaks. (The
+// ears count phrases with the sound off too, on a clock of their own.)
+const SHOW_COUNTS = [6, 4, 8, 3];   // the counts it opens with (a plain mirror, 2, is left to the performer)
+const SHOW_REST = [3, 5];           // phrases it stays closed: from .. to
+const SHOW_STAY = [2, 3];           // phrases it stays open
+const OWN_PHRASE = 9.0;             // seconds: a phrase of its own, while the ears count none
+const DROP_SEC = 1.2;               // a drop throws it open over this long
+const BUILD_SHUTS = 0.6;            // a build past this shuts it
 
 /** Rings in flight at once: the last four kicks, and the tide. */
 export const RINGS = 5;
@@ -27,10 +45,16 @@ const TIDE_SPEED = 0.5;
 const TIDE_WIDTH = 0.34;
 const TIDE_PUSH = 0.5;         // against a kick's ring
 
+const GROUND_DRIFT = 0.12;     // the mandala's rings travel outward: rings a second in a quiet passage…
+const GROUND_SURGE = 3.0;      // …and this many times faster on full bass
+const GROUND_TURN = 0.3;       // …and the whole turns: petals a second
+
 const LENS = 0.10;             // the lens at trip 1: how much it swells and pinches the figure's middle as it breathes…
 const LENS_BASS = 0.12;        // …and how much the bass leans on it
 const FRINGE = 0.015;          // colour fringing at trip 1: how far apart red and blue are pulled at the frame's corners (uv)…
 const FRINGE_KICK = 0.5;       // …and how much further on a kick (a fraction of that)
+const FRINGE_FOLDED = 0.55;    // …and how much of it is left with the kaleidoscope open (the copies out in the
+                               // corners are small: pulled far apart they turn to noise)
 
 // How hard a ring pushes, by where it is: nothing while it is still inside the
 // face, everything as it crosses the figure's edge, fading on its way out. So
@@ -68,24 +92,88 @@ export function makePostDrive() {
     rings: new Float32Array(3 * RINGS),      // each ring: radius, push (screen units), 1 / width
     lens: 0,                                 // + swells the figure's middle, - pinches it (a fraction)
     fringe: 0,                               // colour fringing: how far apart red and blue are pulled at the corners (uv)
+    waves: new Float32Array(RINGS * 3),      // the same rings as light: strength 0..1, whether or not they move anything
+    ground: new Float32Array(2),             // the mandala: how far its rings have travelled outward (in rings, 0..PETAL_RINGS)
+                                             // and turned (in petals, 0..PETALS)
   };
   let phase = 0;                             // the kaleidoscope, 0 closed .. 1 open, at a steady pace
+  let quick = false;                         // it was thrown open by a drop
+  // left to itself:
+  let showOn = false, showN = 0;             // it is, and the count it wants now (0: closed)
+  let left = 0;                              // phrases left in that state
+  let heard = 0;                             // phrases since it was left to itself
+  let lastPhrase = NaN, lastDrops = NaN, own = 0;
+  let seed = null, rand = rng(1), turn = 0;
   let tide = 0;                              // the tide's clock, 0..1 of TIDE_SEC
   let breathA = 0, breathB = 0;              // the lens's two breaths, as phases
 
+  const between = (range) => range[0] + Math.floor(rand() * (range[1] - range[0] + 1));
+  // (never the count it had last time)
+  const nextCount = () => SHOW_COUNTS[turn = (turn + 1 + Math.floor(rand() * (SHOW_COUNTS.length - 1))) % SHOW_COUNTS.length];
+
+  // The count the kaleidoscope wants when it is left to itself (0: closed).
+  function show(dt, inp) {
+    const sd = Number.isFinite(inp.seed) ? inp.seed : 0;
+    if (sd !== seed) { seed = sd; rand = rng(sd * 31 + 5); turn = Math.floor(rand() * SHOW_COUNTS.length); showOn = false; }
+    if (!showOn) { showOn = true; showN = 0; left = between(SHOW_REST); heard = 0; lastPhrase = NaN; lastDrops = NaN; own = 0; }
+    // a phrase has gone by: by the ears' count, or by a clock of its own while they give none
+    let phrases = 0;
+    if (Number.isFinite(inp.phrase)) {
+      if (inp.phrase !== lastPhrase && lastPhrase === lastPhrase) phrases = 1;
+      lastPhrase = inp.phrase; own = 0;
+    } else {
+      lastPhrase = NaN;
+      own += dt;
+      if (own >= OWN_PHRASE) { own %= OWN_PHRASE; phrases = 1; }
+    }
+    heard += phrases;
+    const drops = Number.isFinite(inp.drops) ? inp.drops : NaN;
+    const dropped = drops !== lastDrops && drops === drops && lastDrops === lastDrops;
+    lastDrops = drops;
+
+    if (dropped && heard > 0) {
+      // a drop throws it open: with the count it has, if it had not closed
+      // all the way (another count would have to wait for that). The phrase
+      // the drop falls in does not count toward its stay.
+      if (!showN) { showN = phase > 0 ? o.mirrorN : nextCount(); quick = true; left = between(SHOW_STAY) + 1; }
+      else left = Math.max(left, SHOW_STAY[0] + 1);
+    } else if (inp.build > BUILD_SHUTS) {        // (a build that is no number is no build)
+      // …and the build before it shuts it, and keeps it shut
+      if (showN) { showN = 0; left = between(SHOW_REST); }
+    } else if (phrases) {
+      left -= phrases;
+      if (left <= 0) {
+        if (showN) { showN = 0; left = between(SHOW_REST); }
+        else { showN = nextCount(); left = between(SHOW_STAY); }
+      }
+    }
+    return showN;
+  }
+
   /**
    * Advance one frame.
-   * inp: { mirrors (the count asked for; 0 or anything else: none), trip 0..1,
+   * inp: { mirrors (the count asked for, or AUTO; 0 or anything else: none), trip 0..1,
    *        kicks (seconds since each of the last four), on 0..1 (music is playing),
-   *        bass 0..1, kick 0..1 (the last kick's envelope), reach (the figure's radius on screen) }
+   *        bass 0..1, kick 0..1 (the last kick's envelope), reach (the figure's radius on screen),
+   *        and for AUTO: phrase (the ears' count of phrases), drops (their count of drops),
+   *        build 0..1, seed (its order of counts and rests is drawn from it) }
+   * Whatever is handed in, what comes out are numbers, and nothing kept from
+   * one frame to the next is spoilt by a bad one.
    */
   function step(dt, inp) {
+    if (!(dt > 0 && dt <= STEP_MAX)) dt = 0;
+    const on = unit(inp.on), bass = unit(inp.bass);
+    const reach = inp.reach > 0 && inp.reach < 100 ? inp.reach : 1;
     // ── the kaleidoscope ──
     // The count can only change while it is closed: asked for another while
     // open, it closes, changes, and opens again.
-    const want = MIRRORS.includes(inp.mirrors) ? inp.mirrors : 0;
+    let want;
+    if (inp.mirrors === AUTO) want = show(dt, inp);
+    else { want = MIRRORS.includes(inp.mirrors) ? inp.mirrors : 0; showOn = false; quick = false; }
     if (phase === 0 && want) o.mirrorN = want;
-    phase = clamp(phase + (want === o.mirrorN ? dt / OPEN_SEC : -dt / CLOSE_SEC), 0, 1);
+    const opening = want === o.mirrorN;
+    phase = clamp(phase + (opening ? dt / (quick ? DROP_SEC : OPEN_SEC) : -dt / CLOSE_SEC), 0, 1);
+    if (!opening || phase === 1) quick = false;
     o.mirrors = phase * phase * (3 - 2 * phase);
 
     // ── rings ──
@@ -94,29 +182,37 @@ export function makePostDrive() {
     // (below a whisper trip is none: a slider that eases toward 0 never quite
     // arrives, and none has to mean that nothing is left to draw)
     const trip = inp.trip > 0.004 ? Math.min(inp.trip, 1) : 0;
-    const on = clamp(inp.on, 0, 1);
-    const r = o.rings;
+    const r = o.rings, w = o.waves;
+    const newest = inp.kicks[0] >= 0 ? inp.kicks[0] : RING_LIFE;
     for (let i = 0; i < 4; i++) {
-      const age = inp.kicks[i];
+      const age = inp.kicks[i] >= 0 && inp.kicks[i] < RING_LIFE ? inp.kicks[i] : RING_LIFE;     // (past its life, or no age at all: gone)
       const rho = RING_SPEED * age - RING_WIDTH;
-      let push = age < RING_LIFE ? RING_PUSH * trip * on * ringEnv(rho, inp.reach) * (1 - smooth(0.9, RING_LIFE, age)) : 0;
-      if (i === 3) push *= 1 - smooth(0, HANDOVER, inp.kicks[0]);
-      r[i * 3] = rho; r[i * 3 + 1] = push; r[i * 3 + 2] = 1 / RING_WIDTH;
+      let force = age < RING_LIFE ? on * ringEnv(rho, reach) * (1 - smooth(0.9, RING_LIFE, age)) : 0;
+      if (i === 3) force *= 1 - smooth(0, HANDOVER, newest);
+      r[i * 3] = w[i * 3] = rho; r[i * 3 + 1] = RING_PUSH * trip * force; w[i * 3 + 1] = force; r[i * 3 + 2] = w[i * 3 + 2] = 1 / RING_WIDTH;
     }
     tide = (tide + dt / TIDE_SEC) % 1;
     {
       const rho = TIDE_SPEED * tide * TIDE_SEC - TIDE_WIDTH;
       const idle = 1 - on;
-      const push = RING_PUSH * TIDE_PUSH * trip * idle * idle * ringEnv(rho, inp.reach) * (1 - smooth(0.7, 1, tide));
-      r[12] = rho; r[13] = push; r[14] = 1 / TIDE_WIDTH;
+      const force = TIDE_PUSH * idle * idle * ringEnv(rho, reach) * (1 - smooth(0.7, 1, tide));
+      r[12] = w[12] = rho; r[13] = RING_PUSH * trip * force; w[13] = force; r[14] = w[14] = 1 / TIDE_WIDTH;
     }
+
+    // ── the mandala ──
+    // It is part of its world, so a dive carries it along by itself. All that
+    // moves it here is its own slow life: its rings travelling outward, the
+    // faster for the bass, and turning.
+    const g = o.ground;
+    g[0] = (g[0] + GROUND_DRIFT * (1 + (GROUND_SURGE - 1) * bass) * dt) % PETAL_RINGS;
+    g[1] = (g[1] + GROUND_TURN * dt) % PETALS;
 
     // ── the lens, the fringing ──
     breathA = (breathA + dt / 7.3) % 1;
     breathB = (breathB + dt / 11.9) % 1;
     const breath = 0.6 * Math.sin(TAU * breathA) + 0.4 * Math.sin(TAU * breathB + 1.3);
-    o.lens = trip * (LENS * breath + LENS_BASS * (clamp(inp.bass, 0, 1) - 0.3));
-    o.fringe = FRINGE * trip * (1 + FRINGE_KICK * clamp(inp.kick, 0, 1));
+    o.lens = trip * (LENS * breath + LENS_BASS * (bass - 0.3));
+    o.fringe = FRINGE * trip * (1 + FRINGE_KICK * unit(inp.kick)) * (1 - (1 - FRINGE_FOLDED) * o.mirrors);
     return o;
   }
 

@@ -89,6 +89,7 @@ export default {
   id: 'sigil',
   chunk: CHUNK,
   bare: true,                 // no pillow kit
+  ground: false,              // it stands on the bare void: the first mandala is the first world's
   diveAt: 0.5,
   lifeSec: 1.1,
   diveSec: 2.6,

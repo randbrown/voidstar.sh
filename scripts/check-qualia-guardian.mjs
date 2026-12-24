@@ -6,14 +6,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
-import { NP, NSPEC, ZOOM } from '../src/lib/qualia/fx/guardian/kit.js';
+import { NP, NSPEC, ZOOM, PETALS, PETAL_RINGS, mandala } from '../src/lib/qualia/fx/guardian/kit.js';
 import { WORLDS } from '../src/lib/qualia/fx/guardian/worlds.js';
 import { G as DEITY, SP as DEITY_SET } from '../src/lib/qualia/fx/guardian/world-deity.js';
 import { ART as MASK_ART, JAW as MASK_JAW } from '../src/lib/qualia/fx/guardian/world-mahakala.js';
 import { makeDirector, PALETTES, PALETTE_IDS } from '../src/lib/qualia/fx/guardian/director.js';
 import { makeBrain } from '../src/lib/qualia/fx/guardian/brain.js';
 import { rng, makeGovernor } from '../src/lib/qualia/fx/guardian/util.js';
-import { makePostDrive, foldApex, MIRRORS, RINGS } from '../src/lib/qualia/fx/guardian/post-drive.js';
+import { makePostDrive, foldApex, MIRRORS, AUTO, RINGS } from '../src/lib/qualia/fx/guardian/post-drive.js';
 
 const finite = (arr, what) => { for (let i = 0; i < arr.length; i++) assert.ok(Number.isFinite(arr[i]), `${what}[${i}] is finite (got ${arr[i]})`); };
 const ids = Object.keys(WORLDS);
@@ -50,6 +50,17 @@ const inputs = (over = {}) => ({
     assert.equal(w.id, id, `${id}: id matches its key`);
     assert.ok(typeof w.chunk === 'string' && /vec3\s+world\s*\(\s*vec2\s+\w+\s*\)/.test(w.chunk), `${id}: chunk defines vec3 world(vec2)`);
     assert.ok(w.diveAt > 0.2 && w.diveAt < 0.98, `${id}: diveAt in range`);
+    // its mandala stands round its own anchor, in its own size (both are built into the program)
+    {
+      const m = mandala(w), f = (v) => v.toFixed(5), an = w.anchor || [0, 0];
+      if (w.ground === false) assert.equal(m, '', `${id}: a world on the bare void has no mandala in its program`);
+      else {
+        assert.ok(m.includes(`q - vec2(${f(an[0])}, ${f(an[1])})`), `${id}: its mandala is centred on its anchor`);
+        assert.ok(m.includes(`r * ${f(1 / (w.reach || 1))};`), `${id}: its mandala keeps clear of the figure's reach`);
+        assert.ok(!/undefined|NaN|Infinity|null/.test(m) && !/[^\x09\x0a\x0d\x20-\x7e]/.test(m.replace(/\/\/[^\n]*/g, '')), `${id}: its mandala is plain GLSL`);
+        for (const name of ['mandala', 'uGround', 'uWave', 'uWaveAt', 'MANDALA']) assert.ok(!new RegExp(`\\b${name}\\b`).test(w.chunk.replace(/\/\/[^\n]*/g, '')), `${id}: leaves the name ${name} to the kit`);
+      }
+    }
     // a shader is ASCII; a stray curly quote or dash in a comment breaks some compilers
     assert.ok(!/[^\x09\x0a\x0d\x20-\x7e]/.test(w.chunk.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')), `${id}: GLSL outside comments is ASCII`);
     for (const x of w.textures || []) assert.ok(x.uniform && x.asset, `${id}: a texture names its uniform and its asset`);
@@ -1462,6 +1473,193 @@ const PUSH_MOST = 0.045;        // the most a ring may move the picture (screen 
   }
 }
 {
+  // left to itself the kaleidoscope keeps time with the music: closed for a few phrases, open for a couple
+  const PHRASE = 7.6;                                    // seconds (16 beats at 126 to the minute)
+  // one run: phrases counted by the ears (or not at all), drops and builds as scripted; returns what it did
+  // (`since`: only what happens after that many seconds is measured; `noPhrase`: what the ears give in place of a count;
+  //  `dropsFrom`: before that many seconds the ears give no count of drops)
+  const run = ({ seed = 1, fps = 60, secs = 600, ears = true, noPhrase = undefined, drops = [], dropsFrom = 0, builds = [], phrase = PHRASE, since = 0 }) => {
+    const dt = 1 / fps, d = makePostDrive(), inp = driveIn({ mirrors: AUTO, seed, build: 0, drops: 0, phrase: ears ? 0 : noPhrase });
+    const spans = [];                                    // [open?, from, to, count], by what it wants
+    let prevM = 0, prevN = d.o.mirrorN, wasOpening = false, from = 0, n = 0, steepest = 0, peak = 0;
+    for (let i = 0; i < secs * fps; i++) {
+      const t = (i + 1) * dt;
+      if (ears) inp.phrase = Math.floor(t / phrase);
+      inp.drops = t < dropsFrom ? undefined : 7 + drops.filter((at) => at <= t).length;
+      inp.build = builds.some(([a, z]) => t >= a && t < z) ? 1 : 0;
+      const o = d.step(dt, inp);
+      assert.ok(MIRRORS.includes(o.mirrorN) && o.mirrors >= 0 && o.mirrors <= 1, 'left to itself: a count a kaleidoscope can have, open between 0 and 1');
+      if (o.mirrorN !== prevN) assert.equal(prevM, 0, `left to itself: the count changed (${prevN} to ${o.mirrorN}) while it was closed`);
+      if (t > since) { steepest = Math.max(steepest, Math.abs(o.mirrors - prevM) / dt); peak = Math.max(peak, o.mirrors); }
+      const opening = o.mirrors > prevM || o.mirrors === 1;
+      if (opening !== wasOpening && (o.mirrors !== prevM || i === 0)) {
+        if (i > 0) spans.push([wasOpening, from, t, n]);
+        wasOpening = opening; from = t;
+      }
+      if (opening) n = o.mirrorN;
+      prevM = o.mirrors; prevN = o.mirrorN;
+    }
+    return { spans, steepest, peak, d, inp };
+  };
+  const counts = new Set();
+  for (const fps of [30, 60, 144]) {
+    const { spans, steepest } = run({ fps, secs: 1500 });
+    assert.ok(spans.length > 20, `left to itself it opens and closes all night (${spans.length} turns at ${fps} fps)`);
+    assert.ok(steepest < 0.9, `left to itself it never moves in a step (${steepest.toFixed(2)} a second at ${fps} fps)`);
+    let openFor = 0, last = 0;
+    for (const [open, a, z, n] of spans.slice(1)) {
+      const phrases = (z - a) / PHRASE;
+      if (open) {
+        openFor += z - a;
+        assert.ok(phrases > 1.95 && phrases < 3.05, `open for two or three phrases (${phrases.toFixed(2)} at ${fps} fps)`);
+        assert.ok(n !== 2 && MIRRORS.includes(n), `a count of its own choosing is never the plain mirror (${n})`);
+        assert.notEqual(n, last, 'never the count it had last time');
+        last = n; counts.add(n);
+      } else assert.ok(phrases > 2.95 && phrases < 5.05, `closed for three to five phrases (${phrases.toFixed(2)} at ${fps} fps)`);
+    }
+    const part = openFor / (spans.at(-1)[2] - spans[1][1]);
+    assert.ok(part > 0.25 && part < 0.5, `open for a good third of the night (${(100 * part).toFixed(0)}% at ${fps} fps)`);
+    assert.ok(!spans[0][0] && spans[0][2] > 2.95 * PHRASE, `it begins closed, and the figure has the first phrases to itself (${spans[0][2].toFixed(1)} s)`);
+  }
+  assert.ok(counts.size >= 4, `in a night it has shown 3, 4, 6 and 8 mirrors (${[...counts]})`);
+
+  // the same at any frame rate, and the order is the seed's own
+  const sig = (r) => r.spans.slice(0, 14).map(([open, a, , n]) => `${open ? n : '-'}@${Math.round(a / PHRASE)}`).join(' ');
+  assert.equal(sig(run({ fps: 30, secs: 700 })), sig(run({ fps: 144, secs: 700 })), 'the same turns at 30 and at 144 fps');
+  assert.equal(sig(run({ seed: 5, secs: 700 })), sig(run({ seed: 5, secs: 700 })), 'the same seed, the same night');
+  const nights = new Set();
+  for (let seed = 1; seed <= 8; seed++) nights.add(sig(run({ seed, secs: 700 })));
+  assert.ok(nights.size >= 6, `another seed, another night (${nights.size} of 8 differ)`);
+
+  // a drop throws it open, fast, and it stays for a while
+  {
+    const at = 2.5 * PHRASE + 1;                         // closed, and its turn is not yet
+    const calm = run({ secs: at + 3 }), hit = run({ secs: at + 3, drops: [at] });
+    assert.equal(calm.d.o.mirrors, 0, 'no drop: still closed');
+    assert.equal(hit.d.o.mirrors, 1, 'a drop has thrown it open within three seconds');
+    const quick = run({ secs: at + 1.3, drops: [at] });
+    assert.equal(quick.d.o.mirrors, 1, 'thrown open within a second and a third');
+    assert.ok(hit.steepest > 0.95 && hit.steepest < 1.3, `fast, and still no step (${hit.steepest.toFixed(2)} a second)`);
+    const stays = run({ secs: at + 1.9 * PHRASE, drops: [at] });
+    assert.equal(stays.d.o.mirrors, 1, 'thrown open, it stays for two phrases at least');
+    // …and a drop while it is open keeps it open
+    const turn = run({ secs: 900 }).spans.find(([open], i) => open && i > 0);
+    const late = turn[2] - 0.4 * PHRASE;                 // late in an opening
+    const kept = run({ secs: late + 1.6 * PHRASE, drops: [late] });
+    assert.equal(kept.d.o.mirrors, 1, 'a drop late in its opening keeps it open two phrases more');
+    // …and only the drop's own opening is fast: the next one takes its time again
+    const after = run({ secs: 600, drops: [at], since: at + 4 * PHRASE });
+    assert.ok(after.peak === 1 && after.steepest < 0.9, `after a drop's opening the next one takes its time (${after.steepest.toFixed(2)} a second)`);
+    // a count of drops seen for the first time is no drop
+    assert.equal(run({ secs: at + 3, dropsFrom: at }).d.o.mirrors, 0, 'the ears\' count of drops, seen for the first time, is no drop');
+  }
+  // the first phrase is the figure's own: a drop as the music starts opens nothing
+  assert.equal(run({ secs: 6, drops: [0.5, 3] }).d.o.mirrors, 0, 'a drop in the first phrase opens nothing');
+  // the build before a drop shuts it and keeps it shut; the drop opens it again, with the count it had if it was still closing
+  {
+    const turn = run({ secs: 900 }).spans.find(([open], i) => open && i > 0);
+    const at = turn[1] + 0.5 * PHRASE;                   // early in an opening
+    const shut = run({ secs: at + 2.2, builds: [[at, at + 60]] });
+    assert.equal(shut.d.o.mirrors, 0, 'a build has shut it within two seconds and a bit');
+    const held = run({ secs: at + 58, builds: [[at, at + 60]], since: at + 2.2 });
+    assert.equal(held.peak, 0, 'and while the build lasts it stays shut, however many phrases go by');
+    const back = run({ secs: at + 20 + 1.3, builds: [[at, at + 20]], drops: [at + 20] });
+    assert.equal(back.d.o.mirrors, 1, 'the drop after the build throws it open');
+    const short = run({ secs: at + 1 + 1.3, builds: [[at, at + 1]], drops: [at + 1] });
+    assert.ok(short.d.o.mirrors === 1 && short.d.o.mirrorN === turn[3], 'a drop while it was still closing opens it again as it was');
+    assert.ok(short.steepest < 1.3, 'and it turned round without a step');
+  }
+  // with no phrases from the ears it keeps a clock of its own
+  {
+    for (const noPhrase of [undefined, NaN, null, 'four', Infinity]) {
+      const { spans } = run({ ears: false, noPhrase, secs: 900 });
+      assert.ok(spans.length > 8, `with no phrases counted for it (${noPhrase}), it still opens and closes (${spans.length} turns)`);
+      for (const [open, a, z] of spans.slice(1)) assert.ok(z - a > (open ? 17 : 26) && z - a < (open ? 28 : 46), `on its own clock: ${open ? 'open' : 'closed'} for ${(z - a).toFixed(1)} s`);
+    }
+  }
+  // taken over by the performer and handed back: never a step, and it starts its rest afresh
+  {
+    const d = makePostDrive(), inp = driveIn({ mirrors: AUTO, seed: 2, phrase: 0, drops: 0, build: 0 });
+    const script = [[AUTO, 60], [6, 5], [AUTO, 4], [0, 3], [AUTO, 90], [3, 1], [AUTO, 30], ['off', 2], [8, 6], [AUTO, 2.2]];
+    let t = 0, prevM = 0, prevN = d.o.mirrorN;
+    for (const [want, secs] of script) {
+      inp.mirrors = want;
+      for (let i = 0; i < secs * 60; i++) {
+        t += 1 / 60; inp.phrase = Math.floor(t / PHRASE);
+        const o = d.step(1 / 60, inp);
+        if (o.mirrorN !== prevN) assert.equal(prevM, 0, 'handed back and forth: the count changes only while it is closed');
+        assert.ok(Math.abs(o.mirrors - prevM) < 0.9 / 60 + 1e-9, 'handed back and forth: never a step');
+        prevM = o.mirrors; prevN = o.mirrorN;
+      }
+      if (want === 6) assert.ok(d.o.mirrors === 1 && d.o.mirrorN === 6, 'the performer\'s count is the count');
+    }
+    assert.equal(d.o.mirrors, 0, 'handed back while open, it closes: its rest starts afresh');
+  }
+  // whatever it is fed, it answers with numbers
+  {
+    const d = makePostDrive(), r = rng(11), junk = [NaN, undefined, null, 'x', Infinity, -Infinity, -4, 1e9, 0.5];
+    for (let i = 0; i < 4000; i++) {
+      const o = d.step(i % 9 ? 0.2 * r() : i % 2 ? 1.5 : 0, driveIn({ mirrors: i % 5 ? AUTO : MIRRORS[i % 7] || 0, seed: junk[i % 4], phrase: i % 3 ? junk[i % junk.length] : i >> 4, drops: i % 4 ? junk[(i >> 1) % junk.length] : i >> 6, build: junk[(i >> 2) % junk.length] }));
+      assert.ok(MIRRORS.includes(o.mirrorN) && o.mirrors >= 0 && o.mirrors <= 1 && Number.isFinite(o.fringe), 'left to itself and fed nonsense: still numbers');
+    }
+  }
+}
+{
+  // the rings of a kick as light: where the rings that move the picture are, as strong as they are at trip 1, and there at trip 0 too
+  const kicks = [0.45, 0.9, 1.2, 1.3];
+  for (const [on, name] of [[1, 'music'], [0, 'silence']]) {
+    const still = makePostDrive(), full = makePostDrive();
+    for (let i = 0; i < 120; i++) { still.step(1 / 60, driveIn({ trip: 0, on, kicks })); full.step(1 / 60, driveIn({ trip: 1, on, kicks })); }
+    let lit = 0;
+    for (let i = 0; i < RINGS; i++) {
+      const at = i * 3, push = full.o.rings[at + 1], light = full.o.waves[at + 1];
+      assert.ok(light >= 0 && light <= 1, `${name}: ring ${i} is lit 0..1 (${light})`);
+      assert.ok(still.o.rings[at + 1] === 0 && still.o.waves[at + 1] === light, `${name}: ring ${i} keeps its light at trip 0, and moves nothing`);
+      assert.ok(full.o.waves[at] === full.o.rings[at] && full.o.waves[at + 2] === full.o.rings[at + 2], `${name}: the light of ring ${i} is where the ring is`);
+      assert.ok(Math.abs(push - light * 0.045) < 1e-6, `${name}: ring ${i} is as bright as it is strong`);
+      lit += light;
+    }
+    assert.ok(lit > 0.1, `${name}: some ring is lit (${lit.toFixed(2)})`);
+  }
+}
+{
+  // the mandala behind the figure: its rings travel outward at their own pace, the faster for the bass, and the whole turns
+  const travel = (fps, secs, bass) => {
+    const d = makePostDrive(), inp = driveIn({ bass });
+    let rings = 0, turned = 0, prevR = 0, prevT = 0, most = 0;
+    for (let i = 0; i < secs * fps; i++) {
+      const g = d.step(1 / fps, inp).ground;
+      assert.ok(g[0] >= 0 && g[0] < PETAL_RINGS && g[1] >= 0 && g[1] < PETALS, `the mandala's rings and its turn stay in range (${g[0]}, ${g[1]})`);
+      const dr = (g[0] - prevR + PETAL_RINGS) % PETAL_RINGS, dq = (g[1] - prevT + PETALS) % PETALS;
+      rings += dr; turned += dq; most = Math.max(most, dr * fps);
+      prevR = g[0]; prevT = g[1];
+    }
+    return { rings, turned, most };
+  };
+  const quiet = travel(60, 600, 0), loud = travel(60, 600, 1);
+  assert.ok(quiet.rings > 0.05 * 600 && quiet.rings < 0.25 * 600, `in a quiet passage the mandala's rings travel slowly outward (${(quiet.rings / 600).toFixed(3)} a second)`);
+  assert.ok(loud.rings > 2 * quiet.rings && loud.rings < 5 * quiet.rings, `the bass hurries them (${(loud.rings / quiet.rings).toFixed(2)} times)`);
+  assert.ok(loud.most < 0.8, `they never race: under a ring a second (${loud.most.toFixed(2)})`);
+  assert.ok(quiet.turned > 0.1 * 600 && quiet.turned < 0.6 * 600 && Math.abs(quiet.turned - loud.turned) < 1e-3, `the whole turns at a steady, slow pace (${(quiet.turned / 600).toFixed(2)} petals a second)`);
+  assert.ok(quiet.rings > 2 * PETAL_RINGS && quiet.turned > 2 * PETALS, 'ten minutes take them round more than twice (the wrap is exercised)');
+  for (const fps of [24, 144]) {
+    const other = travel(fps, 600, 0.4), ref = travel(60, 600, 0.4);
+    assert.ok(Math.abs(other.rings - ref.rings) < 0.02 && Math.abs(other.turned - ref.turned) < 0.02, `the mandala keeps the same time at ${fps} fps`);
+  }
+  {
+    // a frame that takes no time moves nothing; bad numbers leave it where it was, in range
+    const d = makePostDrive(), r = rng(3);
+    for (let i = 0; i < 200; i++) d.step(1 / 60, driveIn({ bass: 0.5 }));
+    const a0 = d.o.ground[0], a1 = d.o.ground[1];
+    d.step(0, driveIn({ bass: 1 }));
+    assert.ok(d.o.ground[0] === a0 && d.o.ground[1] === a1, 'no time, no travel');
+    for (let i = 0; i < 2000; i++) {
+      const g = d.step(i % 5 ? 0.3 * r() : 1.5, driveIn({ bass: [NaN, -3, 7, undefined, 0.5][i % 5] })).ground;
+      assert.ok(g[0] >= 0 && g[0] < PETAL_RINGS && g[1] >= 0 && g[1] < PETALS, `fed nonsense, the mandala's rings and turn are still in range (${g[0]}, ${g[1]})`);
+    }
+  }
+}
+{
   // where the mirrors meet: far enough below the frame, at first, that no seam is in it; on the anchor once fully open
   const out = new Float32Array(3);
   const cornersInside = (aspect) => {
@@ -1588,12 +1786,45 @@ for (const gap of [0.16, 0.21, 0.345, 0.48, 0.9, 2.5]) {
   const full = makePostDrive().step(1 / 60, driveIn({ kicks, trip: 1, bass: 0.9, kick: 1 }));
   const over = makePostDrive().step(1 / 60, driveIn({ kicks, trip: 7, bass: 0.9, kick: 1 }));
   assert.ok(over.lens === full.lens && over.fringe === full.fringe && over.rings[1] === full.rings[1] && full.rings[1] > 0, 'trip is at most 1');
+  // with the kaleidoscope open the fringing is held back (its copies out in the corners are small), and it
+  // gives way as the mirrors come in, never in a step
+  {
+    const flat = makePostDrive(), folded = makePostDrive();
+    let prev = -1, least = 1;
+    for (let i = 0; i < 60 * 5; i++) {
+      const a = flat.step(1 / 60, driveIn({ kicks, trip: 1, kick: 0.5 })), b = folded.step(1 / 60, driveIn({ kicks, trip: 1, kick: 0.5, mirrors: 6 }));
+      const part = b.fringe / a.fringe;
+      assert.ok(part <= 1 + 1e-9 && part > 0.4, `the kaleidoscope only ever holds the fringing back, and never to nothing (${part.toFixed(3)})`);
+      if (prev >= 0) assert.ok(Math.abs(part - prev) < 0.01, 'the fringing gives way smoothly as the mirrors come in');
+      prev = part; least = Math.min(least, part);
+    }
+    assert.ok(least < 0.7 && prev === least, `open, the kaleidoscope holds the fringing back for good (${least.toFixed(3)})`);
+  }
   // whatever it is fed, it answers with numbers
   const d = makePostDrive(), r = rng(9);
   for (let i = 0; i < 2000; i++) {
     const o = d.step(i % 7 ? 1 / 240 + 0.1 * r() : 0, driveIn({ mirrors: MIRRORS[i % 9] || 0, trip: 3 * r() - 1, kicks: Float32Array.from([200 * r() * r(), r(), 0, 99]), on: 3 * r() - 1, bass: 3 * r() - 1, kick: 3 * r() - 1, reach: 4 * r() }));
     finite(o.rings, 'rings');
     assert.ok(Number.isFinite(o.lens) && Number.isFinite(o.fringe) && o.mirrors >= 0 && o.mirrors <= 1, 'the driver\'s numbers are finite');
+  }
+  // …even when what it is fed are no numbers at all, the frame's step included; and a bad frame spoils nothing after it
+  {
+    const bad = [NaN, undefined, null, 'loud', Infinity, -Infinity, -1, 1e12], pick = (i) => bad[i % bad.length];
+    const fed = makePostDrive(), clean = makePostDrive();
+    const good = driveIn({ mirrors: 4, trip: 1, bass: 0.5, kick: 0.5, kicks: Float32Array.from([0.3, 0.8, 1.1, 5]) });
+    for (let i = 0; i < 3000; i++) {
+      const junk = i % 3 === 0;
+      const kicks = Float32Array.from([pick(i), pick(i + 3), 0.4, pick(i + 5)].map(Number));
+      const o = fed.step(junk ? pick(i) : 1 / 60, junk ? { mirrors: i % 2 ? AUTO : 4, trip: pick(i + 1), kicks, on: pick(i + 2), bass: pick(i + 3), kick: pick(i + 4), reach: pick(i + 5), phrase: pick(i + 6), drops: pick(i + 7), build: pick(i), seed: pick(i + 1) } : good);
+      finite(o.rings, 'rings'); finite(o.ground, 'ground');
+      assert.ok(Number.isFinite(o.lens) && Number.isFinite(o.fringe) && o.mirrors >= 0 && o.mirrors <= 1 && MIRRORS.includes(o.mirrorN), `fed no numbers at all (frame ${i}), the driver still answers with numbers`);
+      if (!junk) clean.step(1 / 60, good);
+    }
+    // the bad frames took no time: the two have lived the same number of good frames
+    for (let i = 0; i < 600; i++) { fed.step(1 / 60, good); clean.step(1 / 60, good); }
+    assert.ok(fed.o.mirrors === 1 && fed.o.mirrorN === 4, 'after the bad frames the kaleidoscope is where it was asked to be');
+    assert.ok(Math.abs(fed.o.lens - clean.o.lens) < 1e-6 && Math.abs(fed.o.ground[1] - clean.o.ground[1]) < 1e-3 && Math.abs(fed.o.ground[0] - clean.o.ground[0]) < 1e-3,
+      'a frame that is no time at all takes none: the lens and the mandala are where they would have been without it');
   }
 }
 

@@ -35,10 +35,10 @@
 
 import { scaleAudio } from '../field.js';
 import { makeFullscreenTri } from '../webgl.js';
-import { HEAD, KIT, MAIN, WORLD_VERT, DISC_VERTS } from './guardian/kit.js';
+import { HEAD, KIT, MAIN, mandala, WORLD_VERT, DISC_VERTS } from './guardian/kit.js';
 import { makeBuilder, makeTargets, makeImages } from './guardian/engine.js';
 import { makePost } from './guardian/post.js';
-import { makePostDrive, MIRRORS } from './guardian/post-drive.js';
+import { makePostDrive, MIRRORS, AUTO } from './guardian/post-drive.js';
 import { makeDirector, PALETTE_IDS } from './guardian/director.js';
 import { makeBrain } from './guardian/brain.js';
 import { clamp, ease, makeGovernor } from './guardian/util.js';
@@ -81,7 +81,8 @@ export default {
     // what kind of world to travel through: any change arrives by a dive
     { id: 'mode',     label: 'world',    type: 'select', options: MODES, default: 'journey' },
     { id: 'palette',  label: 'colour',   type: 'select', options: ['drift', ...PALETTE_IDS], default: 'drift' },
-    { id: 'backdrop', label: 'backdrop', type: 'select', options: ['void', 'sky'], default: 'void' },
+    // what stands behind the figure: a lotus mandala in the world's colours, the bare void, or a day sky
+    { id: 'backdrop', label: 'backdrop', type: 'select', options: ['mandala', 'void', 'sky'], default: 'mandala' },
     // a momentary key: on = dive now (it puts itself back)
     { id: 'dive',     label: 'dive now', type: 'toggle', default: false },
     { id: 'auto',     label: 'auto dive', type: 'toggle', default: true },
@@ -98,8 +99,9 @@ export default {
     { id: 'glow',     label: 'glow',     type: 'range', min: 0, max: 2, step: 0.02, default: 1.0,
       modulators: [{ source: 'audio.beatPulse', mode: 'add', amount: 0.25 }] },
     { id: 'trails',   label: 'trails',   type: 'range', min: 0, max: 1, step: 0.01, default: 0.30 },
-    // a kaleidoscope round the figure: how many mirrors (a change of count closes it, then opens it again)
-    { id: 'mirrors',  label: 'mirrors',  type: 'select', options: ['off', ...MIRRORS.map(String)], default: 'off' },
+    // a kaleidoscope round the figure: how many mirrors (a change of count closes it, then opens it again),
+    // or left to itself: it keeps time with the music, thrown open by a drop and shut by the build before it
+    { id: 'mirrors',  label: 'mirrors',  type: 'select', options: ['auto', 'off', ...MIRRORS.map(String)], default: 'auto' },
     // echoes of the figure's silhouette, fanning out behind it
     { id: 'echo',     label: 'echo',     type: 'range', min: 0, max: 1, step: 0.01, default: 0 },
     // how far the picture itself gives: the rings a kick sends out, the breathing lens, the colour fringing
@@ -116,7 +118,7 @@ export default {
   // cut; colours ease, and the mirrors open and close.
   autoPhase: {
     steps: [
-      { mode: 'journey',    palette: 'drift',    mirrors: 'off' },
+      { mode: 'journey',    palette: 'drift',    mirrors: 'auto' },
       { mode: 'mahakala',   palette: 'mahakala', mirrors: 'off' },
       { mode: 'mahakala',   palette: 'voidstar', mirrors: '6' },
       { mode: 'deity',      palette: 'candy',    mirrors: 'off' },
@@ -129,13 +131,15 @@ export default {
   },
 
   presets: {
-    default: { mode: 'journey', palette: 'drift', backdrop: 'void', dive: false, auto: true, pace: 1.0, wrath: 1.0, glow: 1.0, trails: 0.30, mirrors: 'off', echo: 0, trip: 0.5, seed: 0, detail: 'auto', reactivity: 1.0, poseReactivity: 1.0 },
+    default: { mode: 'journey', palette: 'drift', backdrop: 'mandala', dive: false, auto: true, pace: 1.0, wrath: 1.0, glow: 1.0, trails: 0.30, mirrors: 'auto', echo: 0, trip: 0.5, seed: 0, detail: 'auto', reactivity: 1.0, poseReactivity: 1.0 },
+    // the figure alone in the dark: no mandala behind it, no mirrors
+    void:     { backdrop: 'void', glow: 1.0, trails: 0.30, mirrors: 'off', echo: 0, trip: 0.5 },
     // the look of the reel that started this: bright sky, rainbow candy
     daylight: { mode: 'journey', palette: 'candy', backdrop: 'sky', glow: 0.6, trails: 0.0, mirrors: 'off', echo: 0, trip: 0.5 },
-    still:    { auto: false, pace: 0.5, wrath: 0.5, glow: 0.8, trails: 0.15, mirrors: 'off', echo: 0, trip: 0.25 },
-    rush:     { auto: true, pace: 2.2, wrath: 1.5, glow: 1.4, trails: 0.55, mirrors: 'off', echo: 0, trip: 0.8 },
+    still:    { auto: false, pace: 0.5, wrath: 0.5, backdrop: 'void', glow: 0.8, trails: 0.15, mirrors: 'off', echo: 0, trip: 0.25 },
+    rush:     { auto: true, pace: 2.2, wrath: 1.5, backdrop: 'mandala', glow: 1.4, trails: 0.55, mirrors: 'auto', echo: 0, trip: 0.8 },
     // the figure in a wheel of its own reflections, echoes fanning out behind it
-    kaleido:  { auto: true, pace: 1.2, glow: 1.2, trails: 0.45, mirrors: '6', echo: 0.6, trip: 0.8 },
+    kaleido:  { auto: true, pace: 1.2, backdrop: 'mandala', glow: 1.2, trails: 0.45, mirrors: '6', echo: 0.6, trip: 0.8 },
   },
 
   create(canvas, { gl }) {
@@ -168,7 +172,7 @@ export default {
     const turn = (id) => (id === 'sigil' ? 0 : TYPES[id].opens ? 1 : 2);
     const worldIds = Object.keys(TYPES).sort((a, b) => turn(a) - turn(b));
     const parts = {};                                      // by world id: { entry, tex: [{ uniform, image }] }
-    const program = (id) => builder.add('w:' + id, WORLD_VERT, HEAD + (TYPES[id].bare ? '' : KIT) + TYPES[id].chunk + MAIN);
+    const program = (id) => builder.add('w:' + id, WORLD_VERT, HEAD + (TYPES[id].bare ? '' : KIT) + TYPES[id].chunk + mandala(TYPES[id]) + MAIN);
     post.addPrograms('first');
     parts.sigil = { entry: program('sigil'), tex: [] };
     post.addPrograms('rest');
@@ -208,7 +212,7 @@ export default {
     const director = makeDirector(TYPES, memory);
     const S = director.S;
     const postDrive = makePostDrive();
-    const driveIn = { mirrors: 0, trip: 0, kicks: brain.o.kicks, on: 0, bass: 0, kick: 0, reach: 1 };
+    const driveIn = { mirrors: 0, trip: 0, kicks: brain.o.kicks, on: 0, bass: 0, kick: 0, reach: 1, phrase: NaN, drops: 0, build: 0, seed: 0 };
 
     // Everything render() needs, stashed by update(); nothing is allocated per frame.
     const inp = {
@@ -218,7 +222,7 @@ export default {
     const audio4 = new Float32Array(4);
     const spec = new Float32Array(brain.o.spec.length);    // the spectrum as the shaders get it: with a little mass
     const fx4 = new Float32Array(4);
-    let voidAmt = 1, flow = 0, clock = 0, reseed = false;
+    let voidAmt = 1, groundAmt = 0, flow = 0, clock = 0, reseed = false;
     let diveSeen = null, diveRelease = 0, presence = 0, lookX = 0, lookY = 0;
     let frames = 0;
     // The sliders as the picture follows them: eased, so neither a modulator's edge
@@ -266,6 +270,10 @@ export default {
       gl.uniform1f(U('uVoid'), voidAmt);
       gl.uniform4fv(U('uFx'), fx4);
       gl.uniform4fv(U('uKick'), brain.o.kicks);
+      // the mandala: the bass lends it light, and a kick's rings light it as they pass
+      gl.uniform3f(U('uGround'), groundAmt > 0.004 ? groundAmt * (0.7 + 0.3 * S.swell) : 0, postDrive.o.ground[0], postDrive.o.ground[1]);
+      gl.uniform3fv(U('uWave[0]'), postDrive.o.waves);
+      gl.uniform2fv(U('uWaveAt'), S.anchor);
       gl.uniform4f(U('uGeom'), S.win[0], S.win[1], role ? S.win[2] : 0, rw / rh);
       bindImages(part);
       gl.drawArrays(gl.TRIANGLES, 0, role ? DISC_VERTS : 3);
@@ -431,6 +439,7 @@ export default {
         director.step(dt, inp);
 
         voidAmt += ((p.backdrop === 'sky' ? 0 : 1) - voidAmt) * ease(dt, 1.4);
+        groundAmt += ((p.backdrop === 'mandala' ? 1 : 0) - groundAmt) * ease(dt, 1.4);
         flow = (flow + dt * (0.05 + 0.25 * o.mids)) % 8;        // (the palette has eight colours: a whole turn is no change)
         audio4[0] = S.bass; audio4[1] = S.mids; audio4[2] = S.highs; audio4[3] = S.kick;
         const ku = ease(dt, 28), kd = ease(dt, 40);
@@ -448,7 +457,11 @@ export default {
         c.anchor.set(S.anchor);
         c.reach = S.reach;
         c.echo = clamp(echoS, 0, 1);
-        driveIn.mirrors = +p.mirrors || 0;
+        driveIn.mirrors = p.mirrors === 'auto' ? AUTO : +p.mirrors || 0;
+        driveIn.phrase = o.phrase;
+        if (o.drop) driveIn.drops++;
+        driveIn.build = S.build;
+        driveIn.seed = memory.seed;
         driveIn.trip = tripS;
         driveIn.on = o.on;
         driveIn.bass = S.swell;
