@@ -35,6 +35,9 @@ const heard = (v, hi = 1) => (v > 0 ? (v < hi ? v : hi) : 0);
  * @param {{ seed: number, index: number, visits?: Record<string, number> }} memory  where the journey stands
  *        (kept by the caller across activations): its seed, how many worlds in, and how many of each kind so far
  */
+// The fastest a hurried life is run through, in lives a second.
+const RUSH = 0.9;
+
 export function makeDirector(types, memory) {
   const journeyTypes = Object.keys(types).filter((id) => id !== 'sigil');
   const visits = memory.visits || (memory.visits = {});
@@ -49,6 +52,7 @@ export function makeDirector(types, memory) {
     w: 0,                      // dive progress 0..1
     hurry: false,              // a dive has been asked for (by the performer, or by a drop)
     grip: 1,                   // the world's hold on its set-piece: let go when it is hurried, taken up again after
+    letGo: 1.25,               // …and how fast it lets go, per second (set when it is hurried, by how much there is to let go of)
     piece: 1,                  // …as the worlds get it: how much of the set-piece may show
     diving: false,             // past the brink: the dive is under way and will complete
     hold: 0,                   // seconds spent waiting at the brink for the next world's shader
@@ -76,29 +80,45 @@ export function makeDirector(types, memory) {
     // through a zoom instead of smearing rings across it.
     reOut: new Float32Array([0, 0, 1]),
     reIn: new Float32Array([0, 0, 1]),
+    // Where the figure is on screen: its visual centre and its radius (screen
+    // units). What is centred on the figure (a kaleidoscope's mirrors, echoes
+    // of its silhouette, the rings a kick sends out) is centred here; both are
+    // continuous through a dive and through the switch at its end.
+    anchor: new Float32Array(2),
+    reach: 1,
     cur, nxt,                  // the world we are in, and the one in its portal (plain fields, kept in step below)
   };
   const camA = new Float32Array(3), camN = new Float32Array(3), camN2 = new Float32Array(3);
+  const bareE = new Float32Array(NP), bareCam = new Float32Array(3), fullCam = new Float32Array(3);
   const prevOut = new Float32Array(3), prevIn = new Float32Array(3);
   let havePrev = false;
   const ctx = { t: 0, u: 0, kind: 0, piece: 1, bass: 0, mids: 0, highs: 0, kick: 0, swell: 0, gazeX: 0, gazeY: 0, wrath: 1, build: 0, drop: 0 };
 
-  const pool = [];
-  // Which kind of world comes at `index`. A seeded draw by weight; a kind that
-  // has only one face (no genome to vary) never follows itself.
+  // Which kind of world comes at `index`. The journey goes round: every kind
+  // of world once a round, in an order drawn from the seed, and never the same
+  // one twice running. The very first round begins with the world that keeps
+  // the door (`opens`), if there is one.
+  const pool = [], order = new Int8Array(32);
+  function arrange(round, n) {
+    const r = rng(memory.seed * 13 + round * 101 + 7);
+    for (let i = 0; i < n; i++) order[i] = i;
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); const t = order[i]; order[i] = order[j]; order[j] = t; }
+    if (round > 0) return;
+    for (let i = 1; i < n; i++) if (types[pool[order[i]]].opens) { const t = order[0]; order[0] = order[i]; order[i] = t; break; }
+  }
   function typeFor(index, inp, prevType) {
     if (inp.mode !== 'journey' && inp.mode !== 'sigil' && own(types, inp.mode) && inp.usable(inp.mode)) return inp.mode;
     pool.length = 0;
-    let total = 0;
-    for (const id of journeyTypes) {
-      if (!inp.usable(id) || (id === prevType && types[id].single)) continue;
-      pool.push(id);
-      total += types[id].weight || 1;
-    }
-    if (!pool.length) return journeyTypes.find(inp.usable) || 'sigil';
-    let x = rng(memory.seed * 13 + index * 101)() * total;
-    for (const id of pool) { x -= types[id].weight || 1; if (x <= 0) return id; }
-    return pool[pool.length - 1];
+    for (const id of journeyTypes) if (inp.usable(id)) pool.push(id);
+    const n = Math.min(pool.length, order.length);
+    if (n < 2) return n ? pool[0] : 'sigil';
+    const pos = index % n;
+    arrange((index - pos) / n, n);
+    // A world whose turn it is straight after its own (a round that begins as
+    // the last one ended; a world that went in another's place) lets the one
+    // behind it go first, and so does each one after it: the round comes out
+    // turned by one, every world still in it once.
+    return pool[order[pool[order[pos]] === prevType ? (pos + 1) % n : pos]];
   }
   // Which set-piece a world plays, from how many worlds of its own type came
   // before it on this journey: every one of its kinds once per round, in a
@@ -147,13 +167,14 @@ export function makeDirector(types, memory) {
     world.palId = own(PALETTES, inp.palette) ? inp.palette
       : PALETTE_IDS[Math.floor(rng(world.seed * 31 + 7)() * PALETTE_IDS.length) % PALETTE_IDS.length];
   }
-  // The first ready world that may come after the one we are in (one with a single face never follows itself).
+  // A ready world that may come after the one we are in: another kind of world
+  // if there is one, the same again only if it has more than one face.
   function readyType(inp) {
-    for (const id of journeyTypes) if (inp.ready(id) && !(id === cur.type && types[id].single)) return id;
-    return '';
+    for (const id of journeyTypes) if (id !== cur.type && inp.ready(id)) return id;
+    return cur.type !== 'sigil' && !types[cur.type].single && inp.ready(cur.type) ? cur.type : '';
   }
 
-  let started = false, redeal = false, rewind = false, lastMode = '', lastPalette = '';
+  let started = false, redeal = false, rewind = false, hurried = false, lastMode = '', lastPalette = '';
   let lastBeat = -1, lastBar = -1;
   // A journey chosen afresh starts at its beginning.
   function toTheStart() {
@@ -236,11 +257,22 @@ export function makeDirector(types, memory) {
     // A drop is answered with the plunge, wherever the world is in its life
     // (unless the performer is holding it).
     if (o.drop && locked && inp.auto && !S.diving && cur.type !== 'sigil') S.hurry = true;
-    // A world hurried to its dive lets go of its set-piece first (in a little over
-    // half a second, as a smooth step: no jolt at either end) and the rush builds
-    // as it goes. The dive is then the one large motion, not a set-piece played
-    // through in a blink before it.
-    S.grip = clamp(S.grip + dt * (S.hurry ? -1.7 : 0.8), 0, 1);
+    // A world hurried to its dive lets go of its set-piece first, as a smooth
+    // step (no jolt at either end). The dive is then the one large motion, not a
+    // set-piece played through in a blink before it. How long the letting go
+    // takes is settled when the hurry begins, by how far the set-piece has
+    // drawn the camera back: half a second when there is little to let go of,
+    // longer from far out, so that the camera comes home no faster than a dive travels.
+    if (S.hurry && !hurried) {
+      const c = fill(cur, S.u, inp);
+      cur.desc.frame(inp.aspect, cur.desc.events(c, bareE), fullCam);
+      c.piece = 0;
+      cur.desc.frame(inp.aspect, cur.desc.events(c, bareE), bareCam);
+      const far = Math.abs(Math.log(fullCam[2] / bareCam[2]));
+      S.letGo = 1 / clamp(0.55 + 0.35 * (far > 0 ? far : 0), 0.55, 1.2);
+    }
+    hurried = S.hurry;
+    S.grip = clamp(S.grip + dt * (S.hurry ? -S.letGo : 0.8), 0, 1);
     S.piece = S.grip * S.grip * (3 - 2 * S.grip);
     if (!S.diving) {
       let rate = pace * diveAt / (d.lifeSec || 22);
@@ -249,9 +281,12 @@ export function makeDirector(types, memory) {
         rate *= 1 - 0.4 * heard(o.calm) * heard(o.on);     // a quiet passage lingers
         rate *= 1 + 2.5 * build;                           // a build winds the world up: it is at the brink when the drop comes
       }
-      // asked to dive: once the set-piece has been let go of, the rest of the life is run through in half a second
-      // (quickly, but it is still run through; and not before, or the rush would carry the world into a set-piece on the way)
-      if (S.hurry) rate = Math.max(rate, ((diveAt - S.u) / 0.5 + 0.12) * smooth(0.04, 0, S.piece));
+      // asked to dive: the life's own clock comes to rest as the set-piece is let go of (within a sixth of a
+      // second, or what was on its way in would go on growing after the press); once it has been let go of, the
+      // rest of the life is run through in a second at most (quickly, but it is still run through, and no faster
+      // than its smaller motions can be followed; and not before, or the rush would carry the world into a
+      // set-piece on the way)
+      if (S.hurry) rate = Math.max(rate * smooth(1 - 0.15 * S.letGo, 1, S.grip), Math.min(RUSH, (diveAt - S.u) / 0.5 + 0.12) * smooth(0.04, 0, S.piece));
       if (journeying) S.dir = 1;
       // held: the life plays forward and back between waking and the brink
       else if (S.u >= diveAt - 0.12) S.dir = -1;
@@ -290,11 +325,12 @@ export function makeDirector(types, memory) {
             S.diveRate = (1 - diveAt) / dur;
           } else S.wait += dt;
         } else {
-          S.hold += dt;
+          // …or it is waited for, but not for long once another could go in its place
+          let alt = readyType(inp);
+          if (alt) S.hold += dt;
           if (!inp.usable(nxt.type) || S.hold > 5) {
-            // its shader failed, or is taking too long: take a world that is ready
+            // it failed, or is taking too long: take a world that is ready
             // (and deal the one behind it again, so the two keep their turns)
-            let alt = readyType(inp);
             if (!alt && !inp.usable(nxt.type) && cur.type !== 'sigil' && inp.ready(cur.type)) alt = cur.type;    // nothing else is left
             if (alt && alt !== nxt.type) {
               deal(nxt, memory.index, inp, cur.type, alt);
@@ -356,6 +392,21 @@ export function makeDirector(types, memory) {
     S.drawInner = discPx > 18 && inp.ready(nxt.type);
     S.discOut = rin / ZOOM;
     S.discIn = 1.30 * diag / camN2[2] / ZOOM;
+
+    // ── where the figure is ──
+    // At rest: the world's own anchor and reach, through its camera. Through a
+    // dive the anchor glides off the figure we are leaving and onto the one in
+    // the window, to ride there for the rest of the fall — so at the bottom it
+    // is exactly where the next world's own anchor is as it wakes. The reach
+    // does not follow the zoom: it goes from one figure's size at rest to the
+    // other's, and stays the size of a figure all the way down.
+    const an0 = cur.desc.anchor, an1 = nxt.desc.anchor;
+    const onto = smooth(0, 0.7, w);
+    const ax = camA[0] + (an0 ? an0[0] : 0) * camA[2], ay = camA[1] + (an0 ? an0[1] : 0) * camA[2];
+    S.anchor[0] = ax + (S.camIn[0] + (an1 ? an1[0] : 0) * S.camIn[2] - ax) * onto;
+    S.anchor[1] = ay + (S.camIn[1] + (an1 ? an1[1] : 0) * S.camIn[2] - ay) * onto;
+    const r0 = (cur.desc.reach || 1) * camA[2], r1 = (nxt.desc.reach || 1) * camN[2];
+    S.reach = r0 * Math.pow(r1 / r0, ws);
 
     // ── reprojection ──
     // At the bottom of a dive the world we are now in is the one that was in

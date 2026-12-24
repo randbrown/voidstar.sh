@@ -75,6 +75,7 @@ uniform vec4  uKick;       // seconds since each of the last four kicks
 const vec3 GLOW = vec3(1.0, 0.86, 0.62);     // the light at the far end of every portal
 
 float gPx;                 // world units per pixel: every edge is antialiased against it
+float gMatte;              // the figure's coverage at this pixel: what the frame's alpha carries (see MAIN)
 
 // ── small maths ─────────────────────────────────────────────────────────────
 // Hashes without sin() (after Dave Hoskins): only + * fract, which every GPU
@@ -368,7 +369,7 @@ void drawEye(vec2 e, float a, float b, float ik, vec2 gaze, float irisHue, float
     gH = mix(gH, gB + a * 0.05 * ss(1.0, 0.0, x), cv);
     gGl = mix(gGl, 1.0, cv);
     gA = max(gA, cv);
-    gEm += (vec3(glint) * 1.6 + hue(irisHue + 0.05) * glow * ss(1.0, 0.35, x) * 1.2) * cv;
+    gEm += (vec3(glint) * 3.2 + hue(irisHue + 0.05) * glow * ss(1.0, 0.35, x) * 2.4) * cv;
   }
 }
 // …with the usual iris, half the eye wide.
@@ -414,7 +415,7 @@ void throat(vec2 tv, float cc, float inset, float flow, float sym) {
   }
   // the light at the far end (the next world, once it is big enough to draw)
   float dg = ss(disc + gPx, disc - gPx, tr);
-  gEm += GLOW * (1.6 * dg + 0.45 * exp(-tr / (disc * 2.2)) + 0.03 * farK) * cc;
+  gEm += GLOW * (3.5 * dg + 0.45 * exp(-tr / (disc * 2.2)) + 0.03 * farK) * cc;
 }
 
 // ── light ───────────────────────────────────────────────────────────────────
@@ -435,12 +436,13 @@ vec3 shade(vec3 bg, vec3 skyTop, vec3 skyLow) {
   vec3 key = mix(vec3(1.0, 0.96, 0.88), skyLow, 0.15) * 1.15;
   vec3 lit = gCol * (amb * 0.60 + key * dif * 0.95);
   lit += gCol * gCol * vec3(1.0, 0.30, 0.42) * (1.0 - dif) * 0.30;       // the shade keeps its colour
-  lit += key * sp * 1.25;
+  lit += key * sp * 1.5;
   lit += (skyLow + 0.2) * fres * 0.22 * (0.3 + gGl);
   vec3 em = gEm + gEo;
   lit += em;
   vec3 col = mix(bg, lit, gA);
   col += em * (1.0 - gA);
+  gMatte = gA;
   return col;
 }
 `;
@@ -449,6 +451,7 @@ export const MAIN = /* glsl */`
 void main() {
   vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / (0.5 * uRes.y);
   gPx = 2.0 / (uRes.y * uCam.z);
+  gMatte = -1.0;
   vec3 col = world((p - uCam.xy) / uCam.z);
   // The portal's window. Seen from outside it is a disc of light with a soft
   // halo; from inside, the picture resolves out of that same light and returns
@@ -457,10 +460,19 @@ void main() {
   // compute the same rim from the same uniforms.
   float d = length(p - uWin.xy) / max(uWin.z, 1e-6);        // 1 on the rim
   float inner = step(0.5, uRole);
-  vec3 rim = GLOW * mix(1.6, 0.80, ss(0.10, 0.80, uWin.z));  // a small window blazes; a wide one only glows
+  // a point of light blazes; a small window's rim burns; a wide one only glows
+  vec3 rim = GLOW * mix(3.5, mix(1.8, 0.80, ss(0.10, 0.80, uWin.z)), ss(0.0, 0.35, uWin.w));
   col = mix(col, mix(rim, col, uWin.w), inner);
   float ring = mix(exp(-max(d - 1.0, 0.0) * 20.0), ss(0.93, 1.0, d), inner);
   col = mix(col, rim, ring * uRing);
-  outColor = vec4(safe(col), 1.0);
+  // Alpha is the figure's coverage: what the post chain keeps whole, and lays
+  // its trails and echoes behind. A world without the kit has no forms to ask:
+  // whatever it lights is its figure. A small window belongs to the figure it
+  // opens in; as it grows into a world of its own, what it shows decides, and
+  // its rim stays the edge of the figure around it.
+  float cov = gMatte < 0.0 ? clamp(max(col.r, max(col.g, col.b)) * 4.0 - 0.3, 0.0, 1.0) : gMatte;
+  float grown = ss(0.25, 0.90, uWin.z * uRes.y / length(uRes));
+  cov = mix(cov, mix(1.0, cov, grown * (1.0 - ring)), inner);
+  outColor = vec4(safe(col), cov);
 }
 `;

@@ -20,7 +20,7 @@ const CHUNK = /* glsl */`
 #define E_SAT     uE[8]      // small eyes open on an orbit round the big one
 #define E_WIND    uE[9]      // tension wound into the iris and the petals
 #define E_SPIN    uE[12]     // creep of every ring (accumulates)
-#define E_WHIRL   uE[13]     // extra turn of the bead rings
+#define E_WHIRL   uE[13]     // the bead rings' swing to and fro
 #define E_FLOW    uE[16]     // flow down the pupil's tunnel (accumulates)
 
 #define G_PETN    vec2(uG[1], uG[2])       // petals in the back row, the front row (multiples of 4)
@@ -604,7 +604,7 @@ export default {
     e[8] = sat;
     e[9] = build;
     e[12] = t * 0.11;                                                                         // ornament creep
-    e[13] = kind === 1 ? 44 * smooth(0.14, 0.64, u) : 0;                                      // the rings spin up with the sun
+    e[13] = 3.2 * sun * Math.sin(t * 1.3 + 0.7);                                              // the rings swing to and fro under the sun
     // the gaze: where the performer and the crowd draw it, and its own saccades;
     // it comes to rest on the middle for the dive
     e[14] = clamp(0.62 * c.gazeX + 0.55 * saccade(t, 0), -1, 1) * LOOK * calm;

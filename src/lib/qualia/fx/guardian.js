@@ -8,10 +8,12 @@
 // derivative. No raymarch, no mesh; a world is one fragment pass.
 //
 // The frame:
-//   1. the world we are in            → scene target (half-float where possible)
+//   1. the world we are in            → scene target (half-float where possible);
 //      + during a dive, the next world, as a disc drawn nearer than the frame,
-//        so the depth test spares the outer world what the window covers
-//   2. trails    (optional)           → the last frame, warped and fading, under the new one
+//        so the depth test spares the outer world what the window covers.
+//        Its alpha is the figure's coverage: what the passes below keep whole
+//   2. compose   (optional)           → rings and a lens that move the picture, a kaleidoscope,
+//                                       and old light laid in behind the figure (echoes, trails)
 //   3. bloom     (optional)           → dual-filter chain; light above paper white glows
 //   4. grade                          → canvas, alpha 1
 //
@@ -21,7 +23,8 @@
 //   ./guardian/director.js     the journey: life phases, the dive camera, palettes (pure)
 //   ./guardian/brain.js        ears: kick edges, envelopes, spectrum (pure)
 //   ./guardian/engine.js       shader builds that do not stall the page; render targets
-//   ./guardian/post.js         trails, bloom, grade
+//   ./guardian/post.js         compose, bloom, grade
+//   ./guardian/post-drive.js   what that chain is driven by: the mirrors' ease, the kick's rings (pure)
 //
 // Shaders build without holding the main thread (see ./guardian/engine.js),
 // so create() returns at once and the music's scheduler is never held up.
@@ -35,6 +38,7 @@ import { makeFullscreenTri } from '../webgl.js';
 import { HEAD, KIT, MAIN, WORLD_VERT, DISC_VERTS } from './guardian/kit.js';
 import { makeBuilder, makeTargets, makeImages } from './guardian/engine.js';
 import { makePost } from './guardian/post.js';
+import { makePostDrive, MIRRORS } from './guardian/post-drive.js';
 import { makeDirector, PALETTE_IDS } from './guardian/director.js';
 import { makeBrain } from './guardian/brain.js';
 import { clamp, ease, makeGovernor } from './guardian/util.js';
@@ -42,11 +46,13 @@ import { WORLDS as TYPES } from './guardian/worlds.js';
 // The Mahākāla mask art (see src/assets/qualia/mahakala/README.md), shared with the mahakala quale.
 import mahakalaColorUrl  from '../../../assets/qualia/mahakala/home-color.webp?url';
 import mahakalaReliefUrl from '../../../assets/qualia/mahakala/home-relief.png?url';
+import mahakalaJawUrl    from '../../../assets/qualia/mahakala/home-jaw.png?url';
 
 // Images a world may ask for by name (worlds stay free of asset imports, so they load anywhere).
 const ASSETS = {
   'mahakala-color': mahakalaColorUrl,
   'mahakala-relief': mahakalaReliefUrl,
+  'mahakala-jaw': mahakalaJawUrl,
 };
 
 const MODES = ['journey', ...Object.keys(TYPES).filter((id) => id !== 'sigil')];
@@ -92,6 +98,12 @@ export default {
     { id: 'glow',     label: 'glow',     type: 'range', min: 0, max: 2, step: 0.02, default: 1.0,
       modulators: [{ source: 'audio.beatPulse', mode: 'add', amount: 0.25 }] },
     { id: 'trails',   label: 'trails',   type: 'range', min: 0, max: 1, step: 0.01, default: 0.30 },
+    // a kaleidoscope round the figure: how many mirrors (a change of count closes it, then opens it again)
+    { id: 'mirrors',  label: 'mirrors',  type: 'select', options: ['off', ...MIRRORS.map(String)], default: 'off' },
+    // echoes of the figure's silhouette, fanning out behind it
+    { id: 'echo',     label: 'echo',     type: 'range', min: 0, max: 1, step: 0.01, default: 0 },
+    // how far the picture itself gives: the rings a kick sends out, the breathing lens, the colour fringing
+    { id: 'trip',     label: 'trip',     type: 'range', min: 0, max: 1, step: 0.01, default: 0.5 },
     { id: 'seed',     label: 'journey (0 = tonight\'s)', type: 'range', min: 0, max: 999, step: 1, default: 0 },
     // auto: full detail, giving up resolution only if the GPU cannot hold the frame rate
     { id: 'detail',   label: 'detail',   type: 'select', options: ['auto', 'full', 'balanced', 'light'], default: 'auto' },
@@ -99,26 +111,31 @@ export default {
     { id: 'poseReactivity', label: 'pose react', type: 'range', min: 0, max: 2, step: 0.05, default: 1.0 },
   ],
 
-  // The phase key walks the kinds of world and their colours; each step that
-  // changes the kind of world is answered with a dive, never a cut.
+  // The phase key walks the kinds of world, their colours and the mirrors.
+  // A step that changes the kind of world is answered with a dive, never a
+  // cut; colours ease, and the mirrors open and close.
   autoPhase: {
     steps: [
-      { mode: 'journey', palette: 'drift' },
-      { mode: 'deity',   palette: 'candy' },
-      { mode: 'deity',   palette: 'voidstar' },
-      { mode: 'deity',   palette: 'ember' },
-      { mode: 'deity',   palette: 'acid' },
-      { mode: 'deity',   palette: 'dusk' },
-      { mode: 'deity',   palette: 'mahakala' },
+      { mode: 'journey',    palette: 'drift',    mirrors: 'off' },
+      { mode: 'mahakala',   palette: 'mahakala', mirrors: 'off' },
+      { mode: 'mahakala',   palette: 'voidstar', mirrors: '6' },
+      { mode: 'deity',      palette: 'candy',    mirrors: 'off' },
+      { mode: 'deity',      palette: 'acid',     mirrors: '4' },
+      { mode: 'eye',        palette: 'dusk',     mirrors: 'off' },
+      { mode: 'eye',        palette: 'candy',    mirrors: '8' },
+      { mode: 'kirtimukha', palette: 'ember',    mirrors: 'off' },
+      { mode: 'kirtimukha', palette: 'voidstar', mirrors: '3' },
     ],
   },
 
   presets: {
-    default: { mode: 'journey', palette: 'drift', backdrop: 'void', dive: false, auto: true, pace: 1.0, wrath: 1.0, glow: 1.0, trails: 0.30, seed: 0, detail: 'auto', reactivity: 1.0, poseReactivity: 1.0 },
+    default: { mode: 'journey', palette: 'drift', backdrop: 'void', dive: false, auto: true, pace: 1.0, wrath: 1.0, glow: 1.0, trails: 0.30, mirrors: 'off', echo: 0, trip: 0.5, seed: 0, detail: 'auto', reactivity: 1.0, poseReactivity: 1.0 },
     // the look of the reel that started this: bright sky, rainbow candy
-    daylight: { mode: 'journey', palette: 'candy', backdrop: 'sky', glow: 0.6, trails: 0.0 },
-    still:    { auto: false, pace: 0.5, wrath: 0.5, glow: 0.8, trails: 0.15 },
-    rush:     { auto: true, pace: 2.2, wrath: 1.5, glow: 1.4, trails: 0.55 },
+    daylight: { mode: 'journey', palette: 'candy', backdrop: 'sky', glow: 0.6, trails: 0.0, mirrors: 'off', echo: 0, trip: 0.5 },
+    still:    { auto: false, pace: 0.5, wrath: 0.5, glow: 0.8, trails: 0.15, mirrors: 'off', echo: 0, trip: 0.25 },
+    rush:     { auto: true, pace: 2.2, wrath: 1.5, glow: 1.4, trails: 0.55, mirrors: 'off', echo: 0, trip: 0.8 },
+    // the figure in a wheel of its own reflections, echoes fanning out behind it
+    kaleido:  { auto: true, pace: 1.2, glow: 1.2, trails: 0.45, mirrors: '6', echo: 0.6, trip: 0.8 },
   },
 
   create(canvas, { gl }) {
@@ -145,19 +162,22 @@ export default {
     const post = makePost(gl, builder, targets);
     const vao = makeFullscreenTri(gl);
 
-    // Build order = what the screen needs first. Each world's program and
-    // images are looked up once, here: the frame only ever follows these.
-    const worldIds = Object.keys(TYPES);
+    // Build order = what the screen needs first: the sigil and the passes
+    // behind it, the world that keeps the door, then the others. Each world's
+    // program and images are looked up once, here: the frame only ever follows these.
+    const turn = (id) => (id === 'sigil' ? 0 : TYPES[id].opens ? 1 : 2);
+    const worldIds = Object.keys(TYPES).sort((a, b) => turn(a) - turn(b));
     const parts = {};                                      // by world id: { entry, tex: [{ uniform, image }] }
     const program = (id) => builder.add('w:' + id, WORLD_VERT, HEAD + (TYPES[id].bare ? '' : KIT) + TYPES[id].chunk + MAIN);
     post.addPrograms('first');
     parts.sigil = { entry: program('sigil'), tex: [] };
-    let small = false;
+    post.addPrograms('rest');
+    let mostImages = 0;
     for (const id of worldIds) {
       if (id !== 'sigil') parts[id] = { entry: program(id), tex: [] };
-      if (!small) { small = true; post.addPrograms('rest'); }      // (behind the first big one, so it starts at once)
       // a world may bring images: [{ uniform, asset, mips?, wrap? }]
       for (const x of TYPES[id].textures || []) parts[id].tex.push({ uniform: x.uniform, image: images.load(id + ':' + x.uniform, ASSETS[x.asset], x) });
+      mostImages = Math.max(mostImages, parts[id].tex.length);
     }
     const imagesIn = (part) => {
       for (let i = 0; i < part.tex.length; i++) if (part.tex[i].image.state !== 'ready') return false;
@@ -166,23 +186,29 @@ export default {
     // A world can be drawn once its shader is built and has had its first
     // draw, and its images are in; it is out of the journey for good if its
     // shader or an image failed.
-    const drawable = (type) => { const part = parts[type]; return part.entry.state === 'ready' && part.entry.warm === 2 && imagesIn(part); };
+    const built = (type) => { const e = parts[type].entry; return e.state === 'ready' && e.warm === 2; };
+    const drawable = (type) => built(type) && imagesIn(parts[type]);
     const usable = (type) => {
       const part = parts[type];
       if (part.entry.state === 'failed') return false;
       for (let i = 0; i < part.tex.length; i++) if (part.tex[i].image.state === 'failed') return false;
       return true;
     };
-    // The opening waits for the worlds: all of them, unless one is taking far
-    // longer than the rest (it then joins the journey when it is done).
+    // The opening waits for the worlds' shaders: all of them, unless one is
+    // taking far longer than the rest (it then joins the journey when it is
+    // done). It does not wait for images: a world whose images are still on
+    // their way joins when they are in.
     let booted = false, bootWait = 0;
     const ready = (type) => drawable(type) && (booted || S.cur.type !== 'sigil');
 
-    const scene = targets.make({ depth: true });
+    // (mirrored at its edges: the post chain's mirrors and lens may look a little past them)
+    const scene = targets.make({ depth: true, wrap: gl.MIRRORED_REPEAT });
 
     const brain = makeBrain();
     const director = makeDirector(TYPES, memory);
     const S = director.S;
+    const postDrive = makePostDrive();
+    const driveIn = { mirrors: 0, trip: 0, kicks: brain.o.kicks, on: 0, bass: 0, kick: 0, reach: 1 };
 
     // Everything render() needs, stashed by update(); nothing is allocated per frame.
     const inp = {
@@ -197,7 +223,7 @@ export default {
     let frames = 0;
     // The sliders as the picture follows them: eased, so neither a modulator's edge
     // (a kick on `glow`) nor a jump from code or a controller ever lands as a step.
-    let paceS = -1, wrathS = 1, glowS = 1, trailS = 0;
+    let paceS = -1, wrathS = 1, glowS = 1, trailS = 0, echoS = 0, tripS = 0;
 
     function sizeTargets() {
       const cap = DETAIL[detail] || DETAIL.full;
@@ -209,13 +235,13 @@ export default {
       post.resize(rw, rh);
     }
 
-    // A world's images, on units 2 and up.
+    // A world's images, on units 2 and up (one that has not arrived yet: its stand-in).
     function bindImages(part) {
       const tex = part.tex;
       if (!tex.length) return;
       for (let i = 0; i < tex.length; i++) {
         gl.activeTexture(gl.TEXTURE2 + i);
-        gl.bindTexture(gl.TEXTURE_2D, tex[i].image.tex);
+        gl.bindTexture(gl.TEXTURE_2D, tex[i].image.tex || images.blank());
         gl.uniform1i(part.entry.U(tex[i].uniform), 2 + i);
       }
       gl.activeTexture(gl.TEXTURE0);
@@ -268,7 +294,7 @@ export default {
         if (part.entry.warm === 2 || !usable(i < 0 ? S.nxt.type : worldIds[i])) continue;       // done, or never to be drawn
         left = true;
         warmPart = part;
-        if (imagesIn(part) && builder.warm(part.entry, warmDraw)) return true;
+        if (builder.warm(part.entry, warmDraw)) return true;
       }
       allWarm = !left;
       return false;
@@ -288,7 +314,7 @@ export default {
       gl.depthMask(true);
       gl.depthFunc(gl.LESS);
       gl.bindVertexArray(null);
-      for (let i = 3; i > 0; i--) {
+      for (let i = 1 + mostImages; i > 0; i--) {          // (a world's images sit on units 2 and up)
         gl.activeTexture(gl.TEXTURE0 + i);
         gl.bindTexture(gl.TEXTURE_2D, null);
       }
@@ -376,12 +402,14 @@ export default {
         if (detail !== p.detail && DETAIL[p.detail]) { detail = p.detail; if (!gl.isContextLost()) sizeTargets(); }
         inp.aspect = (rw || W) / (rh || H);
         inp.height = rh || H;
-        if (paceS < 0) { paceS = p.pace; wrathS = p.wrath; glowS = p.glow; trailS = p.trails; }
-        const ks = ease(dt, 12);
+        if (paceS < 0) { paceS = p.pace; wrathS = p.wrath; glowS = p.glow; trailS = p.trails; echoS = p.echo; tripS = p.trip; }
+        const ks = ease(dt, 12), kf = ease(dt, 3);
         paceS += (p.pace - paceS) * ks;
         wrathS += (p.wrath - wrathS) * ks;
         glowS += (p.glow - glowS) * ks;
-        trailS += (p.trails - trailS) * ease(dt, 3);
+        trailS += (p.trails - trailS) * kf;
+        echoS += (p.echo - echoS) * kf;
+        tripS += (p.trip - tripS) * kf;
         inp.pace = paceS;
         inp.auto = !!p.auto;
         inp.mode = p.mode;
@@ -393,7 +421,8 @@ export default {
           let pending = false, some = false;
           for (const id of worldIds) {
             if (id === 'sigil' || !usable(id)) continue;
-            if (drawable(id)) some = true; else pending = true;
+            if (drawable(id)) some = true;
+            if (!built(id)) pending = true;
           }
           if (some && pending) bootWait += dt;
           // (without off-thread compiles a build freezes the picture: never let one fall inside the journey)
@@ -409,7 +438,6 @@ export default {
 
         const c = post.controls;
         c.dt = dt;
-        c.time = S.t;
         c.trails = clamp(trailS, 0, 1);
         c.glow = clamp(glowS, 0, 2.5);
         c.kick = S.kick;
@@ -417,6 +445,21 @@ export default {
         c.reOut.set(S.reOut);
         c.reIn.set(S.reIn);
         c.win[0] = S.win[0]; c.win[1] = S.win[1]; c.win[2] = S.drawInner ? S.win[2] : 0;
+        c.anchor.set(S.anchor);
+        c.reach = S.reach;
+        c.echo = clamp(echoS, 0, 1);
+        driveIn.mirrors = +p.mirrors || 0;
+        driveIn.trip = tripS;
+        driveIn.on = o.on;
+        driveIn.bass = S.swell;
+        driveIn.kick = S.kick;
+        driveIn.reach = S.reach;
+        const pd = postDrive.step(dt, driveIn);
+        c.mirrors = pd.mirrors;
+        c.mirrorN = pd.mirrorN;
+        c.lens = pd.lens;
+        c.fringe = pd.fringe;
+        c.rings.set(pd.rings);
       },
 
       render() {
@@ -448,7 +491,7 @@ export default {
           // depth-written), so each program is only ever one pipeline.
           gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
           gl.viewport(0, 0, rw, rh);
-          gl.clearColor(0, 0, 0, 1);
+          gl.clearColor(0, 0, 0, 0);                  // (alpha is the figure's coverage: none yet)
           gl.clearDepth(1);
           gl.enable(gl.DEPTH_TEST);
           gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -459,7 +502,7 @@ export default {
           if (!gone) drawWorld(outer, 0, S.cur, S.E, S.camOut, S.discOut);
           gl.disable(gl.DEPTH_TEST);
 
-          // ── trails, bloom, grade → canvas ──
+          // ── compose, bloom, grade → canvas ──
           post.render(scene, W, H);
         }
         tidy();

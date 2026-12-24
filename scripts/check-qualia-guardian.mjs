@@ -1,14 +1,19 @@
 // Checks for the Guardian quale's pure parts (src/lib/qualia/fx/guardian/):
-// the director (the journey, the dive camera), its ears, and every world's
-// descriptor. The promise being guarded is "it never cuts": whatever happens,
-// the picture at the bottom of a dive is the picture the next world starts on.
+// the director (the journey, the dive camera), its ears, every world's
+// descriptor, and what drives the post chain. The promise being guarded is
+// "it never cuts": whatever happens, the picture at the bottom of a dive is
+// the picture the next world starts on, and nothing laid over it jumps either.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
 import { NP, NSPEC, ZOOM } from '../src/lib/qualia/fx/guardian/kit.js';
 import { WORLDS } from '../src/lib/qualia/fx/guardian/worlds.js';
-import { G as DEITY } from '../src/lib/qualia/fx/guardian/world-deity.js';
+import { G as DEITY, SP as DEITY_SET } from '../src/lib/qualia/fx/guardian/world-deity.js';
+import { ART as MASK_ART, JAW as MASK_JAW } from '../src/lib/qualia/fx/guardian/world-mahakala.js';
 import { makeDirector, PALETTES, PALETTE_IDS } from '../src/lib/qualia/fx/guardian/director.js';
 import { makeBrain } from '../src/lib/qualia/fx/guardian/brain.js';
 import { rng, makeGovernor } from '../src/lib/qualia/fx/guardian/util.js';
+import { makePostDrive, foldApex, MIRRORS, RINGS } from '../src/lib/qualia/fx/guardian/post-drive.js';
 
 const finite = (arr, what) => { for (let i = 0; i < arr.length; i++) assert.ok(Number.isFinite(arr[i]), `${what}[${i}] is finite (got ${arr[i]})`); };
 const ids = Object.keys(WORLDS);
@@ -48,7 +53,9 @@ const inputs = (over = {}) => ({
     // a shader is ASCII; a stray curly quote or dash in a comment breaks some compilers
     assert.ok(!/[^\x09\x0a\x0d\x20-\x7e]/.test(w.chunk.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')), `${id}: GLSL outside comments is ASCII`);
     for (const x of w.textures || []) assert.ok(x.uniform && x.asset, `${id}: a texture names its uniform and its asset`);
-    for (let kind = 0; kind < 3; kind++) {
+    if (w.anchor !== undefined) assert.ok(Array.isArray(w.anchor) && w.anchor.length === 2 && w.anchor.every(Number.isFinite), `${id}: anchor is [x, y]`);
+    if (w.reach !== undefined) assert.ok(w.reach > 0.2 && w.reach < 3, `${id}: a sane reach (${w.reach})`);
+    for (let kind = 0; kind < (w.kinds || 3); kind++) {
       for (const seed of [1, 2, 77, 4242]) {
         const g = w.genome(seed, new Float32Array(NP), kind);
         finite(g, `${id}.genome(${seed})`);
@@ -91,6 +98,10 @@ const inputs = (over = {}) => ({
           // the portal has to be on screen, or the dive would begin by flying somewhere unseen
           const px = cam[0] + e[14] * cam[2], py = cam[1] + e[15] * cam[2];
           assert.ok(Math.abs(px) < aspect * 1.05 && Math.abs(py) < 1.05, `${id}: portal on screen at u=${c.u}, aspect ${aspect.toFixed(2)} (${px.toFixed(2)}, ${py.toFixed(2)})`);
+          // …and so has the figure's anchor: it is what the post chain's mirrors and rings are centred on
+          const an = w.anchor || [0, 0];
+          const ax = cam[0] + an[0] * cam[2], ay = cam[1] + an[1] * cam[2];
+          assert.ok(Math.abs(ax) < aspect && Math.abs(ay) < 1, `${id}: anchor on screen at u=${c.u}, aspect ${aspect.toFixed(2)} (${ax.toFixed(2)}, ${ay.toFixed(2)})`);
         }
       }
     }
@@ -166,6 +177,158 @@ const inputs = (over = {}) => ({
       assert.ok(moved / shapes.length > 0.25, `a new face is a different face (seed ${seed}, face ${j}: ${(moved / shapes.length).toFixed(2)} of the range on average)`);
     }
   }
+}
+
+// ── the deity's lives: a relay of large things, and a camera that makes room for them ──
+{
+  const w = WORLDS.deity, SP = DEITY_SET;
+  const e = new Float32Array(NP), cam = new Float32Array(3);
+  const quiet = { t: 10, piece: 1, bass: 0.3, mids: 0.3, highs: 0.2, kick: 0, swell: 0.3, gazeX: 0, gazeY: 0, wrath: 1, build: 0, drop: 0 };
+  const at = (kind, u, over) => w.events({ ...quiet, ...over, kind, u }, e);
+  const aspects = [9 / 16, 1, 16 / 9, 32 / 9];
+  // What the shader draws is read from the shader, so that the camera is held
+  // to the picture and not to its own arithmetic.
+  const num = (re) => { const m = w.chunk.match(re); assert.ok(m, `deity: the shader states ${re}`); return m.slice(1).map(Number); };
+  const [upAt, upOver] = num(/float upright\(\) \{ return clamp\(\(([\d.]+) - uRes\.x \/ max\(uRes\.y, 1\.0\)\) \/ ([\d.]+),/);
+  const [colWide, colTall, colClimb] = num(/float H = mix\(([\d.]+), ([\d.]+), upright\(\)\) \* E_COL \* \(1\.0 \+ ([\d.]+) \* E_WIND\);/);
+  const [colFoot] = num(/ribbonColumn\(f - vec2\(0\.0, ([\d.]+)\)\);/);
+  const [leanWide, leanTall, leanOpen] = num(/float lean = mix\(([\d.]+), ([\d.]+), upright\(\) \* \(1\.0 - E_FOLD1\) \* \(1\.0 - ([\d.]+) \* E_FOLD2\)\);/);
+  const [lift, drive] = num(/float P = sqrt\(max\(E_FNT, 0\.0\)\) \* \(1\.0 - ([\d.]+) \* \(1\.0 - E_ROLL\)\) \* \(1\.0 \+ ([\d.]+) \* E_WIND \+/);
+  const [grav, v0, dv, strings] = num(/const float GR = ([\d.]+), V0 = ([\d.]+), DV = ([\d.]+), NS = ([\d.]+);/);
+  const [srcY] = num(/gDc = vec2\(0\.0, ([\d.]+)\);/);
+  const [lineFar, lineNear] = num(/float yL = mix\((-[\d.]+), (-[\d.]+), E_FOLD2\);/);
+  assert.ok(/beadFountain\(fa - Dc\);/.test(w.chunk), 'deity: the fountain rises from the dome');
+  const upright = (aspect) => Math.min(1, Math.max(0, (upAt - aspect) / upOver));
+  // the highest and the outermost point of what stands over the head, as the shader draws it
+  const standing = (aspect) => {
+    const colTip = e[SP.COL] > 0 ? colFoot + (colWide + (colTall - colWide) * upright(aspect)) * e[SP.COL] * (1 + colClimb * e[SP.WIND]) : -Infinity;
+    const lean = leanWide + (leanTall - leanWide) * upright(aspect) * (1 - e[7]) * (1 - leanOpen * e[8]);
+    const v = (v0 + (strings - 1) * dv) * Math.sqrt(e[SP.FNT]) * (1 - lift * (1 - e[SP.ROLL])) * (1 + drive * e[SP.WIND]);
+    return {
+      top: Math.max(colTip, e[SP.FNT] > 0 ? srcY + (v * Math.cos(lean)) ** 2 / (2 * grav) : -Infinity),
+      reach: v * v * Math.sin(2 * lean) / grav,           // where the outermost string is back at the height it left from
+    };
+  };
+  // the large things of a life: the sun, satellites, the split, the reflection, the mandala and the two set-pieces
+  const large = [5, 6, 7, 8, 9, SP.COL, SP.FNT];
+  const pieces = [SP.COL, SP.FNT];
+  const N = 2000;
+
+  assert.ok(w.kinds >= 3 && w.kinds <= 6, `deity: several kinds of life (${w.kinds})`);
+  const peaks = [];
+  for (let kind = 0; kind < w.kinds; kind++) {
+    // Nothing large has begun when a world wakes (that is how it is seen through
+    // a portal) and all of it has gone by the dive, whatever the music is doing.
+    for (const over of [{}, { build: 1 }, { drop: 1, kick: 1, bass: 1, swell: 1 }]) {
+      for (const u of [0, 0.02, w.diveAt, w.diveAt + 0.05, 0.999]) {
+        at(kind, u, over);
+        for (const i of large) assert.equal(e[i], 0, `deity kind ${kind}: nothing large at u=${u} (slot ${i})`);
+        for (const aspect of aspects) {
+          w.frame(aspect, e, cam);
+          const plain = Math.min(0.78, aspect / 0.72);
+          assert.ok(cam[0] === 0 && cam[1] === 0 && Math.abs(cam[2] - plain) < 1e-6, `deity kind ${kind}: the plain framing at u=${u}, aspect ${aspect.toFixed(2)}`);
+        }
+      }
+    }
+    // Along a life nothing jumps (a held world plays it forwards and backwards),
+    // the portal stays on screen, whatever stands over the head stays inside the
+    // frame, and a mirror line is outside the frame when it appears.
+    const peak = new Array(NP).fill(0), change = new Float64Array(N + 1);
+    for (const aspect of aspects) {
+      for (const over of [{}, { build: 1, swell: 1 }]) {
+        let prev = null, prevCam = null;
+        for (let k = 0; k <= N; k++) {
+          const u = k / N;
+          at(kind, u, over);
+          finite(e, `deity.events(kind ${kind}, u=${u})`);
+          w.frame(aspect, e, cam);
+          finite(cam, 'deity.frame');
+          assert.ok(cam[2] > 0.05 && cam[2] <= 0.78 + 1e-6, `deity kind ${kind}: a sane camera scale (${cam[2]})`);
+          const px = cam[0] + e[14] * cam[2], py = cam[1] + e[15] * cam[2];
+          assert.ok(Math.abs(px) < aspect * 0.9 && Math.abs(py) < 0.9, `deity kind ${kind}: portal on screen at u=${u}, aspect ${aspect.toFixed(2)} (${px.toFixed(2)}, ${py.toFixed(2)})`);
+          const s = standing(aspect);
+          const top = (1 - cam[1]) / cam[2], bottom = (-1 - cam[1]) / cam[2];
+          assert.ok(s.top <= top, `deity kind ${kind}: what stands over the head is inside the frame at u=${u}, aspect ${aspect.toFixed(2)} (${s.top.toFixed(2)} under ${top.toFixed(2)})`);
+          if (e[7] === 0 && e[SP.FNT] > 0) assert.ok(s.reach <= aspect / cam[2], `deity kind ${kind}: the fountain's spread is inside the frame at u=${u}, aspect ${aspect.toFixed(2)} (${s.reach.toFixed(2)} in ${(aspect / cam[2]).toFixed(2)})`);
+          if (e[8] > 0 && e[8] < 0.01) {
+            const line = lineFar + (lineNear - lineFar) * e[8];
+            assert.ok(line < bottom, `deity kind ${kind}: the mirror line appears outside the frame (u=${u}, aspect ${aspect.toFixed(2)}: ${line.toFixed(2)} against ${bottom.toFixed(2)})`);
+          }
+          if (prev) {
+            for (let i = 0; i < NP; i++) assert.ok(Math.abs(e[i] - prev[i]) < 0.02, `deity kind ${kind}: slot ${i} does not jump at u=${u}`);
+            for (let i = 0; i < 3; i++) assert.ok(Math.abs(cam[i] - prevCam[i]) < 0.006, `deity kind ${kind}: the camera does not jump at u=${u}, aspect ${aspect.toFixed(2)}`);
+            // …and a step so small that nothing can have moved finds nothing moved
+            const here = Float32Array.from(e), hereCam = Float32Array.from(cam);
+            at(kind, u - 1e-6, over);
+            w.frame(aspect, e, cam);
+            for (let i = 0; i < NP; i++) assert.ok(Math.abs(e[i] - here[i]) < 1e-4, `deity kind ${kind}: slot ${i} has no step at u=${u}`);
+            for (let i = 0; i < 3; i++) assert.ok(Math.abs(cam[i] - hereCam[i]) < 1e-4, `deity kind ${kind}: the camera has no step at u=${u}, aspect ${aspect.toFixed(2)}`);
+            e.set(here); cam.set(hereCam);
+            if (aspect === aspects[0] && !over.build) {
+              let d = 0;
+              for (const i of large) d += Math.abs(e[i] - prev[i]);
+              change[k] = change[k - 1] + d;
+            }
+          }
+          if (!e[SP.COL] && !e[SP.FNT]) {
+            // with no set-piece up, the camera is the plain one: a head, two heads, their reflection
+            const e2 = e[8] * e[8] * (3 - 2 * e[8]);
+            let plain = Math.min(0.78, aspect / (0.72 + 0.84 * e[7] * 1.12));
+            plain += (Math.min(plain, 0.40) - plain) * e2;
+            assert.ok(Math.abs(cam[2] - plain) < 1e-6 && Math.abs(cam[1] - 1.04 * plain * e2) < 1e-6, `deity kind ${kind}: the plain framing when no set-piece is up (u=${u})`);
+          }
+          for (const i of large) peak[i] = Math.max(peak[i], e[i]);
+          prev = Float32Array.from(e); prevCam = Float32Array.from(cam);
+        }
+      }
+    }
+    peaks.push(peak);
+    assert.ok(pieces.some((i) => peak[i] > 0.95), `deity kind ${kind}: a set-piece reaches full swing`);
+    // Something large is always on its way in or out: in no fifth of a life
+    // (under five seconds at the usual pace) does little of it move.
+    const span = Math.round(0.2 * N);
+    for (let a = Math.round(0.06 * N); a + span <= Math.round((w.diveAt - 0.02) * N); a++) {
+      assert.ok(change[a + span] - change[a] > 0.5, `deity kind ${kind}: something large is changing between u=${a / N} and u=${(a + span) / N} (${(change[a + span] - change[a]).toFixed(2)})`);
+    }
+    // an envelope is a function of the phase alone: asked out of order, the same answer
+    const once = [0.31, 0.47, 0.05, 0.66, 0.47, 0.31].map((u) => [...at(kind, u)]);
+    assert.deepEqual(once[4], once[1], `deity kind ${kind}: events keep no state`);
+    assert.deepEqual(once[5], once[0], `deity kind ${kind}: events keep no state`);
+  }
+  // two lives running never look alike: every two kinds differ in what stands or how many heads there are
+  const shape = [7, 8, SP.COL, SP.FNT];
+  for (let a = 0; a < peaks.length; a++) {
+    for (let b = a + 1; b < peaks.length; b++) assert.ok(shape.some((i) => Math.abs(peaks[a][i] - peaks[b][i]) > 0.5), `deity: kinds ${a} and ${b} are different lives`);
+  }
+  // the fountain over the split heads and their reflection: one life holds all three at once, in full
+  let best = false;
+  for (let kind = 0; kind < w.kinds && !best; kind++) {
+    for (let k = 0; k <= N && !best; k++) { at(kind, k / N); best = e[7] > 0.99 && e[8] > 0.99 && e[SP.FNT] > 0.99; }
+  }
+  assert.ok(best, 'deity: in one life the fountain plays over the split heads and their reflection');
+  // What lacks mirror symmetry (the tongue's sway, a sideways glance, the tunnel's twist) is away for as long as
+  // the head is parted, also while a hurried life lets go of its large things; and letting go parts no head.
+  let parted = 0;
+  for (let kind = 0; kind < w.kinds; kind++) {
+    for (let k = 0; k <= 400; k++) {
+      for (const piece of [1, 0.9, 0.6, 0.35, 0.2, 0.1, 0.05, 0.02, 0]) {
+        const whole = at(kind, k / 400, { gazeX: 1, t: 1.9 })[7];
+        at(kind, k / 400, { piece, gazeX: 1, t: 1.9 });
+        assert.ok(e[7] <= whole + 1e-6, `deity kind ${kind}: letting go parts no head (u=${k / 400}, piece ${piece})`);
+        if (e[7] > 0.03) {
+          parted++;
+          assert.ok(e[13] === 0 && e[2] === 0 && e[10] === 0, `deity kind ${kind}: nothing lopsided while the head is parted (u=${k / 400}, piece ${piece}: split ${e[7].toFixed(3)}, symmetry ${e[13].toFixed(3)})`);
+        }
+      }
+    }
+  }
+  assert.ok(parted > 500, 'deity: some lives part the head');
+  // the music's build and its drop reach the set-pieces, and move the camera only as far as a build's climb needs
+  at(0, 0.3, { build: 0.6, drop: 0.8, swell: 0.7 });
+  assert.ok(Math.abs(e[SP.WIND] - 0.6) < 1e-6 && Math.abs(e[SP.BURST] - 0.8) < 1e-6 && Math.abs(e[SP.ROLL] - 0.7) < 1e-6, 'deity: build, drop and the slow bass reach the set-pieces');
+  const still = [...w.frame(9 / 16, at(0, 0.3, { drop: 0 }), cam)];
+  assert.deepEqual([...w.frame(9 / 16, at(0, 0.3, { drop: 1, kick: 1, bass: 1, swell: 1 }), cam)], still, 'deity: a drop, a kick or the bass never moves the camera');
+  assert.ok(w.frame(9 / 16, at(0, 0.3, { build: 1 }), cam)[2] < still[2], 'deity: a build draws the camera back as the column climbs');
 }
 
 // ── the kirtimukha: its gullet is its portal, and its face drifts without a jump ──
@@ -252,6 +415,204 @@ const inputs = (over = {}) => ({
   }
 }
 
+// ── the mahakala: the mask's anchors, its baked jaw, and a throat that rides the jaw ──
+/** The pixels of an 8-bit RGBA PNG (as much of the format as a baked data strip needs). */
+function readPng(url) {
+  const b = readFileSync(url);
+  assert.equal(b.toString('latin1', 1, 4), 'PNG', `${url}: a PNG`);
+  let width = 0, height = 0;
+  const data = [];
+  for (let p = 8; p < b.length;) {
+    const n = b.readUInt32BE(p), type = b.toString('latin1', p + 4, p + 8);
+    if (type === 'IHDR') {
+      width = b.readUInt32BE(p + 8); height = b.readUInt32BE(p + 12);
+      assert.deepEqual([b[p + 16], b[p + 17], b[p + 20]], [8, 6, 0], `${url}: 8-bit RGBA, not interlaced`);
+    }
+    if (type === 'IDAT') data.push(b.subarray(p + 8, p + 8 + n));
+    p += n + 12;
+  }
+  const raw = inflateSync(Buffer.concat(data)), row = width * 4, px = new Uint8Array(row * height);
+  for (let y = 0; y < height; y++) {
+    const f = raw[y * (row + 1)];                        // the row's filter
+    for (let i = 0; i < row; i++) {
+      const a = i >= 4 ? px[y * row + i - 4] : 0, up = y ? px[(y - 1) * row + i] : 0, ul = y && i >= 4 ? px[(y - 1) * row + i - 4] : 0;
+      const pa = Math.abs(up - ul), pb = Math.abs(a - ul), pc = Math.abs(a + up - 2 * ul);
+      const pred = f === 1 ? a : f === 2 ? up : f === 3 ? (a + up) >> 1 : f === 4 ? (pa <= pb && pa <= pc ? a : pb <= pc ? up : ul) : 0;
+      px[y * row + i] = raw[y * (row + 1) + 1 + i] + pred;
+    }
+  }
+  return { width, height, px };
+}
+{
+  const w = WORLDS.mahakala;
+  const art = new URL('../src/assets/qualia/mahakala/', import.meta.url);
+  const c = { t: 0, u: 0, kind: 0, piece: 1, bass: 0.3, mids: 0.3, highs: 0.2, kick: 0, swell: 0.3, gazeX: 0, gazeY: 0, wrath: 1, build: 0, drop: 0 };
+  const e = new Float32Array(NP), cam = new Float32Array(3);
+
+  // The world carries a copy of the anchors it draws from. It has to be the
+  // file's: an eye moved in home.json and not here is an iris beside its socket.
+  const home = JSON.parse(readFileSync(new URL('home.json', art), 'utf8'));
+  const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+  assert.deepEqual(MASK_ART, {
+    aspect: home.aspect,
+    eyes: { left: pick(home.eyes.left, ['at', 'r']), third: pick(home.eyes.third, ['at', 'r']), right: pick(home.eyes.right, ['at', 'r']) },
+    skulls: home.skulls.map((s) => pick(s, ['at', 'top', 'r', 'lean'])),
+    mouth: pick(home.mouth, ['at', 'r']),
+    jaw: pick(home.jaw, ['fadeFrom', 'fadeTo']),
+  }, 'mahakala: the anchors are home.json\'s (after a re-bake, copy them into ART)');
+
+  // …and the shader's constants are those anchors in figure units: the mask
+  // spans x ±aspect, y ±1, y up.
+  const A = home.aspect, fx = (u) => (u - 0.5) * 2 * A, fy = (v) => (0.5 - v) * 2;
+  const num = (re) => { const m = w.chunk.match(re); assert.ok(m, `mahakala: the shader states ${re}`); return m.slice(1).map(Number); };
+  const vecs = (name) => {
+    const m = w.chunk.match(new RegExp(`const \\w+\\s+${name}(?:\\[\\d\\])? = (.+);`));
+    assert.ok(m, `mahakala: the shader states ${name}`);
+    return [...m[1].matchAll(/vec\d\(([^()]*)\)/g)].map((v) => v[1].split(',').map(Number));
+  };
+  const near = (got, want, what) => {
+    assert.equal(got.length, want.length, `mahakala: ${what}`);
+    want.forEach((x, i) => assert.ok(Math.abs(got[i] - x) < 2e-5, `mahakala: ${what} (${got} for ${want})`));
+  };
+  near(num(/const float M_ASPECT = ([\d.]+);/), [A], 'the figure has the art\'s aspect');
+  for (const [name, eye] of [['M_EYE_L', home.eyes.left], ['M_EYE_3', home.eyes.third], ['M_EYE_R', home.eyes.right]]) {
+    near(vecs(name)[0], [fx(eye.at[0]), fy(eye.at[1]), eye.r * 2 * A], `${name} is where the art has that eye`);
+  }
+  near(vecs('M_MOUTH')[0], [fx(home.mouth.at[0]), fy(home.mouth.at[1]), home.mouth.r[0] * 2 * A, home.mouth.r[1] * 2], 'M_MOUTH is the art\'s mouth');
+  const skulls = vecs('M_SKULL'), crowns = vecs('M_CROWN');
+  assert.equal(skulls.length, 5, 'mahakala: five skulls');
+  home.skulls.forEach((s, i) => {
+    const lean = s.lean * Math.PI / 180;
+    near(skulls[i].slice(0, 3), [fx(s.at[0]), fy(s.at[1]), s.r * 2 * A], `skull ${i} is where the art has it`);
+    near(crowns[i], [fx(s.top[0]), fy(s.top[1]), Math.sin(lean), Math.cos(lean)], `flame ${i} stands on its skull's crown, along its lean`);
+  });
+  const [ox, oy] = vecs('M_ORIGIN')[0], [mx, my, mrx, mry] = vecs('M_MOUTH')[0];
+  near([ox], [-fx(home.eyes.third.at[0])], 'the third eye is on the world\'s axis');
+
+  // The jaw's cut is baked into a strip (scripts/bake-guardian-jaw.mjs), and the
+  // numbers that bake printed are in the world. One re-baked without the other
+  // opens the mouth somewhere else.
+  const strip = readPng(new URL('home-jaw.png', art));
+  assert.deepEqual([strip.width, strip.height], [512, 1], 'mahakala: the jaw strip is 512 by 1');
+  const [u0, u1, v0, v1] = MASK_JAW.strip, [hx, hy, hw, hh] = MASK_JAW.hole, [gapTop, cut] = MASK_JAW.gap;
+  near(vecs('M_STRIP')[0], MASK_JAW.strip, 'the shader reads the strip where it was baked');
+  near(vecs('M_HOLE')[0], MASK_JAW.hole, 'the shader has the mouth hole as it was measured');
+  assert.ok(0 < u0 && u0 < u1 && u1 < 1 && 0 < v0 && v0 < v1 && v1 < 1, 'mahakala: the strip lies inside the art');
+  const column = (x) => Math.floor(((x / (2 * A) + 0.5 - u0) / (u1 - u0)) * 512);          // figure x → the strip's column
+  const xOf = (i) => fx(u0 + (u1 - u0) * i / 512);                                           // …and a column's left edge back
+  const cutAt = (i) => fy(v0 + (v1 - v0) * strip.px[4 * i] / 255);                           // a column's cut, figure y
+  let gap = 0, first = -1, last = -1;
+  for (let i = 0; i < 512; i++) {
+    assert.equal(strip.px[4 * i + 3], 255, 'mahakala: the strip is opaque (so no decoder premultiplies it away)');
+    if (strip.px[4 * i + 2] > 127) { gap++; if (first < 0) first = i; last = i; }
+  }
+  assert.ok(first > 8 && last < 503 && last - first > 128, `mahakala: the gap lies well inside the strip (columns ${first}..${last})`);
+  assert.ok(gap > 0.8 * (last - first + 1), `mahakala: tooth tips close the gap here and there, no more (${gap} of ${last - first + 1} columns are open)`);
+  for (let i = first; i <= last; i++) assert.equal(strip.px[4 * i + 1], 255, 'mahakala: across the gap the jaw moves as a block');
+  assert.ok(strip.px[1] === 0 && strip.px[4 * 511 + 1] === 0, 'mahakala: by the strip\'s ends nothing moves as a block (lips and cheeks stretch)');
+  assert.ok(Math.abs(xOf(first) - (hx - hw)) < 0.004 && Math.abs(xOf(last + 1) - (hx + hw)) < 0.004, 'mahakala: the gap spans the mouth hole the world states');
+  assert.ok(Math.abs(hx - mx) < 0.25 * mrx && Math.abs(hy - my) < mry && hw > 0.5 * mrx && hw < 1.5 * mrx && hh > 0.5 * mry && hh < 1.5 * mry, 'mahakala: the hole is the mouth the anchors place');
+  assert.ok(strip.px[4 * column(mx) + 2] > 127, 'mahakala: the portal\'s column has a gap to open');
+  assert.ok(Math.abs(cutAt(column(mx)) - cut) < 0.003, `mahakala: the cut the world states is the strip's at the mouth's centre (${cutAt(column(mx)).toFixed(4)} for ${cut})`);
+  assert.ok(gapTop >= cut && gapTop - cut < 0.08, 'mahakala: at rest the tooth rows all but meet');
+  assert.ok(cut > hy - hh - 0.01 && gapTop < hy + hh + 0.01, 'mahakala: the gap is inside the hole');
+
+  // The throat is the middle of the gap the jaw has opened at the mouth's centre
+  // column, by the same travel the shader moves the art by: whatever the music does.
+  const [jawRest, jawDrop] = num(/const float M_JAW_REST = ([\d.]+), M_JAW_DROP = ([\d.]+);/);
+  assert.ok(jawRest > 0 && jawDrop > 3 * jawRest, 'mahakala: the gap is open at rest, and a roar opens it wide');
+  const moment = { ...c, t: 12.3, u: 0.4, kind: 1, kick: 0.6, build: 0.3 };
+  const before = [...w.events(moment, new Float32Array(NP))];
+  const r = rng(9);
+  for (let k = 0; k < 4000; k++) {
+    c.t = r() * 600; c.u = r(); c.kind = k % 3; c.bass = r(); c.swell = r(); c.kick = r() < 0.3 ? r() : 0; c.wrath = 0.5 + r();
+    c.build = r() < 0.3 ? r() : 0; c.drop = r() < 0.3 ? r() : 0; c.gazeX = r() * 2 - 1; c.gazeY = r() * 2 - 1;
+    w.events(c, e);
+    assert.ok(e[0] >= 0 && e[0] <= 1, `mahakala: the jaw stays in its travel (${e[0]})`);
+    assert.ok(Math.abs(e[14] - (mx + ox)) < 1e-5, 'mahakala: the portal is on the mouth\'s centre column');
+    assert.ok(Math.abs(e[15] - (0.5 * (gapTop + cut - (jawRest + jawDrop * e[0])) + oy)) < 1e-5, `mahakala: the portal is the middle of the opened gap (jaw ${e[0].toFixed(2)})`);
+    if (c.u >= 0.9) assert.ok(e[0] > 0.999, `mahakala: the jaw is open all the way through the dive (${e[0].toFixed(3)} at u=${c.u.toFixed(2)})`);
+  }
+  assert.deepEqual([...w.events(moment, new Float32Array(NP))], before, 'mahakala: events keeps nothing between frames');
+
+  // Three set-pieces, each over the photograph in the middle of a life: none has
+  // begun when the world wakes, all are over before the dive, and nothing in a
+  // life jumps (a held world plays it forwards and backwards). The mask arrives
+  // as beads, is the photograph, and is beads again when it is dived into.
+  const MANE = 2, RAD = 5, SUN = 6, REACH = 8, MOSAIC = 17;
+  const piece = [MANE, RAD, SUN, REACH];
+  const mid = [];
+  for (let kind = 0; kind < w.kinds; kind++) {
+    Object.assign(c, { kind, t: 10, bass: 0.3, swell: 0.3, kick: 0, wrath: 1, build: 0, drop: 0, gazeX: 0, gazeY: 0 });
+    let prev = null, prevCam = null;
+    for (let k = 0; k <= 2000; k++) {
+      c.u = k / 2000;
+      w.events(c, e);
+      w.frame(9 / 16, e, cam);
+      if (c.u < 0.05 || c.u >= w.diveAt) for (const i of piece) assert.equal(e[i], 0, `mahakala kind ${kind}: no set-piece at u=${c.u}`);
+      if (c.u === 0 || c.u >= w.diveAt) assert.ok(e[MOSAIC] > 0.999, `mahakala kind ${kind}: all beads at u=${c.u}`);
+      if (k === 400) assert.ok(e[MOSAIC] < 0.001, `mahakala kind ${kind}: the photograph, clean, at u=${c.u}`);
+      if (prev) {
+        for (let i = 0; i < NP; i++) assert.ok(Math.abs(e[i] - prev[i]) < 0.02, `mahakala kind ${kind}: slot ${i} does not jump at u=${c.u}`);
+        for (let i = 0; i < 3; i++) assert.ok(Math.abs(cam[i] - prevCam[i]) < 0.004, `mahakala kind ${kind}: the camera does not jump at u=${c.u}`);
+      }
+      prev = Float32Array.from(e); prevCam = Float32Array.from(cam);
+      if (k === 800) mid.push([e[MOSAIC], e[SUN], e[MANE]]);
+    }
+    assert.ok(Math.max(...mid[kind]) > 0.8, `mahakala kind ${kind}: a set-piece is in full swing mid-life`);
+  }
+  assert.ok(mid.length >= 2, 'mahakala: more than one set-piece');
+  for (let a = 0; a < mid.length; a++) {
+    for (let b = a + 1; b < mid.length; b++) assert.ok(mid[a].some((v, i) => Math.abs(v - mid[b][i]) > 0.5), `mahakala: kinds ${a} and ${b} are different set-pieces`);
+  }
+
+  // The frame holds the whole mask, with room above the crown for its flames
+  // and beside it for the outermost two, which lean out, whatever the screen's
+  // shape. It gives way to a set-piece, which comes slowly, and never to the
+  // music: a drop is a push, and a camera that answered it would lurch.
+  const crown = Math.max(...home.skulls.map((s) => fy(s.top[1]))) + oy, chin = -1 + oy;
+  const reach = Math.max(...home.skulls.map((s) => Math.abs(fx(s.top[0]) + ox)));             // the outermost flame's foot, from the axis
+  for (const aspect of [9 / 16, 1, 16 / 9, 32 / 9]) {
+    for (let kind = 0; kind < w.kinds; kind++) {
+      for (let k = 0; k <= 100; k++) {
+        Object.assign(c, { kind, u: k / 100, t: 3 + k * 0.37, kick: k % 7 === 0 ? 1 : 0, build: 0, drop: 0 });
+        w.events(c, e);
+        const [cx, cy, s] = w.frame(aspect, e, cam);
+        if (c.u < w.diveAt) {
+          assert.ok(Math.abs(cx + (ox - A) * s) < aspect && Math.abs(cx + (ox + A) * s) < aspect, `mahakala: the mask's width is in the frame (aspect ${aspect.toFixed(2)}, u=${c.u})`);
+          assert.ok(cy + chin * s > -1 && (1 - cy) / s - crown > 0.6, `mahakala: chin to crown is in the frame, with the flames' room above (aspect ${aspect.toFixed(2)}, u=${c.u})`);
+          assert.ok((aspect - Math.abs(cx)) / s - reach > 0.2, `mahakala: the outermost flames stand in the frame, with room to lean (aspect ${aspect.toFixed(2)}, u=${c.u})`);
+        }
+        Object.assign(c, { build: 1, drop: 1 });
+        w.events(c, e);
+        assert.deepEqual([...w.frame(aspect, e, new Float32Array(3))], [cx, cy, s], `mahakala: the music does not move the camera (u=${c.u})`);
+      }
+    }
+  }
+
+  // Its eyes are the kit's. Of the kit's eye the shader keeps the iris, and lets
+  // the lids grow in from their outer edge: for that it repeats two of the
+  // kit's own measures, and they have to stay the kit's.
+  const kit = readFileSync(new URL('../src/lib/qualia/fx/guardian/kit.js', import.meta.url), 'utf8');
+  const kitNum = (re) => { const m = kit.match(re); assert.ok(m, `mahakala: the kit's eye states ${re}`); return Number(m[1]); };
+  const [irisAsked] = num(/drawEye\(e, ea, eb, ([\d.]+) \* ep\.z \/ ea,/);
+  const [irisKept, irisCap, lidBand] = num(/float Ri = min\(([\d.]+) \* ep\.z, eb \* ([\d.]+)\), lw = ([\d.]+) \* ea;/);
+  assert.equal(irisKept, irisAsked, 'mahakala: the iris it keeps is the iris it asks the kit for');
+  assert.equal(irisCap, kitNum(/float Ri = min\(a \* ik, b \* ([\d.]+)\);/), 'mahakala: the iris it keeps is held inside the lids as the kit holds it');
+  assert.ok(Math.abs(lidBand - 2 * kitNum(/float lw = ([\d.]+) \* a;/)) < 1e-9, 'mahakala: the lids it grows are as wide as the kit draws them');
+
+  // What the engine is told about it.
+  assert.equal(w.single, true, 'mahakala: it has one face, so it never follows itself');
+  const quale = readFileSync(new URL('../src/lib/qualia/fx/guardian.js', import.meta.url), 'utf8');
+  assert.deepEqual(w.textures.map((x) => x.asset), ['mahakala-color', 'mahakala-relief', 'mahakala-jaw'], 'mahakala: the cutout, its relief and the jaw strip');
+  for (const x of w.textures) {
+    assert.ok(w.chunk.includes(`uniform sampler2D ${x.uniform};`), `mahakala: the shader declares ${x.uniform}`);
+    assert.ok(quale.includes(`'${x.asset}':`), `mahakala: guardian.js has an image called ${x.asset}`);
+  }
+  assert.ok(/import (\w+)\s+from '[^']*mahakala\/home-jaw\.png\?url';[\s\S]*'mahakala-jaw': \1,/.test(quale), 'mahakala: the image called mahakala-jaw is the baked strip');
+  assert.equal(w.textures[2].mips, false, 'mahakala: the strip is read as it was baked (a mip of a cut is no cut)');
+}
+
 // ── the journey: deterministic, and continuous through every dive ──
 function run(seed, steps, dt, inp, onStep) {
   const memory = { seed, index: 0 };
@@ -309,6 +670,51 @@ for (const aspect of [9 / 16, 16 / 9]) {
       maxU = Math.max(maxU, S.u);
     });
     assert.ok(dives >= 3, `dives happen at dt ${dt.toFixed(4)} (${dives})`);
+  }
+}
+
+// ── where the figure is: its anchor and reach on screen follow the dive and never jump ──
+// (with a stand-in whose figure sits off-centre and is half the size, so that
+// every other dive has somewhere to go)
+{
+  const reg = { ...REG, twin: { ...REG.twin, anchor: [0.30, 0.22], reach: 0.5 } };
+  const onScreen = (desc, cam) => { const an = desc.anchor || [0, 0]; return [cam[0] + an[0] * cam[2], cam[1] + an[1] * cam[2]]; };
+  for (const aspect of [9 / 16, 16 / 9]) {
+    for (const dt of [1 / 144, 1 / 60, 1 / 30, 1 / 15]) {
+      const inp = inputs({ aspect });
+      const d = makeDirector(reg, { seed: 11, index: 0 });
+      let prev = null, prevNext = null, prevW = 0, dives = 0, path = 0;
+      for (let i = 0; i < Math.round(150 / dt); i++) {
+        const S = d.step(dt, inp);
+        finite(S.anchor, 'anchor');
+        assert.ok(Number.isFinite(S.reach) && S.reach > 0, 'reach is positive');
+        if (S.w === 0) {
+          // at rest: the world's own anchor and reach, through its camera
+          const own = onScreen(S.cur.desc, S.camOut);
+          assert.ok(Math.hypot(S.anchor[0] - own[0], S.anchor[1] - own[1]) < 1e-6, 'at rest the anchor is the world\'s own');
+          assert.ok(Math.abs(S.reach - (S.cur.desc.reach || 1) * S.camOut[2]) < 1e-6, 'at rest the reach is the world\'s own');
+        }
+        if (prev) {
+          // never a jump: not on the way down, not at the switch (where the camera itself may be a few hundredths off at long steps)
+          const step = Math.hypot(S.anchor[0] - prev[0], S.anchor[1] - prev[1]);
+          const most = 2.5 * dt + (S.switched ? 0.03 : 0.002);
+          assert.ok(step < most, `the anchor glides (moved ${step.toFixed(4)} in one step of ${dt.toFixed(4)} s${S.switched ? ', at the switch' : ''}, w ${S.w.toFixed(3)})`);
+          const grow = Math.abs(Math.log(S.reach / prev[2]));
+          assert.ok(grow < 2.5 * dt + (S.switched ? 0.03 : 0.002), `the reach glides (x${Math.exp(grow).toFixed(4)} in one step of ${dt.toFixed(4)} s, w ${S.w.toFixed(3)})`);
+          path += step;
+        }
+        if (S.switched) {
+          dives++;
+          // at the bottom of the dive the anchor was already on the next world's own
+          assert.ok(Math.hypot(prev[0] - prevNext[0], prev[1] - prevNext[1]) < 1e-6, 'the dive ends with the anchor on the next figure');
+          assert.ok(prevW > 0.93, 'the dive was complete');
+        }
+        prev = [S.anchor[0], S.anchor[1], S.reach];
+        prevNext = onScreen(S.nxt.desc, S.camIn);
+        prevW = S.w;
+      }
+      assert.ok(dives >= 3 && path > 0.5, `the anchor had dives to follow at dt ${dt.toFixed(4)} (${dives} dives, ${path.toFixed(2)} travelled)`);
+    }
   }
 }
 
@@ -403,20 +809,26 @@ for (const type of journey) {
     const inp = inputs({ mode: type, aspect });
     const d = makeDirector(WORLDS, { seed: 31, index: 0 });
     const S = d.S;
-    // a press at a different moment of each of the next few lives (so every kind of set-piece is met, before it, in it and after)
-    const at = [0.08, 0.22, 0.34, 0.47, 0.60, 0.70, 0.27, 0.52, 0.40];
-    let pressed = 0, n = 0;
-    while (pressed < at.length && n++ < 60 * 600) {
+    // a press at each of five moments of every kind of life the world has (its kinds
+    // come round in turn): before the large things, among them and after
+    const moments = [0.10, 0.30, 0.45, 0.60, 0.70], kinds = WORLDS[type].kinds || 3;
+    const presses = moments.length * kinds, met = new Set();
+    let pressed = 0, n = 0, quick = 0, slow = 0;
+    while (pressed < presses && n++ < 60 * 60 * presses) {
       d.step(1 / 60, inp);
-      if (S.cur.type !== type || S.diving || S.hurry || S.u < at[pressed] * S.cur.desc.diveAt / 0.8) continue;
+      if (S.cur.type !== type || S.diving || S.hurry || S.u < moments[Math.floor(pressed / kinds)] * S.cur.desc.diveAt / 0.8) continue;
+      met.add(`${S.cur.kind}@${Math.floor(pressed / kinds)}`);
       // where the camera stands, and how far the set-piece has it from its plain framing
       const pressScale = S.camOut[2], kind = S.cur.kind, u0 = S.u;
       d.dive();
-      let far = 0, zoom = 0, prev = pressScale, steps = 0, restScale = pressScale;
-      const path = [pressScale];
+      let far = 0, zoom = 0, prev = pressScale, steps = 0, restScale = pressScale, flick = 0, flicked = -1, gone = 0;
+      const path = [pressScale], was = Float32Array.from(S.E);
       while (!S.diving && steps++ < 60 * 8) {
         d.step(1 / 60, inp);
         if (S.diving) break;
+        if (!gone && S.piece < 0.05) gone = steps / 60;
+        for (let i = 0; i < NP; i++) { const x = Math.abs(S.E[i] - was[i]); if (x > flick) { flick = x; flicked = i; } }
+        was.set(S.E);
         path.push(S.camOut[2]);
         zoom = Math.max(zoom, Math.abs(Math.log(S.camOut[2] / prev)));
         prev = S.camOut[2];
@@ -428,9 +840,19 @@ for (const type of journey) {
       assert.ok(far <= Math.abs(pressScale - restScale) + 0.012 * restScale, `${type} kind ${kind}: hurried at u=${u0.toFixed(2)} the camera goes straight to the dive (strayed ${(far / restScale * 100).toFixed(1)}% against ${(Math.abs(pressScale - restScale) / restScale * 100).toFixed(1)}% at the press, aspect ${aspect.toFixed(2)})`);
       assert.ok(zoom < 0.05, `${type} kind ${kind}: …and at no more than a dive's own speed (${(zoom * 100).toFixed(1)}% in one frame)`);
       assert.ok(S.piece < 0.05, `${type}: the set-piece has been let go of by the time the dive begins (${S.piece.toFixed(3)})`);
+      // …and nothing it is told moves in a flick on the way (what was put away for a split comes back as gently as it left)
+      assert.ok(flick < 0.18, `${type} kind ${kind}: hurried at u=${u0.toFixed(2)}, no slot is thrown (slot ${flicked} moved ${flick.toFixed(3)} in one frame)`);
+      // how long the letting go takes goes by how much there is to let go of
+      const out = Math.abs(Math.log(pressScale / restScale));
+      assert.ok(gone > 0.4 && gone < 1.2, `${type} kind ${kind}: letting go takes about a second at most (${gone.toFixed(2)} s)`);
+      if (out < 0.02) { quick++; assert.ok(gone < 0.55, `${type} kind ${kind}: with the camera at home there is little to let go of, and it is quick (${gone.toFixed(2)} s at u=${u0.toFixed(2)})`); }
+      if (out > 1.0) { slow++; assert.ok(gone > 0.7, `${type} kind ${kind}: from far out the camera is given time to come home (${gone.toFixed(2)} s at u=${u0.toFixed(2)})`); }
       pressed++;
     }
-    assert.equal(pressed, at.length, `${type}: every press was made`);
+    assert.equal(pressed, presses, `${type}: every press was made`);
+    assert.equal(met.size, presses, `${type}: every kind of life was hurried at every one of the moments`);
+    assert.ok(quick > 0, `${type}: some presses found the camera at home`);
+    if (type === 'deity') assert.ok(slow > 0, 'deity: some presses found the camera far out');
   }
 }
 {
@@ -581,31 +1003,40 @@ for (const when of ['at rest', 'mid-dive']) {
   }
 }
 
-// ── set-pieces take turns, per kind of world ──
+// ── the journey goes round, and set-pieces take turns, per kind of world ──
 {
   const light = (id, over = {}) => ({ ...WORLDS.sigil, id, diveAt: 0.5, lifeSec: 1.1, diveSec: 2.6, kinds: 3, ...over });
   const registries = {
     'three kinds of world': { sigil: WORLDS.sigil, a: light('a'), b: light('b'), c: light('c') },
     'one of them with a single face and two set-pieces': { sigil: WORLDS.sigil, a: light('a', { single: true, kinds: 2 }), b: light('b', { kinds: 4 }), c: light('c') },
     'two kinds of world with two set-pieces each': { sigil: WORLDS.sigil, a: light('a', { kinds: 2 }), b: light('b', { kinds: 2 }) },
+    'five kinds of world, one of them at the door': { sigil: WORLDS.sigil, a: light('a'), b: light('b'), c: light('c', { opens: true, single: true }), d: light('d'), e: light('e', { kinds: 5 }) },
+    'two kinds of world, one of them at the door': { sigil: WORLDS.sigil, a: light('a'), b: light('b', { opens: true }) },
   };
+  const orders = new Set();
   for (const [label, reg] of Object.entries(registries)) {
+    const kindsOfWorld = Object.keys(reg).filter((id) => id !== 'sigil');
+    const door = kindsOfWorld.find((id) => reg[id].opens);
+    const doorAt = new Set();
     for (const flaky of [false, true]) {
       for (let seed = 1; seed <= 6; seed++) {
         let n = 0;
         // (flaky: world b's shader is not there for a third of the time, so the journey has to go round it)
         const inp = inputs({ pace: 4, ready: (type) => !(flaky && type === 'b' && n % 1200 < 400) });
         const d = makeDirector(reg, { seed, index: 0 });
-        const turns = {};
+        const turns = {}, went = [];
         let prev = null, landings = 0;
         while (landings < 90 && n++ < 2e5) {
           const S = d.step(1 / 30, inp);
           if (!S.switched) continue;
           landings++;
           const { type, kind } = S.cur, kinds = reg[type].kinds;
+          went.push(type);
           if (prev) {
             assert.ok(!(prev.type === type && reg[type].single), `${label}: a world with one face never follows itself`);
             assert.ok(!(prev.type === type && prev.kind === kind), `${label}: never the same world and set-piece twice running`);
+            // (with only two kinds of world, one may have to go again while the other is not there)
+            if (!flaky || kindsOfWorld.length > 2) assert.notEqual(type, prev.type, `${label}: never the same kind of world twice running (seed ${seed}${flaky ? ', flaky' : ''})`);
           }
           const mine = turns[type] || (turns[type] = []);
           if (mine.length) assert.notEqual(kind, mine[mine.length - 1], `${label}: "${type}" never plays the set-piece of its last visit (seed ${seed}${flaky ? ', flaky' : ''})`);
@@ -614,8 +1045,76 @@ for (const when of ['at rest', 'mid-dive']) {
           prev = { type, kind };
         }
         assert.equal(landings, 90, `${label}: the journey keeps moving`);
+        if (flaky) continue;
+        // every kind of world once a round…
+        const per = kindsOfWorld.length;
+        for (let r = 0; r + per <= went.length; r += per) {
+          assert.equal(new Set(went.slice(r, r + per)).size, per, `${label}: every kind of world once a round (seed ${seed}, round ${r / per}: ${went.slice(r, r + per)})`);
+        }
+        // …the one that keeps the door first of all (and after that it takes its turn like any other)…
+        if (door) {
+          assert.equal(went[0], door, `${label}: the journey begins with the world that keeps the door (seed ${seed})`);
+          for (let r = per; r + per <= went.length; r += per) doorAt.add(went.slice(r, r + per).indexOf(door));
+        }
+        if (per > 2) {
+          orders.add(label + ':' + went.slice(0, per).join('')); orders.add(label + '>' + went.slice(per, 2 * per).join(''));
+          // …and no two rounds alike for long: the order is drawn afresh each round
+          const later = new Set();
+          for (let r = per; r + per <= went.length; r += per) later.add(went.slice(r, r + per).join(''));
+          assert.ok(later.size > 3, `${label}: each round has an order of its own (seed ${seed}: ${later.size} different ones)`);
+        }
       }
     }
+    // …in an order of the seed's own (not the registry's)
+    if (kindsOfWorld.length > 2) {
+      const mine = [...orders].filter((x) => x.startsWith(label));
+      assert.ok(mine.length > 3, `${label}: the order is the seed's own (${mine.length} different rounds seen)`);
+      if (door) assert.equal(doorAt.size, kindsOfWorld.length, `${label}: after the first round the door-keeper takes its turn anywhere in a round (${[...doorAt]})`);
+    }
+  }
+  // the worlds as they ship: the mask keeps the door, and every world has had its turn four worlds in
+  {
+    const kindsOfWorld = Object.keys(WORLDS).filter((id) => id !== 'sigil');
+    for (let seed = 1; seed <= 12; seed++) {
+      const d = makeDirector(WORLDS, { seed, index: 0 });
+      const inp = inputs({ pace: 4 });
+      const went = [];
+      for (let i = 0; i < 2e5 && went.length < 2 * kindsOfWorld.length; i++) { const S = d.step(1 / 30, inp); if (S.switched) went.push(S.cur.type); }
+      assert.equal(went[0], 'mahakala', `the journey begins with the Mahākāla mask (seed ${seed}: ${went})`);
+      assert.equal(new Set(went.slice(0, kindsOfWorld.length)).size, kindsOfWorld.length, `every world has had its turn ${kindsOfWorld.length} worlds in (seed ${seed}: ${went})`);
+      for (let i = 1; i < went.length; i++) assert.notEqual(went[i], went[i - 1], `never the same kind of world twice running (seed ${seed}: ${went})`);
+    }
+  }
+}
+
+// ── a world that is late is waited for only while another could go in its place ──
+{
+  const light = (id, over = {}) => ({ ...WORLDS.sigil, id, diveAt: 0.5, lifeSec: 1.1, diveSec: 2.6, kinds: 3, ...over });
+  const reg = { sigil: WORLDS.sigil, a: light('a'), b: light('b', { opens: true }), c: light('c') };
+  // nothing is ready for the first twenty seconds (the shaders are building); then the door-keeper
+  // is, two seconds after the others (its images are the last thing in)
+  {
+    let t = 0;
+    const d = makeDirector(reg, { seed: 3, index: 0 });
+    const inp = inputs({ ready: (type) => t > (type === 'b' ? 22 : 20) });
+    let first = '', at = 0;
+    for (let i = 0; i < 60 * 40 && !first; i++) { t += 1 / 60; const S = d.step(1 / 60, inp); if (S.switched) { first = S.cur.type; at = t; } }
+    assert.equal(first, 'b', 'however long the opening waits for the worlds, it is the door-keeper it dives into');
+    assert.ok(at > 22 && at < 26, `…as soon as it can be drawn (${at.toFixed(1)} s)`);
+  }
+  // the door-keeper is the late one: the others can be drawn from the start, it only after eight seconds
+  for (const [late, want, label] of [[3, 'b', 'a door-keeper three seconds late is waited for'], [8, 'a', 'one eight seconds late gives its turn away'], [Infinity, 'a', 'one that never comes gives its turn away']]) {
+    let t = 0;
+    const d = makeDirector(reg, { seed: 3, index: 0 });
+    const inp = inputs({ ready: (type) => type !== 'b' || t > late });
+    const went = [];
+    let first = 0;
+    for (let i = 0; i < 60 * 60 && went.length < 7; i++) { t += 1 / 60; const S = d.step(1 / 60, inp); if (S.switched) { went.push(S.cur.type); if (!first) first = t; } }
+    assert.equal(went[0], want, `${label} (${went})`);
+    assert.ok(first < 9.5, `${label}: the opening is held five seconds at the most (${first.toFixed(1)} s)`);
+    for (let i = 1; i < went.length; i++) assert.notEqual(went[i], went[i - 1], `${label}: never the same kind of world twice running (${went})`);
+    if (late === 8) assert.ok(went.includes('b'), `once it is there it takes its turns (${went})`);
+    if (late === Infinity) assert.ok(!went.includes('b') && went.length === 7, `the journey goes on without it (${went})`);
   }
 }
 
@@ -774,7 +1273,7 @@ for (const bpm of [92, 126, 174]) {
 if (WORLDS.eye) {
   const eye = WORLDS.eye;
   const quiet = { bass: 0, kick: 0, gazeX: 0, gazeY: 0, wrath: 1, build: 0, drop: 0 };
-  const c = { t: 0, u: 0, kind: 0, mids: 0.3, highs: 0.2, ...quiet };
+  const c = { t: 0, u: 0, kind: 0, piece: 1, mids: 0.3, highs: 0.2, ...quiet };
   const e = new Float32Array(NP);
   let blinks = 0, wasShut = false;
   for (let i = 0; i < 6000; i++) {                           // 100 s of its clock
@@ -891,6 +1390,211 @@ for (const fps of [24, 30, 60, 144]) {
   const a = audioFrame();
   for (let i = 0; i < 60 * 10; i++) brain.step(a, 1 / 60, i / 60);
   assert.ok(brain.o.on < 0.05, 'a silent source counts as idle');
+}
+
+// ── the post chain's driver: a kaleidoscope that eases open and shut, rings that are born and die at nothing ──
+const driveIn = (over = {}) => ({ mirrors: 0, trip: 0.5, kicks: new Float32Array(4).fill(99), on: 1, bass: 0.3, kick: 0, reach: 0.78, ...over });
+const PUSH_MOST = 0.045;        // the most a ring may move the picture (screen units): much more, and the face stops reading
+{
+  // the kaleidoscope opens and closes over seconds, the same seconds at any frame rate, and never in a step
+  const times = [];
+  for (const fps of [24, 30, 60, 144]) {
+    const dt = 1 / fps, d = makePostDrive(), inp = driveIn({ mirrors: 3 });
+    let t = 0, half = 0, full = 0, prev = 0;
+    while (!full && t < 20) {
+      const o = d.step(dt, inp); t += dt;
+      assert.ok(o.mirrors >= prev && o.mirrors - prev < 0.6 * dt + 1e-9, `the kaleidoscope opens smoothly at ${fps} fps`);
+      if (!half && o.mirrors >= 0.5) half = t;
+      if (o.mirrors === 1) full = t;
+      prev = o.mirrors;
+    }
+    inp.mirrors = 0;
+    let gone = 0;
+    for (t = 0; !gone && t < 20;) {
+      const o = d.step(dt, inp); t += dt;
+      assert.ok(o.mirrors <= prev && prev - o.mirrors < 0.9 * dt + 1e-9, `the kaleidoscope closes smoothly at ${fps} fps`);
+      if (o.mirrors === 0) gone = t;
+      prev = o.mirrors;
+    }
+    times.push([fps, half, full, gone]);
+  }
+  const [, half0, full0, gone0] = times[2];
+  assert.ok(full0 > 1.5 && full0 < 6 && gone0 > 1 && gone0 < 6, `opening and closing take seconds (${full0.toFixed(2)} s, ${gone0.toFixed(2)} s)`);
+  for (const [fps, half, full, gone] of times) {
+    const slack = 1 / fps + 1 / 60 + 1e-6;       // (each run sees the moment a frame late at most)
+    assert.ok(Math.abs(half - half0) < slack && Math.abs(full - full0) < slack && Math.abs(gone - gone0) < slack,
+      `the kaleidoscope keeps the same time at ${fps} fps (${half.toFixed(3)} / ${full.toFixed(3)} / ${gone.toFixed(3)} s against ${half0.toFixed(3)} / ${full0.toFixed(3)} / ${gone0.toFixed(3)})`);
+  }
+}
+{
+  // the count changes only while it is closed: asked for another while open, it closes, changes, and opens again
+  for (const dt of [1 / 144, 1 / 60, 1 / 24, 0.1]) {
+    const d = makePostDrive(), inp = driveIn({ mirrors: 3 });
+    for (let i = 0; i < 6 / dt; i++) d.step(dt, inp);
+    assert.ok(d.o.mirrors === 1 && d.o.mirrorN === 3, 'three mirrors, fully open');
+    const script = [[6, 0.4], [3, 0.4], [8, 9], [0, 0.7], [4, 9], [5, 5], [2, 9]];      // [count asked for, for how many seconds]
+    let prevM = 1, prevN = 3, changes = 0, sawClosed = false;
+    for (const [want, secs] of script) {
+      inp.mirrors = want;
+      for (let i = 0; i < secs / dt; i++) {
+        const o = d.step(dt, inp);
+        assert.ok(MIRRORS.includes(o.mirrorN), 'the count is always one a kaleidoscope can have');
+        if (o.mirrorN !== prevN) {
+          changes++;
+          assert.equal(prevM, 0, `the count changed (${prevN} to ${o.mirrorN}) while the kaleidoscope was closed`);
+          assert.equal(o.mirrorN, want, 'it changed to the count asked for');
+        }
+        assert.ok(Math.abs(o.mirrors - prevM) < 0.9 * dt + 1e-9, 'the kaleidoscope never moves in a step, whatever is asked');
+        if (o.mirrors === 0) sawClosed = true;
+        prevM = o.mirrors; prevN = o.mirrorN;
+      }
+      // a count no kaleidoscope has is "none"; anything else is where it ends up
+      if (secs >= 5) assert.ok(MIRRORS.includes(want) ? d.o.mirrors === 1 && d.o.mirrorN === want : d.o.mirrors === 0, `asked for ${want}: settled (${d.o.mirrorN} mirrors at ${d.o.mirrors})`);
+    }
+    // 3 (open) → 6 for a moment → back to 3: it opens again without a change; then 8, 4, 2, each by way of closed
+    assert.equal(changes, 3, `the count changed three times in the script (${changes})`);
+    assert.ok(sawClosed, 'it did close on the way');
+  }
+  for (const junk of ['off', undefined, null, NaN, 5, -3, '3']) {
+    const d = makePostDrive();
+    for (let i = 0; i < 120; i++) d.step(1 / 60, driveIn({ mirrors: junk }));
+    assert.equal(d.o.mirrors, 0, `asked for ${junk}: no mirrors`);
+  }
+}
+{
+  // where the mirrors meet: far enough below the frame, at first, that no seam is in it; on the anchor once fully open
+  const out = new Float32Array(3);
+  const cornersInside = (aspect) => {
+    for (const cx of [-aspect, aspect]) for (const cy of [-1, 1]) if (Math.atan2(Math.abs(cx - out[0]), cy - out[1]) > out[2]) return false;
+    return true;
+  };
+  for (const n of MIRRORS) {
+    for (const aspect of [9 / 16, 1, 16 / 9, 32 / 9]) {
+      for (const [ax, ay] of [[0, 0], [0, -0.3], [0.4 * aspect, 0.2], [-0.7 * aspect, -0.5]]) {
+        foldApex(0, n, ax, ay, aspect, out);
+        assert.ok(Math.abs(out[2] - Math.PI / (2 * n)) < 1e-6, 'half a wedge is PI / 2n');
+        assert.ok(cornersInside(aspect), `${n} mirrors, closed: the untouched wedge holds the whole frame (aspect ${aspect.toFixed(2)})`);
+        foldApex(0.03, n, ax, ay, aspect, out);
+        assert.ok(cornersInside(aspect), `${n} mirrors, barely open: still no seam in the frame`);
+        foldApex(0.12, n, ax, ay, aspect, out);
+        assert.ok(!cornersInside(aspect), `${n} mirrors: the seams are in the frame early on (not a long wait for nothing)`);
+        foldApex(1, n, ax, ay, aspect, out);
+        assert.ok(Math.abs(out[0] - ax) < 1e-6 && Math.abs(out[1] - ay) < 1e-6, 'fully open, the mirrors meet on the anchor');
+        // …and on the way there the meeting point climbs without a jump, reaching the frame's bottom edge half way
+        let prevY = foldApex(0, n, ax, ay, aspect, out)[1];
+        const span = -1 - prevY;
+        for (let k = 1; k <= 1000; k++) {
+          const y = foldApex(k / 1000, n, ax, ay, aspect, out)[1];
+          assert.ok(y >= prevY - 1e-6 || ay < -1, 'the meeting point only climbs');
+          assert.ok(Math.abs(y - prevY) < (2.1 * span + 2.1 * Math.abs(ay + 1)) / 1000 + 1e-6, `the meeting point climbs without a jump (${n} mirrors, at ${k / 1000})`);
+          if (k === 500) assert.ok(Math.abs(y + 1) < 1e-6, 'half way, the mirrors meet on the bottom edge');
+          prevY = y;
+        }
+      }
+    }
+  }
+}
+{
+  // rings: a function of the kicks' ages and nothing else
+  const a = makePostDrive(), b = makePostDrive();
+  const r = rng(5);
+  for (let i = 0; i < 500; i++) a.step(0.01 + 0.05 * r(), driveIn({ kicks: Float32Array.from([r(), 1 + r(), 2 * r(), 3 * r()]), on: r(), trip: r() }));
+  for (let i = 0; i < 50; i++) {
+    const inp = driveIn({ kicks: Float32Array.from([0.17 + r(), 0.2 + 1.5 * r(), 2 * r(), 3 * r()]), on: 0.2 + 0.8 * r(), trip: r(), reach: 0.3 + r() });
+    a.step(1 / 60, inp); b.step(1 / 60, inp);
+    assert.deepEqual([...a.o.rings.subarray(0, 12)], [...b.o.rings.subarray(0, 12)], 'a kick\'s ring is the same whatever came before');
+  }
+  assert.equal(a.o.rings.length, 3 * RINGS, 'three numbers a ring');
+}
+// A kick train as the ears deliver it (ages count up; a kick shifts them along), each ring followed from birth to
+// the step it is dropped: it is born at nothing, it never jumps, and it is spent by the time it has to go.
+for (const gap of [0.16, 0.21, 0.345, 0.48, 0.9, 2.5]) {
+  for (const dt of [1 / 240, 1 / 60]) {
+    const d = makePostDrive(), kicks = new Float32Array(4).fill(99), inp = driveIn({ kicks, trip: 1 });
+    const born = [-1, -1, -1, -1], last = new Map();
+    let since = 0, n = 0, peak = 0;
+    const most = PUSH_MOST * 13 * dt + 1e-7;         // (a ring's push, at its steepest, turns over in a twelfth of a second)
+    for (let t = 0; t < 12; t += dt) {
+      for (let i = 0; i < 4; i++) kicks[i] += dt;
+      since += dt;
+      if (since >= gap) {
+        since = 0;
+        if (born[3] >= 0) { assert.ok(last.get(born[3]) < 1e-6, `a ring is spent before it is dropped (kicks ${gap} s apart: it still pushed ${last.get(born[3])})`); last.delete(born[3]); }
+        kicks[3] = kicks[2]; kicks[2] = kicks[1]; kicks[1] = kicks[0]; kicks[0] = 0;
+        born[3] = born[2]; born[2] = born[1]; born[1] = born[0]; born[0] = n++;
+      }
+      const o = d.step(dt, inp);
+      for (let i = 0; i < 4; i++) {
+        if (born[i] < 0) continue;
+        const push = o.rings[i * 3 + 1];
+        assert.ok(Number.isFinite(push) && push >= 0 && Number.isFinite(o.rings[i * 3]) && o.rings[i * 3 + 2] > 0, 'a ring is finite');
+        const was = last.has(born[i]) ? last.get(born[i]) : 0;       // (born at nothing)
+        assert.ok(Math.abs(push - was) < most, `a ring never jumps (kicks ${gap} s apart, dt ${dt.toFixed(4)}: ${was.toFixed(5)} to ${push.toFixed(5)}, slot ${i})`);
+        last.set(born[i], push);
+        peak = Math.max(peak, push);
+      }
+      assert.equal(o.rings[13], 0, 'with music playing the tide is still');
+    }
+    assert.ok(peak > 0.02 && peak <= PUSH_MOST + 1e-6, `rings do push, and no harder than they may (${peak.toFixed(4)})`);
+  }
+}
+{
+  // no music: the kicks' rings stand down, and a slow soft ring of the chain's own keeps the picture moving
+  const series = {};
+  for (const fps of [30, 60]) {
+    const dt = 1 / fps, d = makePostDrive(), kicks = new Float32Array(4).fill(99), inp = driveIn({ kicks, on: 0, trip: 1 });
+    let prev = 0, peak = 0, waves = 0, wasOut = false;
+    const at = [];
+    for (let i = 0; i < 30 * fps; i++) {
+      if (i % fps === 0) at.push(prev);                // (once a second, on the second)
+      for (let k = 0; k < 4; k++) kicks[k] += dt;
+      if (i % Math.round(1.9 * fps) === 0) { kicks[3] = kicks[2]; kicks[2] = kicks[1]; kicks[1] = kicks[0]; kicks[0] = 0; }    // the idle heartbeat
+      const o = d.step(dt, inp);
+      for (let k = 0; k < 4; k++) assert.equal(o.rings[k * 3 + 1], 0, 'without music a heartbeat sends no shock ring');
+      const push = o.rings[13];
+      assert.ok(Math.abs(push - prev) < PUSH_MOST * 2 * dt + 1e-7, 'the tide never jumps');
+      if (push > 0 && !wasOut) waves++;
+      wasOut = push > 0;
+      peak = Math.max(peak, push);
+      prev = push;
+    }
+    assert.ok(waves >= 4 && waves <= 9, `the tide comes every few seconds (${waves} in 30 s)`);
+    assert.ok(peak > 0.008 && peak < 0.6 * PUSH_MOST, `…and it is soft (${peak.toFixed(4)} against a kick's ${PUSH_MOST})`);
+    assert.ok(d.o.rings[14] < d.o.rings[2], 'the tide is a wider band than a kick\'s ring');
+    series[fps] = at;
+  }
+  for (let i = 0; i < series[30].length; i++) assert.ok(Math.abs(series[30][i] - series[60][i]) < 1e-5, `the tide keeps the same time at 30 and 60 fps (${series[30][i]} against ${series[60][i]} after ${i} s)`);
+}
+{
+  // trip is the strength of all three; at 0 there is none of them, exactly
+  const d0 = makePostDrive(), d1 = makePostDrive(), d2 = makePostDrive();
+  const kicks = Float32Array.from([0.5, 0.9, 1.2, 3]);
+  let some = false;
+  for (let i = 0; i < 600; i++) {
+    const over = { kicks, on: i < 300 ? 1 : 0, bass: 0.5 + 0.4 * Math.sin(i * 0.1), kick: (i % 30) / 30 };
+    const a = d0.step(1 / 60, driveIn({ ...over, trip: 0 })), b = d1.step(1 / 60, driveIn({ ...over, trip: 0.5 })), c = d2.step(1 / 60, driveIn({ ...over, trip: 1 }));
+    for (let k = 0; k < RINGS; k++) assert.equal(a.rings[k * 3 + 1], 0, 'trip 0: no ring pushes');
+    assert.ok(a.lens === 0 && a.fringe === 0, 'trip 0: no lens, no fringing');
+    for (let k = 0; k < RINGS; k++) assert.ok(Math.abs(c.rings[k * 3 + 1] - 2 * b.rings[k * 3 + 1]) < 1e-6, 'a ring\'s push follows trip');
+    assert.ok(Math.abs(c.lens - 2 * b.lens) < 1e-9 && Math.abs(c.fringe - 2 * b.fringe) < 1e-9, 'the lens and the fringing follow trip');
+    assert.ok(Math.abs(c.lens) < 0.25 && c.fringe > 0 && c.fringe < 0.05, `the lens and the fringing stay small (${c.lens.toFixed(3)}, ${c.fringe.toFixed(4)})`);
+    if (c.lens !== 0 && c.rings[1] > 0) some = true;
+  }
+  assert.ok(some, 'at trip 1 the lens breathes and the rings push');
+  // …and a slider easing toward 0 does arrive: what is left below a whisper is none
+  const faint = makePostDrive().step(1 / 60, driveIn({ kicks, trip: 0.003, bass: 0.9, kick: 1 }));
+  assert.ok(faint.lens === 0 && faint.fringe === 0 && faint.rings[1] === 0, 'a whisper of trip is none');
+  // …and past 1 there is no more of it
+  const full = makePostDrive().step(1 / 60, driveIn({ kicks, trip: 1, bass: 0.9, kick: 1 }));
+  const over = makePostDrive().step(1 / 60, driveIn({ kicks, trip: 7, bass: 0.9, kick: 1 }));
+  assert.ok(over.lens === full.lens && over.fringe === full.fringe && over.rings[1] === full.rings[1] && full.rings[1] > 0, 'trip is at most 1');
+  // whatever it is fed, it answers with numbers
+  const d = makePostDrive(), r = rng(9);
+  for (let i = 0; i < 2000; i++) {
+    const o = d.step(i % 7 ? 1 / 240 + 0.1 * r() : 0, driveIn({ mirrors: MIRRORS[i % 9] || 0, trip: 3 * r() - 1, kicks: Float32Array.from([200 * r() * r(), r(), 0, 99]), on: 3 * r() - 1, bass: 3 * r() - 1, kick: 3 * r() - 1, reach: 4 * r() }));
+    finite(o.rings, 'rings');
+    assert.ok(Number.isFinite(o.lens) && Number.isFinite(o.fringe) && o.mirrors >= 0 && o.mirrors <= 1, 'the driver\'s numbers are finite');
+  }
 }
 
 // ── the detail governor: resolution for frame rate, without hunting ──

@@ -559,6 +559,9 @@ export default {
   /** Phase of a world's life at which the dive into its gullet begins. */
   diveAt: 0.80,
   lifeSec: 22,
+  /** The figure's visual centre (the middle of the face) and its radius about it, in world units. */
+  anchor: [0, FACE_Y],
+  reach: 1.0,
   /** Three set-pieces: the glory, the wheel, the peacock's fan (see events). */
   kinds: 3,
 

@@ -10,7 +10,7 @@
 // nothing, and each element's own chance cross-fades between two seeds.
 
 import { NP } from './kit.js';
-import { clamp, smooth, env, rng } from './util.js';
+import { clamp, lerp, smooth, env, rng } from './util.js';
 
 // The genome's slots: uG[i] in the shader, where slot NAME reads as G_NAME.
 // (PAL is the shift every world's candy() adds; SEEDA, SEEDB and SEEDM are the
@@ -53,6 +53,39 @@ export const G = {
   CHIN: 33,     // jaw: -1 pointed … 0 an egg … 1 square
 };
 
+// ── the set-pieces ──────────────────────────────────────────────────────────
+// Two things a life can raise over the head: a column of twisted candy ribbon
+// out of the crown, and a fountain of beads from behind the dome. Their event
+// slots (uE[i] in the shader, where slot NAME reads as E_NAME):
+export const SP = {
+  COL: 19,      // the column: 0 gone … 1 at its full height
+  FNT: 20,      // the fountain: 0 dry … 1 at full pressure
+  ROLL: 21,     // the slow bass: what is far from a set-piece's source swells with this, what is near with the fast
+  WIND: 22,     // the music's build: the column twists tighter and climbs, the fountain's pressure rises
+  BURST: 23,    // the drop: the column lets go, the fountain bursts
+};
+// Their measures, shared by the shader, which draws them, and by frame(), which
+// makes room for them. Both take the shape the frame has room for: `tall` on an
+// upright screen, `wide` on a broad one.
+const DOME_Y = 0.60;                              // the dome's centre: the fountain's source
+const COL = {
+  foot: 0.38,                                     // where the column stands, inside the head
+  tall: 2.55, wide: 2.00,                         // its full height
+  climb: 0.10,                                    // how much of that again a build draws out of the crown
+};
+const FNT = {
+  tall: 0.18, wide: 0.33,                         // how far the launch leans from the vertical (radians)
+  open: 0.55,                                     // how far a mirror line under it opens the tall plume toward the wide
+  v0: 1.50, dv: 0.29, n: 5,                       // at full pressure: the slowest string's speed, the step to the next; how many strings
+  g: 2.0,                                         // gravity
+  lift: 0.13,                                     // how much of its pressure is the slow bass's to give
+  wind: 0.10,                                     // how much harder a build drives it
+};
+/** How upright the frame is: 0 a broad screen … 1 a tall one (upright() in the shader). */
+const upright = (aspect) => clamp((1.5 - aspect) / 0.9, 0, 1);
+/** A number the way GLSL wants a float written. */
+const fl = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
+
 const CHUNK = /* glsl */`
 #define E_JAW     uE[0]
 #define E_TONGUE  uE[1]
@@ -69,6 +102,7 @@ const CHUNK = /* glsl */`
 #define E_SYM     uE[13]
 #define E_FLOW    uE[16]
 #define E_ANGER   uE[18]
+${Object.keys(SP).map((k) => `#define E_${k} uE[${SP[k]}]`).join('\n')}
 
 ${Object.keys(G).map((k) => `#define G_${k} uG[${G[k]}]`).join('\n')}
 
@@ -99,6 +133,152 @@ float sdTongue(vec2 f, out float t, out float rT) {
   float d = sdBezier(f, A, Bz, C, t);
   rT = mix(0.120, 0.082, t) * G_MOUTHW * (0.55 + 0.45 * ss(0.0, 0.35, tl)) * ss(0.004, 0.06, tl);
   return d - rT;
+}
+
+// ── the set-pieces ──────────────────────────────────────────────────────────
+// How upright the frame is (0 a broad screen … 1 a tall one): a set-piece takes
+// the shape there is room for, and the camera reads the same number.
+float upright() { return clamp((1.5 - uRes.x / max(uRes.y, 1.0)) / 0.9, 0.0, 1.0); }
+
+// The ribbon column: two fat candy ribbons twisted round each other, pushed up
+// out of the crown from inside the head, tip first, and drawn back the way they
+// came. The two are mirror twins (centre lines at x = rho sin th and its
+// opposite), so outline and colour are always symmetric about the axis; all
+// that tells a left-hand twist from a right-hand one is which ribbon passes in
+// front, and that depth is scaled by E_SYM: at 0 the pair lies flat, a chain.
+// c: the point, from the column's foot.
+const float COL_LOBE = 0.40;                                           // the height of half a turn
+const float COL_RATE = 0.62;                                           // half-turns a second that the twist climbs
+const float COL_TUBES = 5.0;                                           // candy tubes across a ribbon
+void ribbonColumn(vec2 c) {
+  float H = mix(${fl(COL.wide)}, ${fl(COL.tall)}, upright()) * E_COL * (1.0 + ${fl(COL.climb)} * E_WIND);
+  if (c.y < 0.0 || c.y > H || abs(c.x) > 0.75) return;
+  float d = H - c.y;                                                   // down from the tip
+  float up = c.y / ${fl(COL.tall)};
+  // Girth: a point at the tip, a stem at the foot (narrow enough to stay behind
+  // the dome), and between them as fat as the bass makes it — at the foot at
+  // once and at the tip late, so that a kick rolls up it. A build winds it
+  // thin; the drop lets it out (squared: what moves swells into the drop,
+  // what only shines may flare at once).
+  float girth = pow(min(d / 0.92, 1.0), 0.72) * (0.90 + 0.36 * mix(uAudio.x, E_ROLL, up)) * (1.0 - 0.14 * E_WIND + 0.30 * sq(E_BURST));
+  float r = 0.140 * mix(0.50, 1.0, ss(0.0, 0.75, c.y)) * girth;        // a ribbon's radius
+  float rho = 0.185 * mix(0.25, 1.0, ss(0.08, 1.0, c.y)) * girth;      // how far its centre swings off the axis
+  c.x -= E_SYM * 0.045 * sin(uTime * 0.83 + up * 3.2) * up * up * (0.45 + uAudio.y);   // it sways, as far as symmetry lets it
+  if (abs(c.x) > rho + r * 1.8 + 0.22) return;
+  float lobe = COL_LOBE / (1.0 + 0.45 * E_WIND);                       // a build twists it tighter
+  float th = PI * (d / lobe + uTime * COL_RATE);
+  float sn = sin(th), cs = cos(th);
+  float cosl = inversesqrt(1.0 + sq(rho * (PI / lobe) * cs));          // how far the ribbon runs aslant here
+  float rh = max(r / cosl, 1e-5);                                      // …so its half-width across
+  // colour drifts along the column; the tubes of a ribbon read the same from either edge
+  float g = d * 1.15 + uTime * COL_RATE * 0.25;
+  float gi = floor(g), gf = ss(0.25, 0.75, g - gi);
+  // ribbon A and its twin B; then which is in front, which behind
+  float dA = c.x - rho * sn, dB = c.x + rho * sn;
+  float uA = clamp(dA / rh, -1.0, 1.0), uB = clamp(dB / rh, -1.0, 1.0);
+  float sdA = (abs(dA) - rh) * cosl, sdB = (abs(dB) - rh) * cosl;
+  float zc = rho * cs * E_SYM;                                         // A's depth; B's is the opposite
+  float hA = zc + r * sqrt(1.0 - uA * uA), hB = -zc + r * sqrt(1.0 - uB * uB);
+  bool aF = zc >= 0.0;
+  float sdF = aF ? sdA : sdB, sdK = aF ? sdB : sdA;
+  float hF = aF ? hA : hB, hK = aF ? hB : hA;
+  float uF = aF ? uA : uB, uK = aF ? uB : uA;
+  float covK = clamp(0.5 - sdK / gPx, 0.0, 1.0);
+  float covF = clamp(0.5 - sdF / gPx, 0.0, 1.0);
+  // the front ribbon's shadow on the one behind, and a depth test where they run into each other
+  float shadow = 0.45 * clamp(abs(zc) / max(0.5 * r, 1e-4), 0.0, 1.0) * exp(-max(sdF, 0.0) / (r * 0.8 + gPx * 1.5)) * (1.0 - covF);
+  if (covK > 0.0) covF *= clamp(0.5 + (hF - hK) / (2.5 * gPx), 0.0, 1.0);
+  float keep = ss(0.9, 0.35, COL_TUBES * 0.5 * gPx / rh);              // the tubes fade when finer than a pixel
+  for (int i = 0; i < 2; i++) {
+    float cov = i == 0 ? covK : covF;
+    if (cov > 0.0) {
+      float uu = i == 0 ? uK : uF;
+      float st = (uu * 0.5 + 0.5) * COL_TUBES;
+      float m = min(floor(st), COL_TUBES - 1.0);
+      float mm = min(m, COL_TUBES - 1.0 - m);
+      vec3 col = mix(candy(gi + mm * 2.0), candy(gi + 1.0 + mm * 2.0), gf);
+      float bm = sqrt(max(sin(PI * (st - m)), 0.0));
+      col *= (0.56 + 0.44 * sqrt(1.0 - uu * uu)) * (1.0 - 0.40 * (1.0 - bm) * keep);
+      if (i == 0) col *= 1.0 - shadow;
+      gCol = mix(gCol, col, cov);
+      gH = mix(gH, (i == 0 ? hK : hF) - r * 0.10 * (1.0 - bm) * keep, cov);
+      gGl = mix(gGl, 0.92, cov);
+      gA = max(gA, cov);
+      // highs: glints running along the tubes
+      float gl = pow(0.5 + 0.5 * sin(th * 2.0 + m * 2.4 - uTime * 2.0), 16.0) * bm;
+      gEo = gEo * (1.0 - cov) + (col * 0.10 + vec3(1.0, 0.95, 0.85) * gl * (0.08 + 0.9 * uAudio.z) * keep) * cov * E_COL;
+    }
+  }
+  // a breath of light round it
+  gEo += mix(candy(gi + 1.0), GLOW, 0.5) * exp(-max(min(sdA, sdB), 0.0) / 0.05) * (0.16 + 0.30 * E_BURST) * E_COL * min(d / 0.92, 1.0) * (1.0 - max(covK, covF));
+}
+
+// The bead fountain: strings of pearls thrown up from behind the dome, falling
+// past the ears. One launch direction and a spread of speeds, so the arcs nest
+// and never cross, and a point's place in the family is closed-form (tau: its
+// time of flight; vq: the speed that passes through it): any number of arcs
+// costs the same. Painted in the mirrored half-plane, so always symmetric.
+// c: the point (x mirrored), from the source.
+const float FNT_RATE = 2.1;                                            // pearls a second leaving the source
+void beadFountain(vec2 c) {
+  // An upright frame gets a tall plume; a broad one, or two heads side by side,
+  // an umbrella; and a mirror line under it opens the plume out.
+  float lean = mix(${fl(FNT.wide)}, ${fl(FNT.tall)}, upright() * (1.0 - E_FOLD1) * (1.0 - ${fl(FNT.open)} * E_FOLD2));
+  float sn = sin(lean), cs = cos(lean);
+  // pressure: the bass lifts the whole fountain, a build drives it harder, the drop bursts it
+  float P = sqrt(max(E_FNT, 0.0)) * (1.0 - ${fl(FNT.lift)} * (1.0 - E_ROLL)) * (1.0 + ${fl(FNT.wind)} * E_WIND + 0.08 * sq(E_BURST));
+  float D = c.x * cs / sn - c.y;                                       // the drop below the launch line
+  if (D <= 1e-5 || P < 1e-3) return;
+  const float GR = ${fl(FNT.g)}, V0 = ${fl(FNT.v0)}, DV = ${fl(FNT.dv)}, NS = ${fl(FNT.n)};
+  float x2g = c.x * c.x * GR;
+  float k = 2.0 * D * sq(P * sn);
+  if (x2g > k * sq(V0 + (NS - 0.45) * DV) || x2g < k * sq(V0 - 0.55 * DV)) return;
+  float tau = sqrt(2.0 * D / GR);
+  float vq = c.x / (sn * tau);
+  float a = (vq / P - V0) / DV;                                        // …counted in strings
+
+  // Ribbons of syrup between the strings, each of one colour. (Whatever is too
+  // fine to draw, a ribbon's tail or a pearl just leaving the source, backs
+  // away into nothing instead of going out.)
+  float jr = clamp(floor(a), 0.0, NS - 2.0) + 0.5;
+  float vr = (V0 + jr * DV) * P;
+  float wy = vr * cs - GR * tau;
+  float wr = min(0.012 + 0.03 * tau, 0.030) * ss(2.5, 1.7, tau * GR / (vr * cs)) * ss(0.0, 0.3, E_FNT);
+  if (wr > 0.3 * gPx) {
+    float across = abs(vq - vr) * tau * tau * GR * sn / sqrt(sq(vr * sn) + wy * wy);   // from the arc, to first order
+    putFloat(across - wr + 4.0 * gPx * ss(gPx, 0.3 * gPx, wr), wr, 0.12, candy(jr * 2.0 + 0.5), 0.9);
+  }
+
+  // pearls: the nearest one on the nearest string
+  float j = clamp(floor(a + 0.5), 0.0, NS - 1.0);
+  float vj = (V0 + j * DV) * P;
+  float vx = vj * sn, vy = vj * cs;
+  vec2 vel = vec2(vx, vy - GR * tau);
+  float ts = tau + (vq - vj) * tau * (sn * vel.x + cs * vel.y) / dot(vel, vel);   // the string's nearest moment
+  float w = vy - GR * ts;
+  float spd = sqrt(vx * vx + w * w);
+  // How far along the string that is. A pearl keeps its place in the line, and
+  // the line runs out from the source.
+  float sA = 0.5 * (vj * vj * (cs + sn * sn * log((1.0 + cs) / sn)) - w * spd - vx * vx * log(max(w + spd, 1e-6) / vx)) / GR;
+  float rj = 0.030 + 0.007 * j;
+  float pitch = rj * 2.3;
+  float run = uTime * FNT_RATE + j * 0.37;
+  float n = floor(sA / pitch - run);
+  float tc = ts + ((n + 0.5 + run) * pitch - sA) / spd;
+  vec2 pc = vec2(vx * tc, (vy - 0.5 * GR * tc) * tc);
+  float life = tc * GR / vy;                                           // 1 at the top of the arc, 2 back at launch height
+  float room = GR * sn * tc * tc * DV * P / spd;                       // between this string and the next
+  // mass: the bass swells the pearls, those at the source first, so a kick runs out along the strings
+  float rb = min(rj * (0.76 + 0.26 * mix(uAudio.x, E_ROLL, clamp(life * 0.45, 0.0, 1.0)) + 0.14 * sq(E_BURST)), 0.46 * room)
+           * ss(2.7, 2.0, life) * step(0.0, tc);
+  if (rb > 0.25 * gPx) {
+    vec3 bc = candy(n + j * 3.0);
+    float cv = putFloat(length(c - pc) - rb + 4.0 * gPx * ss(gPx, 0.25 * gPx, rb), rb, 0.12, bc, 0.92);
+    // highs: the pearls glint
+    float h = hash11(n * 1.31 + j * 7.7);
+    float tw = pow(0.5 + 0.5 * sin(uTime * (2.0 + 5.0 * h) + h * 40.0), 8.0);
+    gEo += (bc * 0.10 + vec3(1.0, 0.96, 0.88) * tw * (0.05 + 0.9 * uAudio.z + 0.6 * E_BURST)) * cv;
+  }
 }
 
 // ── background ──────────────────────────────────────────────────────────────
@@ -230,6 +410,9 @@ vec3 world(vec2 q) {
   kitReset();
   float bass = uAudio.x, beat = uAudio.w;
 
+  // ── the ribbon column, behind everything ──
+  if (E_COL > 0.002) ribbonColumn(f - vec2(0.0, ${fl(COL.foot)}));
+
   // ── crown: two rows of cones round the dome; their reach is the spectrum ──
   {
     vec2 v = fa - Dc;
@@ -263,6 +446,9 @@ vec3 world(vec2 q) {
       }
     }
   }
+
+  // ── the bead fountain: out from behind the dome and over the crown ──
+  if (E_FNT > 0.002) beadFountain(fa - Dc);
 
   // ── horns: out of the temple pinwheels, up, and in at the tips ──
   if (G_HORN > 0.001) {
@@ -713,11 +899,54 @@ function deal(seed, j, g) {
 // How a morph moves between two faces: the face is held, then glides.
 const HOLD = 0.4;
 
+// ── a life ──────────────────────────────────────────────────────────────────
+// A life is a relay of large things, each an envelope over the life's phase u:
+// [in from, in to, out from, out to, how far]. One of them is always on its way
+// in or out, so no five seconds pass in which nothing large changes. None has
+// begun when the world wakes (the world seen in a portal wears none), all are
+// gone before the mouth opens wide for the dive, and since a world that is held
+// on screen plays its life back and forth, each reads as well backwards.
+// The lives come in five kinds, dealt in turn:
+//
+//   0  the sun       the column climbs out of the crown and the sun comes up behind it; satellites
+//                    leave the body as the column sinks back; a mandala opens on the ground
+//   1  the four      rays; the head parts in two and a mirror line makes four; the fountain plays
+//                    over all of them, its arcs meeting at the fold lines as pointed arches
+//   2  the lake      a mirror line rises under the head and satellites leave it; the fountain
+//                    opens over head and reflection, its arcs closing into rings on the line
+//   3  the towers    the head parts in two and a column climbs out of each crown; two suns come
+//                    up behind them
+//   4  the fountain  the fountain plays over the one head, a tall plume; the sun comes up behind
+//                    it and the mandala opens under it; at its height the column stands up
+//                    through the spray
+//
+// (`away` is when whatever lacks mirror symmetry — the tongue's sway, the
+// tunnel's twist, a sideways glance, which ribbon of the column passes in front
+// — is put away: it has to be gone before a split begins and may only return
+// once the split has closed.)
+const LIVES = [
+  { col: [0.08, 0.22, 0.34, 0.50, 1], sun: [0.16, 0.36, 0.60, 0.74, 1], sat: [0.30, 0.46, 0.62, 0.76, 1], man: [0.40, 0.55, 0.66, 0.78, 0.7] },
+  { sun: [0.06, 0.18, 0.40, 0.56, 0.6], away: [0.10, 0.17, 0.705, 0.78, 1], split: [0.18, 0.32, 0.58, 0.70, 1], refl: [0.24, 0.38, 0.56, 0.68, 1],
+    fnt: [0.30, 0.42, 0.50, 0.62, 1], man: [0.18, 0.32, 0.58, 0.70, 1] },
+  { refl: [0.10, 0.26, 0.58, 0.72, 1], sat: [0.20, 0.34, 0.60, 0.72, 0.8], sun: [0.20, 0.34, 0.40, 0.56, 0.6], fnt: [0.30, 0.44, 0.52, 0.66, 1],
+    man: [0.10, 0.26, 0.58, 0.72, 1] },
+  { away: [0.07, 0.14, 0.705, 0.78, 1], split: [0.14, 0.28, 0.60, 0.72, 1], col: [0.26, 0.40, 0.48, 0.62, 1], sun: [0.36, 0.50, 0.58, 0.70, 0.8],
+    man: [0.14, 0.28, 0.60, 0.72, 1] },
+  { fnt: [0.08, 0.22, 0.58, 0.72, 1], sun: [0.20, 0.38, 0.60, 0.74, 1], man: [0.34, 0.50, 0.64, 0.78, 0.7], col: [0.40, 0.52, 0.56, 0.66, 1] },
+];
+/** How far along one of a life's envelopes (w, or none) the phase u is. */
+const at = (u, w) => (w ? env(u, w[0], w[1], w[2], w[3]) * w[4] : 0);
+
 export default {
   id: 'deity',
   chunk: CHUNK,
   /** Phase of a world's life at which the dive into its portal begins. */
   diveAt: 0.80,
+  /** The sun, the four, the lake, the towers, the fountain (see LIVES). */
+  kinds: LIVES.length,
+  /** The figure's visual centre (between the eyes and the mouth) and its radius about it, in world units. */
+  anchor: [0, -0.08],
+  reach: 1.0,
 
   /** The face a world wakes with. */
   genome(seed, g) {
@@ -754,35 +983,37 @@ export default {
   },
 
   /**
-   * This frame's envelopes. c: { t, u, kind, piece, bass, kick, gazeX, gazeY, wrath }
-   * — t the animation clock, u the phase of this world's life (0..1), piece how
-   * much of the set-piece may show (1, but 0 when the world is hurried to its dive).
+   * This frame's envelopes. c: { t, u, kind, piece, bass, kick, swell, build,
+   * drop, gazeX, gazeY, wrath } — t the animation clock, u the phase of this
+   * world's life (0..1), kind which of the LIVES it leads, piece how much of
+   * the life's large things may show (1, but 0 when the world is hurried to
+   * its dive).
    */
   events(c, e) {
     const { t, u, bass, kick, piece } = c;
-    const kind = c.kind;
+    const life = LIVES[c.kind] || LIVES[0];
     // a world's life: wake → set-piece → open wide → dive
     const wide = smooth(0.72, 0.84, u);
     const jawDrift = 0.30 + 0.16 * Math.sin(t * 0.37) + 0.10 * Math.sin(t * 0.91 + 1.0);
     e[0] = clamp(jawDrift + 0.30 * bass + 0.22 * kick, 0, 1) * (1 - wide) + wide;               // jaw
     const tongueOut = env(u, 0.06, 0.24, 0.66, 0.76);
     e[1] = tongueOut * (0.62 + 0.30 * Math.sin(t * 0.23 + 2.0) + 0.10 * kick);                  // tongue
-    const fold1 = kind === 1 ? piece * env(u, 0.30, 0.44, 0.58, 0.70) : 0;
-    const fold2 = piece * (kind === 1 ? env(u, 0.36, 0.50, 0.56, 0.68) : (kind === 2 ? env(u, 0.30, 0.46, 0.56, 0.70) : 0));
-    // Everything without mirror symmetry (the tongue's sway, the tunnel's twist, a
-    // sideways glance) has to be gone before a split begins and may only return
-    // once it has closed (also when the set-piece is let go of early: not until the split is gone).
-    const sym = kind === 1 ? 1 - Math.max(env(u, 0.22, 0.29, 0.705, 0.78) * smooth(0, 0.3, piece), smooth(0, 0.03, fold1)) : 1;
+    // A life hurried to its dive lets go in two movements: a split closes first, and only then does what was
+    // put away for it come back (never while the head is parted). `piece` falls as one smooth step; undone to
+    // the even run beneath it, each movement gets a smooth step of its own.
+    const run = 0.5 - Math.sin(Math.asin(1 - 2 * clamp(piece, 0, 1)) / 3);
+    const split = smooth(0.3, 1, run) * at(u, life.split);
+    const sym = 1 - Math.max(at(u, life.away) * smooth(0, 0.3, run), smooth(0, 0.03, split));
     e[2] = Math.sin(t * 0.83) * sym;                                                            // tongue sway
     const blink = 1 - Math.pow(Math.max(0, Math.sin(t * 0.61 + 0.3)), 40);
     e[3] = clamp(0.55 + 0.25 * Math.sin(t * 0.29) + 0.35 * kick, 0.05, 1) * blink;               // eyes
-    const sunUp = piece * (kind === 0 ? env(u, 0.16, 0.36, 0.60, 0.74) : env(u, 0.20, 0.34, 0.40, 0.56) * 0.6);
+    const sunUp = piece * at(u, life.sun);
     e[4] = clamp(0.18 + 0.30 * smooth(0.02, 0.14, u) + 0.9 * sunUp + 0.2 * kick, 0, 1);          // third eye
     e[5] = sunUp * (0.85 + 0.25 * kick);                                                        // radiance
-    e[6] = piece * (kind === 0 ? env(u, 0.30, 0.46, 0.62, 0.76) : (kind === 2 ? env(u, 0.22, 0.34, 0.60, 0.72) * 0.8 : 0));   // satellites
-    e[7] = fold1;
-    e[8] = fold2;
-    e[9] = kind === 0 ? piece * env(u, 0.40, 0.55, 0.66, 0.78) * 0.7 : Math.max(fold1, fold2);   // mandala
+    e[6] = piece * at(u, life.sat);                                                             // satellites
+    e[7] = split;                                                                               // the head parts in two
+    e[8] = piece * at(u, life.refl);                                                            // the mirror line rises
+    e[9] = piece * at(u, life.man);                                                             // mandala
     e[10] = c.gazeX * sym;                                                                      // gaze (a sideways glance is not mirror-symmetric)
     e[11] = c.gazeY;
     e[12] = t * 0.11;                                                                           // ornament creep
@@ -791,19 +1022,53 @@ export default {
     e[15] = mouthCentreY(e[0]) + 0.012;
     e[16] = t * 0.22;                                                                           // swallow
     e[18] = clamp(0.35 + 0.4 * Math.sin(t * 0.19) + 0.5 * kick + 0.4 * (c.wrath - 1), 0, 1);     // anger
+    // the set-pieces, and what of the music they answer
+    e[SP.COL] = piece * at(u, life.col);
+    e[SP.FNT] = piece * at(u, life.fnt);
+    e[SP.ROLL] = c.swell;
+    e[SP.WIND] = c.build;
+    e[SP.BURST] = c.drop;
     return e;
   },
 
-  /** The camera that frames this world given its events: cam = [cx, cy, scale]. */
+  /**
+   * The camera that frames this world given its events: cam = [cx, cy, scale].
+   * At rest the head fills the frame. A set-piece is given the room it needs,
+   * eased in with its own envelope, so the camera has made way before the
+   * thing arrives and is back when it has gone.
+   */
   frame(aspect, e, cam) {
-    const fit = Math.min(0.78, aspect / 0.72);
     const f1 = e[7], f2 = e[8];
     const e2 = f2 * f2 * (3 - 2 * f2);
-    let scale = Math.min(fit, aspect / (0.72 + 0.84 * f1 * 1.12));      // room for two heads
-    scale += (Math.min(scale, 0.40) - scale) * e2;                      // …and for their reflection
+    // The plain framing, as the half-height of the frame. Above ground: a head
+    // fills it, and two heads side by side need its width. With a reflection:
+    // the mirror line in the middle, and head and image above and below.
+    const top = 1 / 0.78, deep = 1 / 0.40, line = 1.04;
+    const wide = 0.72 + 0.84 * f1 * 1.12;
+    const above = Math.max(top, wide / aspect), mirrored = Math.max(above, deep);
+    const plain = 1 / (1 / above + (1 / mirrored - 1 / above) * e2);
+    // What stands over the head. The column's tip at its full height; the
+    // fountain's outermost string at full pressure: how high it rises, and how
+    // far out it comes down again.
+    const wind = e[SP.WIND], tall = upright(aspect);
+    const tip = COL.foot + lerp(COL.wide, COL.tall, tall) * (1 + COL.climb * wind);
+    const lean = lerp(FNT.wide, FNT.tall, tall * (1 - f1) * (1 - FNT.open * f2));
+    const v = (FNT.v0 + (FNT.n - 1) * FNT.dv) * (1 + FNT.wind * wind);
+    const rise = (v * Math.cos(lean)) ** 2 / (2 * FNT.g), reach = v * v * Math.sin(2 * lean) / FNT.g;
+    // head-room for whichever stands the taller (both can be up at once) …
+    const upC = (tip + 0.15 - top) * e[SP.COL], upF = (DOME_Y + rise + 0.12 - top) * e[SP.FNT];
+    const up = Math.sqrt(Math.hypot(upC * upC, upF * upF));
+    // … and elbow-room for the fountain where the frame is narrower than its spread
+    // (over two heads it is left to run out of the frame: a pattern from edge to edge)
+    const side = Math.max(0, reach + 0.10 - 0.72) * (1 - f1) * e[SP.FNT];
+    // Above ground the frame grows upward and keeps its lower edge, so its
+    // centre climbs by half of what is added; about a mirror line it grows the
+    // same both ways.
+    const aboveNow = Math.max(top + 0.5 * up, (wide + side) / aspect), mirroredNow = Math.max(aboveNow, deep + up);
+    const half = plain + (aboveNow - above) * (1 - e2) + (mirroredNow - mirrored) * e2;
     cam[0] = 0;
-    cam[1] = 1.04 * scale * e2;
-    cam[2] = scale;
+    cam[1] = (line * e2 - 0.5 * up * (1 - e2)) / half;
+    cam[2] = 1 / half;
     return cam;
   },
 };

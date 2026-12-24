@@ -211,11 +211,27 @@ export function makeTargets(gl) {
 /**
  * Images a world needs as textures (the Mahākāla mask, say). Nothing here
  * waits: load() returns at once, the decode happens off the main thread, and
- * pump() uploads at most one finished image per frame.
+ * pump() uploads at most one finished image per frame. Until an image is in,
+ * blank() stands in for it: one clear pixel, so that a program which samples
+ * the image can have its first draw at once and never waits on the network.
  */
 export function makeImages(gl) {
   const all = new Map();
-  let gone = false;
+  let gone = false, clear = null;
+
+  /** The stand-in for an image that has not arrived. Leaves TEXTURE_2D unbound. */
+  function blank() {
+    if (clear || gone) return clear;
+    clear = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, clear);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return clear;
+  }
 
   /**
    * opts: { mips = true, wrap = CLAMP_TO_EDGE }. Returns the image's record
@@ -278,10 +294,12 @@ export function makeImages(gl) {
       it.state = 'failed';
     }
     all.clear();
+    if (clear) gl.deleteTexture(clear);
+    clear = null;
   }
 
   return {
-    load, pump, dispose,
+    load, pump, dispose, blank,
     get: (key) => all.get(key) || null,
     ready: (key) => { const it = all.get(key); return !!it && it.state === 'ready'; },
     failed: (key) => { const it = all.get(key); return !it || it.state === 'failed'; },

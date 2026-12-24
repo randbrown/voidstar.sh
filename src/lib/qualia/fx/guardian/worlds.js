@@ -9,9 +9,9 @@
 //   diveAt    phase of its life (0..1) at which the dive into its portal begins
 //   lifeSec   seconds from waking to the dive at pace 1 (default 22)
 //   diveSec   seconds the dive takes at pace 1 (default 5)
-//   weight    how often the journey picks it (default 1)
+//   opens     true: it keeps the door: the journey's first world
 //   single    true: it has one face only, so it never follows itself
-//   textures  [{ uniform, asset }] images it samples; the quale supplies the urls
+//   textures  [{ uniform, asset, mips?, wrap? }] images it samples; the quale supplies the urls
 //   kinds     how many set-pieces it knows (default 3); the journey deals them in turn
 //   genome(seed, g, kind)   fill g (Float32Array(NP)) with its traits → uG[]. g[0] is the
 //                           palette shift (a real number: candy() cross-fades between
@@ -23,8 +23,17 @@
 //                           whatever the function wants to keep between calls.
 //   morphRate genomes per second of the animation clock (default 0.1)
 //   events(c, e)            fill e (Float32Array(NP)) with this frame's envelopes → uE[];
-//                           e[14], e[15] must be the portal's position in the world
+//                           e[14], e[15] must be the portal's position in the world.
+//                           c: { t its animation clock; u the phase of its life (0..1); kind which
+//                           of its set-pieces this life plays; piece how much of that set-piece
+//                           may show (1, falling to 0 while the world is hurried to its dive:
+//                           whatever a set-piece adds, the room its camera makes included, is to
+//                           go with it); bass, mids, highs, kick, swell the music, given mass;
+//                           build, drop its tension and its release; gazeX, gazeY, wrath the performer }
 //   frame(aspect, e, cam)   the camera that frames it: cam = [cx, cy, scale]
+//   anchor    [x, y]: the figure's visual centre in world units (default the origin): what the
+//             post chain centres its mirrors, its echoes and its rings on
+//   reach     the figure's radius about that point, in world units (default 1)
 //
 // The sigil is the odd one out: it is only ever the first world, on screen
 // while the others' shaders build.
@@ -33,5 +42,6 @@ import sigil from './world-sigil.js';
 import deity from './world-deity.js';
 import kirtimukha from './world-kirtimukha.js';
 import eye from './world-eye.js';
+import mahakala from './world-mahakala.js';
 
-export const WORLDS = { sigil, deity, kirtimukha, eye };
+export const WORLDS = { sigil, deity, kirtimukha, eye, mahakala };
