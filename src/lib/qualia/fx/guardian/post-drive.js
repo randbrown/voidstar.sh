@@ -39,7 +39,7 @@ const RING_SPEED = 1.5;        // screen units a second
 const RING_WIDTH = 0.22;
 const RING_LIFE = 1.4;         // seconds a ring lasts
 const HANDOVER = 0.09;         // the oldest of the four bows out within this long of a new kick, so it has gone
-                               // before a fifth can take its place (kicks come no closer than 0.1 s: see ./brain.js)
+                               // before a fifth can take its place (kicks come no closer than 0.14 s: see ./brain.js)
 const TIDE_SEC = 4.6;          // with no music the picture keeps a tide of its own: one slow soft ring this often
 const TIDE_SPEED = 0.5;
 const TIDE_WIDTH = 0.34;

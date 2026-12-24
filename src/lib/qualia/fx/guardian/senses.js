@@ -58,15 +58,15 @@
 // of silence. A beat that is trusted carries the picture whatever its level.
 //
 // Levels (energy, the bands, the spectrum) are taken relative to how loud this
-// source usually is while its beat is going: that average, over the last half
-// minute of beat, is brought to the level the worlds are drawn for. A quiet
-// input and a hot one then give the same picture, while a quiet passage still
-// stands below a loud one: a breakdown moves the average very little, and
-// music without a beat does not move it at all for as long as the grid is
-// trusted, nor for half a minute after (so the beat is not blown up when it
-// comes back). Left without a beat for longer than that, what the beat taught
-// is let go, over another half minute: what plays by then may be another
-// source or another piece, and is taken at the level it comes in at.
+// source usually is while its groove is going (its kicks come, on a beat that
+// is trusted): that average, over the last half minute of groove, is brought to
+// the level the worlds are drawn for. A quiet input and a hot one then give the
+// same picture, while a quiet passage still stands below a loud one: a
+// breakdown does not move the average, nor does anything else without a kick
+// for half a minute (so the groove is not blown up when it comes back). Left
+// without one for longer than that, what it taught is let go, over another half
+// minute: what plays by then may be another source or another piece, and is
+// taken at the level it comes in at.
 //
 //   on        0..1  how much of the picture is music (sound is present, loud enough to be one, and listened to)
 //   energy    0..1  overall level, fast
@@ -74,14 +74,10 @@
 //   kick      bool  one frame: a kick that sends a wave has landed (the newest of `kicks`, below)
 //   kickEnv   0..1  set by a kick, decaying
 //   beatConf  0..1  how far the beat grid may be trusted (0.5 and up: locked): the listening
-//                   brain's own confidence, except that it is not let fall while a strong
-//                   build is on. The brain's fades once the kicks stop, and would drop the
-//                   grid three bars into a breakdown, a beat or two before the drop that
-//                   lands on it. (When a groove simply ends there is no such build, and the
-//                   grid is let go as the brain lets it go.) Below half listening it fades to
-//                   0: a picture that does not listen keeps its own time.
+//                   brain's own confidence, which it keeps through a breakdown. Below half
+//                   listening it fades to 0: a picture that does not listen keeps its own time.
 //   period, beatCount, bar, barPhase   the listening brain's beat grid, untouched
-//   build     0..1  tension: the kick is gone while the highs climb
+//   build     0..1  tension: the kick is gone, the more so while the highs climb
 //   drop      bool  one frame: the kick is back (at reactivity 0: the idle clock's own soft one)
 //   dropEnv   0..1  set by a drop, decaying
 //   drops, phrases   int   how many of each there have been: drops as above, and phrases of 16 beats,
@@ -98,16 +94,16 @@
 //   kickAmps  Float32Array(4) their strengths as the picture hears them
 
 import { NSPEC } from './kit.js';
-import { makeBrain, BUILD_ON } from './brain.js';
+import { makeBrain } from './brain.js';
 import { ease, num } from './util.js';
 
 const DT_MAX = 2;            // s: the longest step there is (the app's own longest, under a frame cap of 1 fps, is 1.5)
 const CLOCK_MAX = 1e9;       // s: longer than any clock has been running
 const SLIDER_RATE = 12;      // 1/s: how fast the picture follows `reactivity` (as it follows the other sliders)
-const USUAL = 0.32;          // the average energy of a beat at the level the worlds are drawn for
-const USUAL_T = 30;          // s of beat over which "how loud it usually is" is taken…
-const USUAL_T0 = 2;          // …starting, at the first beat, from USUAL as if it had been heard for this long
-const USUAL_KEPT = 30;       // s without a trusted beat for which that is kept as it is (the longest breakdowns), before it is let go
+const USUAL = 0.32;          // the average energy of a groove at the level the worlds are drawn for
+const USUAL_T = 30;          // s of groove over which "how loud it usually is" is taken…
+const USUAL_T0 = 2;          // …starting, at the first kick, from USUAL as if it had been heard for this long
+const USUAL_KEPT = 30;       // s without a groove for which that is kept as it is (the longest breakdowns), before it is let go
 const GAIN_MAX = 3;          // the most a quiet source is brought up: noise is not music
 const WAVE_MIN = 0.2;        // the least strength of a kick that sends a wave
 const LONG_AGO = 30;         // s: a kick this old has left the picture
@@ -150,10 +146,9 @@ export function makeSenses(selects = {}) {
   // written to a variable of makeSenses() itself is allocated anew at each writing.)
   const mem = {
     listen: -1, aim: 0,              // `reactivity` as the picture follows it (-1: not heard of yet), and half-way there
-    usual: USUAL, heardFor: 0,       // how loud the source usually is, and for how many seconds its beat has been heard
-    beatless: 0,                     // seconds since a beat was last trusted (up to USUAL_KEPT)
+    usual: USUAL, heardFor: 0,       // how loud the source usually is, and for how many seconds its groove has been heard
+    away: 0,                         // seconds since that groove was last heard (up to USUAL_KEPT)
     gain: 1,                         // what that makes of its levels
-    trust: 0,                        // the beat grid's, as the picture has it
     time: NaN,                       // the frame's clock, for the ears (NaN: there is none)
     phraseA: 0, phraseB: 0,          // the two brains' own counts of phrases, as they last stood
     conf: 0, headX: 0, headY: 0,     // the performer, as last seen
@@ -181,19 +176,16 @@ export function makeSenses(selects = {}) {
     }
     const listen = mem.listen;
 
-    // the beat grid's trust, as the picture has it: the brain's own, not let fall while a strong build is on
-    if (!(a.build * on > BUILD_ON && a.beatConf < mem.trust)) mem.trust = a.beatConf;
-
-    // how loud the source usually is: learnt while it sounds and its beat is trusted…
-    const heard = dt * on * a.beatConf;
+    // how loud the source usually is: learnt while it sounds and its groove is going…
+    const going = on * a.beatConf * a.groove, heard = dt * going;
     if (heard > 0) {
       mem.heardFor += heard;
       const k = Math.max(1 - Math.exp(-heard / USUAL_T), heard / (mem.heardFor + USUAL_T0));
       mem.usual += (a.energy - mem.usual) * k;
     }
-    // …kept while the ears trust their grid and for a while after, then let go
-    if (a.beatConf * on >= 0.5) mem.beatless = 0;
-    else if (mem.beatless < USUAL_KEPT) mem.beatless += dt;
+    // …kept for a while after, then let go
+    if (going >= 0.5) mem.away = 0;
+    else if (mem.away < USUAL_KEPT) mem.away += dt;
     else {
       const k = ease(dt, 1 / USUAL_T);
       mem.usual += (USUAL - mem.usual) * k;
@@ -210,7 +202,7 @@ export function makeSenses(selects = {}) {
     // up the rest
     let there = (a.level > a.energy ? a.level : a.energy) * g;
     there = there < b.energy ? there / b.energy : 1;
-    if (there < 2 * mem.trust) there = 2 * mem.trust;
+    if (there < 2 * a.beatConf) there = 2 * a.beatConf;
     if (there > 1) there = 1;
     const w = (listen < 1 ? listen : 1) * (1 - on + on * there);
 
@@ -238,7 +230,7 @@ export function makeSenses(selects = {}) {
     if (o.drop) o.drops += 1;
     if (w < 0.5 ? b.phrase > mem.phraseB : a.phrase > mem.phraseA) o.phrases += 1;
     mem.phraseA = a.phrase; mem.phraseB = b.phrase;
-    o.beatConf = w < 0.5 ? mem.trust * 2 * w : mem.trust;
+    o.beatConf = w < 0.5 ? a.beatConf * 2 * w : a.beatConf;
     o.period = a.period; o.beatCount = a.beatCount; o.bar = a.bar; o.barPhase = a.barPhase;
 
     // the kicks that send a wave: the ones in the picture grow older, a new one joins them
