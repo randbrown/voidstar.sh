@@ -813,6 +813,10 @@ qualia.cam.split('right')          // camera beside the visualizer: off | right 
 qualia.cam.dual(true)              // duo sets: 2nd camera in the same frame, pose on
                                    // both (camera 2 → pose.b.*); laptop/desktop only
 qualia.cam.dualLayout('pip')       // side | stack | pip | blend
+qualia.cam.dualPip('tl')           // pip inset corner: br | bl | tr | tl
+qualia.cam.dualRotate(2, 90)       // rotate one camera inside its panel
+qualia.cam.dualSwap(true)          // swap which camera is main / first
+qualia.cam.dualPose(false)         // pose tracking on camera 2 off / on
 qualia.overlay('duoRings', true)   // per-player spectrum ring around each performer
                                    // (a = rig, b = vox); 'duoStrips' frames each camera
 qualia.channel('audio.b.rms')      // per-player audio: audio.a.* (rig) / audio.b.* (vox)

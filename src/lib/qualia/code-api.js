@@ -531,6 +531,10 @@ export function installCodeApi(deps) {
         if (deg === undefined) return +cam === 2 ? st.rot2 : st.rot1;
         return page.setCamDualRotate(cam, deg);
       },
+      /** Swap which camera is the main / first panel: dualSwap(true). */
+      dualSwap: gsBool(() => page.getCamDualState().swap, (on) => page.setCamDualSwap(on)),
+      /** Pose tracking on camera 2 (pose.b.*): dualPose(false) frees its CPU. */
+      dualPose: gsBool(() => page.getCamDualState().pose2, (on) => page.setCamDualPose(on)),
       /** Hardware camera zoom where supported; zoom() reads caps' value. */
       zoom: (v) => {
         if (isPattern(v)) return knobLane(v, (x) => pose.setZoom(+x));
