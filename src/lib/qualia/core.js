@@ -407,6 +407,11 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
   /** Programmatic param set — used by Strudel live-coding hook. */
   function setParam(fxId, paramId, value) {
     if (!activeMod || activeMod.id !== fxId || !activePanel) return false;
+    // A pattern (or a live coder) writes the option "6" as the number 6.
+    if (typeof value === 'number') {
+      const opts = activeMod.params?.find((p) => p.id === paramId)?.options;
+      if (opts && !opts.includes(value) && opts.includes(String(value))) value = String(value);
+    }
     activePanel.setValue(paramId, value);
     baseParams[paramId] = value;
     field.params[paramId] = value;

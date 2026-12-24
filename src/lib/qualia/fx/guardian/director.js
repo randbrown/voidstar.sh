@@ -10,7 +10,7 @@
 
 import { NP, ZOOM } from './kit.js';
 import { BUILD_ON } from './brain.js';
-import { clamp, smooth, ease, rng } from './util.js';
+import { clamp, smooth, ease, rng, turn } from './util.js';
 import { LOOKS, LOOK_SIZE, ECHO, BLOOM, CHASE, lookRow, dealLook, easeLook, makeMaterial, stepMaterial } from './material.js';
 
 /** Eight colours each: 0 warm lead · 1 hot · 2 deep · 3 body · 4 cool · 5 fresh · 6 bright · 7 pearl. */
@@ -26,10 +26,12 @@ export const PALETTE_IDS = Object.keys(PALETTES);
 
 // t0: where the world's own clock began (see deal); mu: how far it has morphed from the face it woke with;
 // mem: the world's own scratch for that; lookId, look: what it is made of, and that look's row as eased
-// (lookMid: the ease's own scratch; see ./material.js); chase: how far the kicks have stepped its palette on
+// (lookMid: the ease's own scratch; see ./material.js); chase: how far the kicks have stepped its palette on;
+// ownPal, ownLook: the colours and the look the journey dealt it, for when the performer asks for none
 const makeWorld = () => ({
   type: '', desc: null, seed: 0, kind: 0, t0: 0, mu: 0, mem: {}, palId: 'candy', G: new Float32Array(NP), pal: new Float32Array(24),
   lookId: 'plain', look: new Float32Array(LOOK_SIZE), lookMid: new Float32Array(LOOK_SIZE), chase: 0,
+  ownPal: 'candy', ownLook: 'candy',
 });
 
 const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
@@ -66,7 +68,7 @@ export function makeDirector(types, memory) {
     hold: 0,                   // seconds spent waiting at the brink for the next world's shader
     wait: 0,                   // …and for the music: the bar line
     held: 0,                   // …or the drop that a build is holding the world open for
-    lean: 0,                   // …while it leans over the brink: how far, in u
+    lean: 0, leaning: 0,       // …while it leans over the brink: how far, in u (and the first of the two followers that give it mass)
     diveRate: 0,               // how fast u runs through this dive
     build: 0, drop: 0,         // the music's tension and its release, for whoever wants to answer them
     kick: 0,                   // the kick's envelope with a few milliseconds of attack: a hit lands as a push, not a one-frame step
@@ -133,26 +135,16 @@ export function makeDirector(types, memory) {
     // turned by one, every world still in it once.
     return pool[order[pool[order[pos]] === prevType ? (pos + 1) % n : pos]];
   }
-  // Which set-piece a world plays, from how many worlds of its own type came
-  // before it on this journey: every one of its kinds once per round, in a
-  // seeded order, and never the same one twice running.
-  const perm = new Int8Array(16);
-  function shuffled(round, n) {
-    const r = rng(memory.seed * 53 + round * 7 + 1);
-    for (let i = 0; i < n; i++) perm[i] = i;
-    for (let i = n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); const t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
-  }
+  // Which set-piece a world plays, from how many worlds of its own type came before it on this journey.
   function kindFor(nth, kinds) {
     const n = Math.max(1, Math.min(16, kinds | 0));
     if (n === 1 || nth < 0) return 0;
-    if (n === 2) return (nth + memory.seed) % 2;
-    const round = Math.floor(nth / n), pos = nth - round * n;
-    let prevLast = -1;
-    if (round > 0) { shuffled(round - 1, n); prevLast = perm[n - 1]; }
-    shuffled(round, n);
-    // (with three or more kinds, swapping a round's first two never moves its last)
-    if (perm[0] === prevLast) { const t = perm[0]; perm[0] = perm[1]; perm[1] = t; }
-    return perm[pos];
+    return n === 2 ? (nth + memory.seed) % 2 : turn(memory.seed * 53, nth, n);
+  }
+  // Which palette the index-th world wears. (The sigil takes the one furthest from the first world's turn.)
+  function coloursFor(index) {
+    const n = PALETTE_IDS.length;
+    return PALETTE_IDS[turn(memory.seed * 97 + 40009, index < 0 ? n - 1 : index, n)];
   }
   function deal(world, index, inp, prevType, forced) {
     const type = index < 0 ? 'sigil' : forced || typeFor(index, inp, prevType);
@@ -167,8 +159,10 @@ export function makeDirector(types, memory) {
     world.t0 = S.t - rng(world.seed * 17 + 3)() * 64;
     if (world.desc.morph) world.desc.morph(world.seed, world.kind, 0, world.G, world.mem);
     else world.desc.genome(world.seed, world.G, world.kind);
+    world.ownPal = coloursFor(index);
     repaint(world, inp);
     world.pal.set(PALETTES[world.palId]);
+    world.ownLook = index < 0 || world.desc.bare ? 'plain' : dealLook(memory.seed, index);
     relook(world, inp);
     world.look.set(lookRow(world.lookId));
     world.lookMid.set(world.look);
@@ -179,18 +173,11 @@ export function makeDirector(types, memory) {
     const target = PALETTES[world.palId];
     for (let i = 0; i < 24; i++) world.pal[i] += (target[i] - world.pal[i]) * k;
   }
-  // A world's colours: the palette the performer chose, or (on "drift") its own, drawn from its seed.
-  function repaint(world, inp) {
-    world.palId = own(PALETTES, inp.palette) ? inp.palette
-      : PALETTE_IDS[Math.floor(rng(world.seed * 31 + 7)() * PALETTE_IDS.length) % PALETTE_IDS.length];
-  }
-  // What a world is made of: the look the performer chose, or (on "drift") its own, drawn from its seed, the
-  // first world of a journey always candy. A world drawn without the kit has nothing to wear a look with.
-  function relook(world, inp) {
-    world.lookId = world.desc.bare ? 'plain'
-      : own(LOOKS, inp.look) ? inp.look
-      : dealLook(world.seed, world.seed === memory.seed * 1000);
-  }
+  // A world's colours: the palette the performer chose, or (on "drift") the one the journey dealt it.
+  function repaint(world, inp) { world.palId = own(PALETTES, inp.palette) ? inp.palette : world.ownPal; }
+  // What a world is made of: the look the performer chose, or (on "drift") the one the journey dealt it.
+  // A world drawn without the kit has nothing to wear a look with.
+  function relook(world, inp) { world.lookId = !world.desc.bare && own(LOOKS, inp.look) ? inp.look : world.ownLook; }
   // …eased toward it, and its palette stepped on by as much of each kick as its look chases
   function wear(world, dt) {
     easeLook(world.look, world.lookMid, lookRow(world.lookId), dt);
@@ -216,7 +203,7 @@ export function makeDirector(types, memory) {
     deal(cur, -1, inp, '');
     deal(nxt, memory.index, inp, '');
     deal(nx2, memory.index + 1, inp, nxt.type);
-    S.u = 0; S.w = 0; S.hurry = false; S.grip = 1; S.piece = 1; S.hold = 0; S.wait = 0; S.held = 0; S.lean = 0; S.dir = 1; S.vel = 1; S.diving = false;
+    S.u = 0; S.w = 0; S.hurry = false; S.grip = 1; S.piece = 1; S.hold = 0; S.wait = 0; S.held = 0; S.lean = S.leaning = 0; S.dir = 1; S.vel = 1; S.diving = false;
     lastMode = inp.mode; lastPalette = inp.palette; lastLook = inp.look;
     started = true;
   }
@@ -255,8 +242,9 @@ export function makeDirector(types, memory) {
     // The performer changed what kind of world they want, its colours, or what
     // it is made of: colours and looks ease; the kind of world arrives by diving into it.
     if (inp.mode !== lastMode) { lastMode = inp.mode; redeal = true; }
-    if (redeal && !S.diving) {
-      // (a dive under way finishes first: what is in the window stays what it is)
+    if (redeal && !S.diving && S.lean < 0.2 * LEAN * (1 - cur.desc.diveAt)) {
+      // (a dive under way finishes first: what is in the window stays what it is; and a camera leaning
+      // over the brink straightens up first, all but: where it stands depends on the world it leans to)
       redeal = false;
       if (rewind) toTheStart();
       deal(nxt, memory.index, inp, cur.type);
@@ -355,7 +343,7 @@ export function makeDirector(types, memory) {
           if (go) {
             S.diving = true;
             S.wait = 0; S.held = 0;
-            S.u += S.lean; S.lean = 0;                       // (it falls from where it leant)
+            S.u += S.lean; S.lean = S.leaning = 0;           // (it falls from where it leant)
             // how long the fall takes: as asked, but landing on a bar line
             let dur = (d.diveSec || 5) / Math.sqrt(pace);
             if (locked) {
@@ -382,7 +370,9 @@ export function makeDirector(types, memory) {
         }
       }
       // held open by a build, it leans over the brink: the camera is drawn toward the portal as the tension climbs
-      S.lean += ((S.held > 0 && winding ? LEAN * (1 - diveAt) * smooth(BUILD_ON, 1, S.build) : 0) - S.lean) * ease(dt, 2);
+      const kl = ease(dt, 4);
+      S.leaning += ((S.held > 0 && winding && !redeal ? LEAN * (1 - diveAt) * smooth(BUILD_ON, 1, S.build) : 0) - S.leaning) * kl;
+      S.lean += (S.leaning - S.lean) * kl;
     } else {
       // The music may shift under a dive (a stall; the bars falling into place on the first drop): it lands on
       // the bar line nearest to where it was going to all the same.
@@ -402,7 +392,7 @@ export function makeDirector(types, memory) {
       memory.index += 1;
       visits[cur.type] += 1;
       deal(nx2, memory.index + 1, inp, nxt.type);
-      S.u = 0; S.hurry = false; S.hold = 0; S.wait = 0; S.held = 0; S.lean = 0; S.dir = 1; S.diving = false;
+      S.u = 0; S.hurry = false; S.hold = 0; S.wait = 0; S.held = 0; S.lean = S.leaning = 0; S.dir = 1; S.diving = false;
       S.switched = true;
     }
 

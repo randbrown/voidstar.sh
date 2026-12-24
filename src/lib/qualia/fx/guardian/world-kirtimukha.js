@@ -443,7 +443,7 @@ vec3 world(vec2 q) {
         vec2 s1 = polarRep(v, n, KE_SPIN * 0.6 * TAU / n, i1);
         vec2 s2 = polarRep(v, n, (KE_SPIN * 0.6 + 0.5) * TAU / n, i2);
         float hgt = clamp(min(1.55 - 1.30 * s1.y / (R * cs), 1.95 - 1.80 * s2.y / (R * cs)), 0.0, 1.0);
-        float tw = pow(0.5 + 0.5 * cos(i1 * 2.4 + i2 * 1.3 + tm * 1.9), 10.0) * (0.25 + 1.3 * highs);
+        float tw = glint(cos(i1 * 2.4 + i2 * 1.3 + tm * 1.9), 10.0) * (0.25 + 1.3 * highs);
         gCol = mix(gCol, jc * (0.50 + 0.40 * hgt), cv);
         gB = mix(gB, 0.44 + R * 0.60 * hgt, cv);
         gH = mix(gH, gB, cv);

@@ -239,7 +239,7 @@ export default {
     };
     const audio4 = new Float32Array(4);
     const spec = new Float32Array(senses.o.spec.length);   // the spectrum as the shaders get it: with a little mass
-    let reseed = false, diveSeen = null, frames = 0;
+    let reseed = false, diveSeen = null, frames = 0, blank = true;
     // What the picture follows, each eased toward where it is wanted: so neither a
     // modulator's edge (a kick on `glow`) nor a jump from code or a controller ever
     // lands as a step. (In one object: a number written to a variable of create()
@@ -374,12 +374,13 @@ export default {
           const e = builder.get(k);
           if (e) b[k] = e.state === 'ready' ? Math.round(e.ms) + (e.warm === 2 ? '+' + Math.round(e.warmMs) : '') : e.state;
         }
-        return { buildMs: b, parallel: builder.parallel, hdr: targets.isHdr(), res: [rw, rh], world: S.cur.type, next: S.nxt.type, index: memory.index, u: +S.u.toFixed(3), w: +S.w.toFixed(3), x: [+(S.win[2] * rh * 0.5).toFixed(1), senses.hear.kick ? 1 : 0, +senses.o.kickEnv.toFixed(2), +senses.o.on.toFixed(2), S.drawInner ? 1 : 0],
+        return { buildMs: b, parallel: builder.parallel, hdr: targets.isHdr(), res: [rw, rh], world: S.cur.type, look: S.cur.lookId, next: S.nxt.type, index: memory.index, u: +S.u.toFixed(3), w: +S.w.toFixed(3), x: [+(S.win[2] * rh * 0.5).toFixed(1), senses.hear.kick ? 1 : 0, +senses.o.kickEnv.toFixed(2), +senses.o.on.toFixed(2), S.drawInner ? 1 : 0],
           ears: { bpm: +senses.hear.bpm.toFixed(1), lock: +senses.o.beatConf.toFixed(2), build: +senses.o.build.toFixed(2), drops: senses.hear.dropCount, listen: +senses.listen.toFixed(2), gain: +senses.gain.toFixed(2) } };
       },
 
       resize(w, h /*, dpr */) {
         W = Math.max(1, w | 0); H = Math.max(1, h | 0);
+        blank = true;                 // (giving a canvas its size empties it)
         if (disposed || gl.isContextLost()) return;
         sizeTargets();
       },
@@ -505,8 +506,9 @@ export default {
       render() {
         if (disposed || gl.isContextLost() || !W || !H) return;
         // Where a build holds the driver up, frames drawn now would only queue
-        // behind it: leave the last one standing.
-        if (frames > 0 && builder.stalling()) { builder.pump(); return; }
+        // behind it: leave the last one standing, if there is one.
+        if (!blank && builder.stalling()) { builder.pump(); return; }
+        blank = false;
 
         // The context is shared with whichever webgl2 fx ran before: set what we depend on.
         gl.disable(gl.SCISSOR_TEST);

@@ -60,7 +60,7 @@ export const LOOKS = {
   // molten nacre: the ornaments pastel mother-of-pearl under a drifting film of
   // overtones and a wet highlight, the skin still dark; warm light through lips
   // and tongue; the most sparkle
-  pearl: { flow: 0.25, chase: 0, iri: 0.8, pearl: 0.85, wave: 0.7, spark: 1, depth: 0.6, rim: 0.45, sss: 0.5, emis: 0.6, neon: 0, echo: 0, bloom: 0.85 },
+  pearl: { flow: 0.25, chase: 0, iri: 0.8, pearl: 0.85, wave: 0.7, spark: 1, depth: 0.6, rim: 0.45, sss: 0.5, emis: 0.6, neon: 0, echo: 0, bloom: 0.75 },
 };
 /** The looks a performer can ask for by name, in the order they are offered. */
 export const LOOK_IDS = ['candy', 'neon', 'pearl', 'plain'];
@@ -76,15 +76,22 @@ for (const id in LOOKS) {
 /** A look's row: LOOK_SIZE numbers, shared and read-only. */
 export const lookRow = (id) => ROWS[id] || ROWS.plain;
 
+// The looks a journey deals come in rounds of seven: candy three times, neon and
+// pearl twice each, never the same one twice running. A round opens with candy and
+// closes with something else, so that rounds may follow each other in any order.
+const ROUNDS = [];
+(function lay(round, left) {
+  if (round.length === 7) { if (round[6] !== 'candy') ROUNDS.push(round); return; }
+  for (const id in left) if (left[id] && id !== round[round.length - 1]) lay([...round, id], { ...left, [id]: left[id] - 1 });
+})(['candy'], { candy: 2, neon: 2, pearl: 2 });
 /**
- * The look a world wears when it is left to the journey: its own, drawn from
- * its seed. Candy, neon and pearl come at about 3 : 2 : 2, and the first world
- * of a journey is always candy.
+ * The look the index-th world of a journey wears when it is left to the journey:
+ * always other stuff than the world before it, so whatever stands in a portal's
+ * window is never made of what stands round it. The first is always candy.
  */
-export function dealLook(seed, first) {
-  if (first) return 'candy';
-  const r = rng(seed * 37 + 11)() * 7;
-  return r < 3 ? 'candy' : r < 5 ? 'neon' : 'pearl';
+export function dealLook(seed, index) {
+  const pos = index % 7;
+  return ROUNDS[Math.floor(rng(seed * 37 + ((index - pos) / 7) * 11 + 5)() * ROUNDS.length)][pos];
 }
 
 /**

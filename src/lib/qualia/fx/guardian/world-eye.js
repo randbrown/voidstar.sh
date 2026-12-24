@@ -139,6 +139,7 @@ void yPupil(float r, float an, float inset, float cc) {
   float lr = log(r);
   float farK = 1.0 - clamp((lr - log(disc)) / (log(0.30) - log(disc)), 0.0, 1.0);    // 1 at the far end
   float deep = ss(0.12, 0.75, farK);                         // alight with depth
+  float woken = max(deep, 0.80 * ss(120.0, 380.0, onScreen(0.30)));      // ...and its beads wake as we fall in: a pupil is dark from outside only
   vec3 swirl = mix(uPal[2], uPal[1], 0.5 + 0.5 * sin(TAU * (an * 2.0 + lr * 0.40) - uTime * 0.3));
   vec3 wall = mix(vec3(0.016, 0.010, 0.040), swirl * 0.55, 0.04 + 0.58 * deep);
   wall *= 0.35 + 0.65 * ss(0.0, 0.06, inset);
@@ -158,7 +159,7 @@ void yPupil(float r, float an, float inset, float cc) {
     // of the window; too small to draw it is dim, then gone: the last of the tunnel is dark round its star
     float rc = r * exp((0.5 - fract(fl)) * LS);                           // where this bead's centre is
     float rb = 0.40 * LS * r * ss(0.3, 1.6, (Rp - rc) / (0.40 * LS * rc)) * ss(1.05, 1.6, rc / disc);
-    float big = deep * ss(1.2, 4.0, rb / gPx);
+    float big = woken * ss(1.2, 4.0, rb / gPx);
     vec3 bc = candy(ring, 0.0) * mix(0.07, 1.05, big);
     float cb = tagBead(big * putOrn(ySmall(length(l) - rb, rb), max(rb, 1e-5), bc, 0.30 + 0.60 * big), ring * 7.3 + floor(ta), rb);
     if (cb * L_EMIS > 0.0) gEm += bc * cb * (L_EMIS * 0.55 * farK * ss(16.0, 5.0, onScreen(rb)));     // (the beads nearest the light take it up, while they are small)
@@ -168,7 +169,7 @@ void yPupil(float r, float an, float inset, float cc) {
     l = vec2(fract(ta) - 0.5, fract(fl + 0.5) - 0.5) * LS * r;
     rc = r * exp((0.5 - fract(fl + 0.5)) * LS);
     rb = 0.17 * LS * r * ss(0.3, 1.6, (Rp - rc) / (0.17 * LS * rc)) * ss(1.05, 1.6, rc / disc);
-    big = deep * ss(1.2, 4.0, rb / gPx);
+    big = woken * ss(1.2, 4.0, rb / gPx);
     tagBead(big * putOrn(ySmall(length(l) - rb, rb), max(rb, 1e-5), yPal(7.0, 0.0) * mix(0.08, 0.90, big), 0.30 + 0.60 * big), ring * 5.1 + floor(ta) + 300.0, rb);
   }
   // the light at the far end (the next world, once it is big enough to draw)
@@ -376,7 +377,7 @@ vec3 world(vec2 q) {
           lamp(cb, bc, db / max(rb, 1e-4), rb, lit * yLamps(id, G_PEARLN, -1.0));
           if (db < rb * 2.4) {                                      // highs: a few of the pearls catch the light
             float hh = hash11(id + G_SEED);
-            gEm += vec3(1.0, 0.97, 0.90) * (E_GLINT * 0.8 + E_SUN) * pow(0.5 + 0.5 * sin(tm * (3.0 + 5.0 * hh) + hh * 40.0), 6.0) * ss(rb * 2.4, 0.0, db);
+            gEm += vec3(1.0, 0.97, 0.90) * (E_GLINT * 0.8 + E_SUN) * glint(sin(tm * (3.0 + 5.0 * hh) + hh * 40.0), 6.0) * ss(rb * 2.4, 0.0, db);
           }
           // the pupil's lip
           float lw = 0.060 * Wd;

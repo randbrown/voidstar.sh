@@ -71,6 +71,7 @@
 //   on        0..1  how much of the picture is music (sound is present, loud enough to be one, and listened to)
 //   energy    0..1  overall level, fast
 //   bass mids highs 0..1
+//   kick      bool  one frame: a kick that sends a wave has landed (the newest of `kicks`, below)
 //   kickEnv   0..1  set by a kick, decaying
 //   beatConf  0..1  how far the beat grid may be trusted (0.5 and up: locked): the listening
 //                   brain's own confidence, except that it is not let fall while a strong
@@ -138,7 +139,7 @@ export function makeSenses(selects = {}) {
   const numbers = new Set();         // params this file was not told of that were numbers when they first came
 
   const o = {
-    on: 0, energy: 0, bass: 0, mids: 0, highs: 0, kickEnv: 0,
+    on: 0, energy: 0, bass: 0, mids: 0, highs: 0, kick: false, kickEnv: 0,
     beatConf: 0, period: a.period, beatCount: 0, bar: 0, barPhase: 0,
     build: 0, drop: false, dropEnv: 0, drops: 0, phrases: 0, calm: 1,
     spec: new Float32Array(NSPEC), kicks: new Float32Array(4).fill(LONG_AGO), kickAmps: new Float32Array(4),
@@ -243,7 +244,8 @@ export function makeSenses(selects = {}) {
     // the kicks that send a wave: the ones in the picture grow older, a new one joins them
     for (let i = 0; i < 4; i++) { const age = o.kicks[i] + dt; o.kicks[i] = age < LONG_AGO ? age : LONG_AGO; }
     const src = w < 0.5 ? b : a;
-    if (src.kick && src.kickAmp >= WAVE_MIN) {
+    o.kick = src.kick && src.kickAmp >= WAVE_MIN;
+    if (o.kick) {
       for (let i = 3; i > 0; i--) { o.kicks[i] = o.kicks[i - 1]; o.kickAmps[i] = o.kickAmps[i - 1]; }
       o.kicks[0] = src.kicks[0];
       o.kickAmps[0] = src.kickAmp * (w < 0.5 ? 1 - w : w);

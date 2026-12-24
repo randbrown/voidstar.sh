@@ -25,8 +25,13 @@ const journey = ids.filter((id) => id !== 'sigil');
 const REG = { ...WORLDS, twin: { ...WORLDS[journey[0]], id: 'twin' } };
 const regJourney = Object.keys(REG).filter((id) => id !== 'sigil');
 
-// A quiet, steady audio frame for the director's inputs.
-const brainOut = (over = {}) => ({ bass: 0.3, mids: 0.3, highs: 0.2, energy: 0.4, level: 0.4, kickEnv: 0, on: 1, idle: 0, ...over });
+// A quiet, steady audio frame for the director's inputs: a stand-in for what the
+// senses hand on, with nothing in it that they do not have.
+const EARS = makeSenses().o;
+const brainOut = (over = {}) => {
+  for (const k in over) assert.ok(k in EARS, `the stand-in for the ears has a ${k}, and the ears have none`);
+  return { ...EARS, bass: 0.3, mids: 0.3, highs: 0.2, energy: 0.4, on: 1, calm: 0, ...over };
+};
 const inputs = (over = {}) => ({
   aspect: 16 / 9, height: 720, pace: 1, auto: true, mode: 'journey', palette: 'drift',
   o: brainOut(), gazeX: 0, gazeY: 0, wrath: 1, ready: () => true, usable: () => true, ...over,
@@ -63,6 +68,8 @@ const inputs = (over = {}) => ({
         for (const name of ['mandala', 'uGround', 'uWave', 'uWaveAt', 'MANDALA']) assert.ok(!new RegExp(`\\b${name}\\b`).test(w.chunk.replace(/\/\/[^\n]*/g, '')), `${id}: leaves the name ${name} to the kit`);
       }
     }
+    // a sine may pass 1 by a hair on some GPUs, and a power of less than nothing is no number: glint() minds that
+    assert.ok(!/pow\(\s*0\.5\s*[+-]\s*0\.5\s*\*/.test(w.chunk), `${id}: a wave is sharpened by glint(), not by a bare pow()`);
     // a shader is ASCII; a stray curly quote or dash in a comment breaks some compilers
     assert.ok(!/[^\x09\x0a\x0d\x20-\x7e]/.test(w.chunk.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')), `${id}: GLSL outside comments is ASCII`);
     for (const x of w.textures || []) assert.ok(x.uniform && x.asset, `${id}: a texture names its uniform and its asset`);
@@ -1146,7 +1153,7 @@ function gridRun(bpm, seconds, dt, shape, onStep, over = {}) {
     o.bar = Math.floor(beats / 4);
     o.barPhase = beats / 4 - o.bar;
     o.drop = false;
-    if (shape) shape(t, o);
+    if (shape) shape(t, o, inp, d.S);
     const wasDiving = d.S.diving, wasType = d.S.cur.type;
     const S = d.step(dt, inp);
     onStep(S, t, bar, wasDiving, wasType, o);
@@ -1212,6 +1219,39 @@ for (const bpm of [92, 126, 150, 174]) {
   }
   assert.ok(met / asked > 0.9, `a drop after four bars of build finds the world at the brink (${met} of ${asked})`);
   assert.ok(leant > 0.2 && leant < 0.5, `as the tension climbs the camera is drawn in, by a third or so (${((Math.exp(leant) - 1) * 100).toFixed(0)}%)`);
+}
+{
+  // another kind of world asked for while the camera leans over the brink: it straightens up, the world ahead is
+  // dealt again, and that one is dived into; and the camera glides through all of it, on any screen
+  let changed = 0;
+  for (const aspect of [9 / 16, 16 / 9]) {
+    for (const from of journey) {
+      for (const to of journey) {
+        if (from === to) continue;
+        let at = -1, dealt = -1, arrived = false, prev = null, was = 0, lean = 0;
+        gridRun(126, 60, 1 / 60, (t, o, inp, S) => {
+          o.build = t > 8 && !arrived ? Math.min(1, (t - 8) / 6) : 0;
+          if (at < 0 && S.cur.type === from && !S.diving && S.held > 5) { at = t; lean = S.lean; inp.mode = to; }
+        }, (S, t, _, wasDiving) => {
+          const cam = [Math.log(S.camOut[2]), S.camOut[0], S.camOut[1]], went = prev ? cam[0] - prev[0] : 0;
+          if (prev && !S.diving && !wasDiving && at > 0) {
+            // (no faster than a dive, and never at once: what tells a glide from a hop is how fast its speed may change)
+            assert.ok(Math.abs(went) < 0.025 && Math.abs(went - was) < 0.006, `${from} → ${to}, aspect ${aspect.toFixed(2)}: the camera glides (${(100 * was).toFixed(2)}%, then ${(100 * went).toFixed(2)}% of zoom in one frame, ${(t - at).toFixed(2)} s after)`);
+            assert.ok(Math.hypot(cam[1] - prev[1], cam[2] - prev[2]) < 0.012, `${from} → ${to}, aspect ${aspect.toFixed(2)}: …and does not hop (${Math.hypot(cam[1] - prev[1], cam[2] - prev[2]).toFixed(4)})`);
+          }
+          was = went;
+          if (at > 0 && dealt < 0 && S.nxt.type === to) dealt = t - at;
+          if (at > 0 && S.cur.type === to) arrived = true;
+          prev = S.switched ? null : cam;                     // (a new world is seen at its own scale)
+        }, { aspect, mode: from });
+        assert.ok(at > 0 && lean > 0.02, `${from}: it leant when it was asked (${lean.toFixed(3)})`);
+        assert.ok(dealt > 0.2 && dealt < 2, `${from} → ${to}: the other is dealt once the camera has straightened up (after ${dealt.toFixed(2)} s)`);
+        assert.ok(arrived, `${from} → ${to}: and dived into`);
+        changed++;
+      }
+    }
+  }
+  assert.ok(changed >= 24, `every kind of world to every other (${changed})`);
 }
 {
   // a dive aims for a bar line, and still lands on one when the bars move under it (a stall, a first drop)
@@ -1492,7 +1532,7 @@ function makeShow(params = {}) {
   const inp = inputs({ o: senses.o, aspect: 9 / 16 });
   function frame(f = field) {
     const s = senses.take(f);
-    inp.pace = s.params.pace; inp.auto = s.params.auto; inp.mode = s.params.mode; inp.palette = s.params.palette;
+    inp.pace = s.params.pace; inp.auto = s.params.auto; inp.mode = s.params.mode; inp.palette = s.params.palette; inp.look = s.params.look;
     inp.wrath = s.params.wrath; inp.gazeX = s.headX; inp.gazeY = s.headY;
     d.step(s.dt, inp);
     return s;
@@ -1534,6 +1574,31 @@ function play(show, music, fps, seconds, each, what = 'playing') {
   }
 }
 
+{
+  // whatever the journey and the quale read of the ears (`o.this`, `o.that`) is there to be read…
+  const code = (name) => readFileSync(new URL(`../src/lib/qualia/fx/${name}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  for (const name of ['guardian.js', 'guardian/director.js']) {
+    const read = new Set([...code(name).matchAll(/(?<![.\w])o\.(\w+)/g)].map((m) => m[1]));
+    assert.ok(read.size >= 4, `${name} listens (${[...read].join()})`);
+    for (const k of read) assert.ok(k in EARS, `${name} reads o.${k}, which the senses do not hand on`);
+  }
+  // …and the kick itself comes through, from the sound in the room to what a world is made of: a palette that
+  // chases the kick goes one step on with every one of them, with music and without
+  for (const kind of ['steady', null]) {
+    const show = makeShow({ look: 'neon', auto: false }), music = kind && makeMusic(kind, 126);
+    let told = 0, went = 0, was = null, chase = 0;
+    play(show, music, 60, 45, (S, t) => {
+      if (was === S.cur && t > 15) {
+        if (show.o.kick) told++;
+        assert.equal(show.o.kick, show.o.kicks[0] < 1 / 60, 'the frame a kick lands on is the one its wave sets off on');
+        went += ((S.cur.chase - chase) % 8 + 8) % 8;
+      }
+      was = S.cur; chase = S.cur.chase;
+    });
+    assert.ok(told > (kind ? 55 : 15), `the picture is told of every kick (${told} in half a minute, ${kind || 'the idle clock'})`);
+    assert.ok(Math.abs(went - told) < 1.01, `…and a palette that chases them takes a step with each (${went.toFixed(2)} steps, ${told} kicks)`);
+  }
+}
 for (const fps of [15, 30, 60, 144]) {
   // every kick is heard once, in the frame it arrives in, at any frame rate; the beat is found within a few of them
   const show = makeShow(), music = makeMusic('steady', 126), h = show.hear, P = music.P;

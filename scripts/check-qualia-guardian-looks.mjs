@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs';
 import { HEAD, KIT } from '../src/lib/qualia/fx/guardian/kit.js';
 import { WORLDS } from '../src/lib/qualia/fx/guardian/worlds.js';
 import { makeDirector } from '../src/lib/qualia/fx/guardian/director.js';
+import { makeSenses } from '../src/lib/qualia/fx/guardian/senses.js';
+import { turn } from '../src/lib/qualia/fx/guardian/util.js';
 import {
   STRENGTHS, NM, NX, ECHO, BLOOM, LOOK_SIZE, CHASE, LOOKS, LOOK_IDS, lookRow, dealLook, easeLook, makeMaterial, stepMaterial,
 } from '../src/lib/qualia/fx/guardian/material.js';
@@ -73,18 +75,44 @@ for (const id of Object.keys(WORLDS)) {
 
 // ── dealing them ──
 {
-  const n = {}, N = 7000;
-  for (let i = 0; i < N; i++) { const id = dealLook(i * 13 + 5, false); n[id] = (n[id] || 0) + 1; assert.equal(dealLook(i * 13 + 5, false), id, 'a deal is a function of its seed'); }
-  assert.deepEqual(Object.keys(n).sort(), ['candy', 'neon', 'pearl'], 'the journey deals the three made looks (plain is only ever asked for)');
-  close(n.candy / N, 3 / 7, 0.03, 'candy comes three times in seven'); close(n.neon / N, 2 / 7, 0.03, 'neon twice'); close(n.pearl / N, 2 / 7, 0.03, 'pearl twice');
-  for (let seed = 0; seed < 50; seed++) assert.equal(dealLook(seed * 1000, true), 'candy', 'a journey opens in candy');
-  // whatever the seed, a journey shows all three before long
-  for (let seed = 1; seed <= 40; seed++) {
-    const seen = new Set();
-    let i = 0;
-    while (seen.size < 3 && i < 40) seen.add(dealLook(seed * 1000 + i++, i === 1));
-    assert.ok(i <= 24, `seed ${seed}: all three looks within ${i} worlds`);
+  const second = {}, opening = new Set();
+  for (let seed = 0; seed < 1000; seed++) {
+    const worlds = Array.from({ length: 70 }, (_, i) => dealLook(seed, i));
+    assert.deepEqual(worlds.map((_, i) => dealLook(seed, 69 - i)).reverse(), worlds, 'a deal is a function of its journey and its place in it');
+    assert.equal(worlds[0], 'candy', 'a journey opens in candy');
+    for (let i = 1; i < 70; i++) assert.notEqual(worlds[i], worlds[i - 1], `seed ${seed}: never the same stuff twice running (worlds ${i - 1} and ${i})`);
+    for (let r = 0; r < 70; r += 7) {
+      const n = { candy: 0, neon: 0, pearl: 0 };
+      for (const id of worlds.slice(r, r + 7)) n[id]++;
+      assert.deepEqual(n, { candy: 3, neon: 2, pearl: 2 }, 'a round of seven: candy three times, neon and pearl twice (and plain only when it is asked for)');
+    }
+    second[worlds[1]] = (second[worlds[1]] || 0) + 1;
+    opening.add(worlds.slice(0, 7).join());
+    const rounds = new Set(Array.from({ length: 10 }, (_, r) => worlds.slice(r * 7, r * 7 + 7).join()));
+    assert.ok(rounds.size >= 4, `seed ${seed}: the rounds of one journey differ too (${rounds.size} orders in ten rounds)`);
   }
+  assert.ok(second.neon > 300 && second.pearl > 300, `after the candy comes neon as often as pearl (${second.neon}, ${second.pearl})`);
+  assert.ok(opening.size >= 8, `journeys open in many orders (${opening.size})`);
+}
+
+// ── taking turns (palettes by the world, set-pieces by the kind of world) ──
+for (let n = 3; n <= 16; n++) {
+  const firsts = new Array(n).fill(0);
+  for (let seed = 0; seed < 400; seed++) {
+    let last = -1;
+    for (let round = 0; round < 6; round++) {
+      const seen = new Set();
+      for (let i = 0; i < n; i++) {
+        const who = turn(seed * 53, round * n + i, n);
+        assert.ok(who !== last, `of ${n}, seed ${seed}: nobody goes twice running (turn ${round * n + i})`);
+        seen.add(last = who);
+        if (!round && !i) firsts[who]++;
+      }
+      assert.ok(seen.size === n && [...seen].every((w) => w >= 0 && w < n), `of ${n}, seed ${seed}: everybody once a round`);
+    }
+    assert.equal(turn(seed * 53, 4, n), [...Array(5).keys()].map((i) => turn(seed * 53, i, n))[4], 'a turn is a function of its seed and its number');
+  }
+  assert.ok(Math.min(...firsts) > 0 && Math.max(...firsts) < 3 * 400 / n, `of ${n}: anybody may be the first (${firsts.join()})`);
 }
 
 // ── easing between them ──
@@ -182,19 +210,26 @@ for (const id of Object.keys(WORLDS)) {
 }
 
 // ── the director: each world wears its own, and what they ask of the post chain glides ──
-const out = (over = {}) => ({ bass: 0.3, mids: 0.3, highs: 0.2, energy: 0.4, level: 0.4, kickEnv: 0, on: 1, idle: 0, kick: false, ...over });
+const EARS = makeSenses().o;
+const out = (over = {}) => {
+  const o = { ...EARS, bass: 0.3, mids: 0.3, highs: 0.2, energy: 0.4, on: 1, calm: 0, ...over };
+  return new Proxy(o, {       // (the ears' stand-in has what the ears have, and nothing else)
+    get(t, k) { assert.ok(typeof k === 'symbol' || k in EARS, `the ears have no ${String(k)}`); return t[k]; },
+    set(t, k, v) { assert.ok(k in EARS, `the ears have no ${String(k)}`); t[k] = v; return true; },
+  });
+};
 const inputs = (over = {}) => ({
   aspect: 16 / 9, height: 720, pace: 1, auto: true, mode: 'journey', palette: 'drift', look: 'drift',
   o: out(), gazeX: 0, gazeY: 0, wrath: 1, ready: () => true, usable: () => true, ...over,
 });
 const wheel = (a, b) => { const d = Math.abs(a - b) % 8; return Math.min(d, 8 - d); };
 {
-  const pairs = new Set(), worn = [];
+  const worn = [];
   for (const seed of [1, 3, 8]) {
     const again = [];
     for (const run of [0, 1]) {
       const D = makeDirector(WORLDS, { seed, index: 0 }), S = D.S, inp = inputs({ pace: 3 }), dt = 1 / 60;
-      let echo = null, bloom = 0, chase = null, was = null, since = 0, worlds = 0;
+      let echo = null, bloom = 0, chase = null, was = null, wore = [], since = 0, worlds = 0;   // (the director reuses its worlds: what one wore is remembered by name)
       const order = [];
       for (let f = 0; f < 60 * 150 && worlds < 14; f++) {
         since += dt;
@@ -210,22 +245,26 @@ const wheel = (a, b) => { const d = Math.abs(a - b) % 8; return Math.min(d, 8 - 
           assert.ok(Math.abs(S.echo - echo) < 0.02 && Math.abs(S.bloom - bloom) < 0.03, `the frame's echo and bloom glide through dives and over the switch (${(S.echo - echo).toFixed(3)}, ${(S.bloom - bloom).toFixed(3)})`);
           if (cur === was || S.switched) assert.ok(wheel(cur.chase, S.switched ? chase[1] : chase[0]) < 0.40, 'a palette that chases the kick walks, and takes its place along through the switch');
         }
-        if (S.switched) { worlds++; order.push(cur.lookId); assert.ok(cur.look.every((v, i) => Math.abs(v - lookRow(cur.lookId)[i]) < 1e-6), 'a world arrives in the look it wore in the window'); }
+        if (S.switched) {
+          assert.ok(cur.lookId !== wore[0] && cur.palId !== wore[1], `each world is of other stuff and other colours than the one before (${wore.join(', ')} → ${cur.lookId}, ${cur.palId})`);
+          assert.ok(cur.look.every((v, i) => Math.abs(v - lookRow(cur.lookId)[i]) < 1e-6), 'a world arrives in the look it wore in the window');
+          worlds++; order.push(cur.lookId + '/' + cur.palId);
+        }
         if (cur.lookId !== 'neon') assert.ok(cur.look[CHASE] < 1e-6 ? cur.chase === (cur === was ? chase[0] : cur.chase) : true, 'where nothing chases, the palette stays where it is');
-        if (S.w > 0.2 && S.w < 0.8) pairs.add(cur.lookId + '>' + nxt.lookId);
-        echo = S.echo; bloom = S.bloom; chase = [cur.chase, nxt.chase]; was = cur;
+        if (S.w > 0.2 && S.w < 0.8) assert.notEqual(cur.lookId, nxt.lookId, 'what stands in the window is made of other stuff than what stands round it');
+        echo = S.echo; bloom = S.bloom; chase = [cur.chase, nxt.chase]; was = cur; wore = [cur.lookId, cur.palId];
         assert.ok(cur.chase >= 0 && cur.chase < 8 && nxt.chase >= 0 && nxt.chase < 8);
         assert.equal(S.mx.length, NX);
       }
       assert.ok(worlds >= 10, `travelled (${worlds} worlds)`);
       again.push(order.join());
-      if (!run) worn.push(...order);
+      if (!run) worn.push(...order.map((x) => x.split('/')[0]));
+      assert.equal(new Set(order.slice(0, 6).map((x) => x.split('/')[1])).size, 6, `six worlds, six palettes (${order.slice(0, 6).join(' ')})`);
     }
     assert.equal(again[0], again[1], `seed ${seed}: the same journey wears the same looks`);
   }
   for (const id of ['candy', 'neon', 'pearl']) assert.ok(worn.includes(id), `${id} is worn on the way (${worn.join()})`);
   assert.ok(!worn.includes('plain'), 'nobody is dealt plain');
-  assert.ok([...pairs].some((p) => { const [a, b] = p.split('>'); return a !== b && a !== 'plain'; }), `a window can wear another look than the world round it (${[...pairs].join(' ')})`);
 }
 // a look the performer asks for: everything eases into it at once, the window included, and drift gives each its own back
 {

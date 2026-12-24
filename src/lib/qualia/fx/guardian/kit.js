@@ -462,9 +462,14 @@ void ripple(float d) {
   vec4 x = d - RING_SPEED * uKick;                         // > 0: the front has not come this far
   vec4 crest = (1.0 - smoothstep(0.0, 0.075, x)) * exp(min(x, 0.0) / 0.22);
   vec4 alive = smoothstep(0.0, 0.05, uKick) * (1.0 - smoothstep(0.5 * RING_LIFE, RING_LIFE, uKick));
+  alive.w *= 1.0 - smoothstep(0.0, 0.09, uKick.x);         // the oldest bows out as a new one comes: the next will take its place
   gWave = min(dot(crest, alive), 1.5) * L_WAVE * ss(800.0, 450.0, onScreen(1.0));
   gTurn = 4.0 * ss(0.05, 0.75, gWave);                     // to the far side of the palette on the crest
 }
+
+// A wave (a sine, a cosine) sharpened to a glint: 0, and for a moment 1. (The base is
+// held to 0 … 1: a GPU's sine may pass 1 by a hair, and a power of less than 0 is no number.)
+float glint(float wave, float sharp) { return pow(clamp(0.5 + 0.5 * wave, 0.0, 1.0), sharp); }
 
 // A bead. id: any number that stays with the bead as it creeps; rb: its radius
 // (nothing twinkles on a bead too small to hold a glint, nor on a large one: a
@@ -653,7 +658,7 @@ vec3 shade(vec3 bg, vec3 skyTop, vec3 skyLow) {
   // rose through gold to green across each pearl and drifts with the film.
   float pearl = L_PEARL * film, iri = L_IRI * film;
   if (pearl > 0.0) {
-    vec3 nacre = mix(vec3(0.99, 0.96, 0.93), tube, 0.36) * (0.36 + 0.56 * peak);
+    vec3 nacre = mix(vec3(0.99, 0.96, 0.93), tube, 0.38) * (0.36 + 0.49 * peak);
     base = mix(base, nacre, pearl);
     sheen = hue(0.93 + 0.50 * fz + 0.30 * own + 0.16 * (n.x - n.y) + X_FILM) * pearl * ss(0.04, 0.60, fz) * (0.35 + 0.65 * dif) * 0.40;
   }

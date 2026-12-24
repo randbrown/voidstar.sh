@@ -215,7 +215,7 @@ void ribbonColumn(vec2 c) {
         gTag = mix(gTag, vec4(0.30 + 0.20 * mm, 0.0, 0.4, 1.0), cov);
       }
       // highs: glints running along the tubes (brighter in a look that lights lamps)
-      float gl = pow(0.5 + 0.5 * sin(th * 2.0 + m * 2.4 - uTime * 2.0), 16.0) * bm;
+      float gl = glint(sin(th * 2.0 + m * 2.4 - uTime * 2.0), 16.0) * bm;
       gEo = gEo * (1.0 - cov) + (col * 0.10 + vec3(1.0, 0.95, 0.85) * gl * (0.08 + 0.9 * uAudio.z) * keep * (1.0 + 1.5 * L_EMIS)) * cov * E_COL;
     }
   }
@@ -290,7 +290,7 @@ void beadFountain(vec2 c) {
     lamp(cv, bc, dp / rb, rb, (0.35 + 0.90 * X_BEAT) * walk(n / 3.0));
     // highs: the pearls glint
     float h = hash11(n * 1.31 + j * 7.7);
-    float tw = pow(0.5 + 0.5 * sin(uTime * (2.0 + 5.0 * h) + h * 40.0), 8.0);
+    float tw = glint(sin(uTime * (2.0 + 5.0 * h) + h * 40.0), 8.0);
     gEo += (bc * 0.10 + vec3(1.0, 0.96, 0.88) * tw * (0.05 + 0.9 * uAudio.z + 0.6 * E_BURST)) * cv;
   }
 }

@@ -32,3 +32,25 @@ export function rng(seed) {
     return s / 4294967296;
   };
 }
+
+// n things in an order drawn from a seed (one buffer, written afresh by every call).
+const order = new Int8Array(16);
+function shuffled(seed, n) {
+  const r = rng(seed);
+  for (let i = 0; i < n; i++) order[i] = i;
+  for (let i = n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); const t = order[i]; order[i] = order[j]; order[j] = t; }
+}
+/**
+ * Whose turn it is, of n things (3 to 16) that take turns for ever: every one
+ * once per round, each round in an order of its own drawn from the seed, and
+ * never the same one twice running. nth: how many turns came before.
+ */
+export function turn(seed, nth, n) {
+  const round = Math.floor(nth / n), pos = nth - round * n;
+  let last = -1;
+  if (round > 0) { shuffled(seed + (round - 1) * 7 + 1, n); last = order[n - 1]; }
+  shuffled(seed + round * 7 + 1, n);
+  // (with three or more, swapping a round's first two never moves its last)
+  if (order[0] === last) { const t = order[0]; order[0] = order[1]; order[1] = t; }
+  return order[pos];
+}
