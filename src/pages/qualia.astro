@@ -370,7 +370,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
 
     #video {
       position: fixed; bottom: 1.25rem; right: 1.25rem;
-      width: 200px; height: auto; display: none;
+      width: 420px; height: auto; display: none;
       border-radius: 8px; border: 1px solid var(--border);
       /* z-index 17 keeps the live preview above the fade scrim (15); it is
          anchored above the tab bar via --tabs-h, so the lower HUD (z20)
@@ -401,7 +401,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     #video.dragging { transition: opacity 0.2s; cursor: grabbing; }
     #video.visible { display: block; }
     #video.visible.hidden     { opacity: 0; pointer-events: none; }
-    #video.visible.size-large { width: 420px; }
+    /* "cam large" ≈ the dual-cam picture-in-picture inset (PIP_FRAC 0.32 of
+       the frame width in dual-cam.js), floored so it always beats the 420px
+       default on narrow laptop screens. */
+    #video.visible.size-large { width: max(32vw, 520px); }
     #video.visible.size-full {
       top: 0; left: 0; right: 0; bottom: 0;
       width: 100vw; height: 100dvh;
@@ -2061,13 +2064,14 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
          disappear behind it. --tabs-h is published live from page-init.
          applyVideoOffset (drag) reads the same var. */
       #video.visible {
-        width: 120px;
+        width: min(46vw, 420px);
         bottom: calc(max(0.5rem, env(safe-area-inset-bottom)) + var(--tabs-h, 2.4rem) + 0.4rem);
         right: max(0.5rem, env(safe-area-inset-right));
       }
-      /* "cam large" on mobile: proportional to the viewport (the desktop 420px
-         covers a phone screen). Desktop keeps 420px — this override is mobile-only. */
-      #video.visible.size-large { width: 46vw; max-width: 420px; }
+      /* Mobile sizes are proportional to the viewport (the desktop px widths
+         cover a phone screen): default = the old 46vw "large", and "cam large"
+         steps up again while leaving room around it. Mobile-only overrides. */
+      #video.visible.size-large { width: min(70vw, 600px); }
       #strudel-panel { top: calc(var(--topbar-h, 5.5rem) + 0.5rem); width: 96vw; height: 60dvh; }
       #sequencer-panel { top: calc(var(--topbar-h, 5.5rem) + 0.5rem); width: 96vw; height: 60dvh; }
       /* Phone widths: the header already has to wrap to fit the transport run,
