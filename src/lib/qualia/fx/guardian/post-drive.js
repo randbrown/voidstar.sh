@@ -38,8 +38,8 @@ const RING_PUSH = 0.045;       // how far a ring moves the picture where it is s
 const RING_SPEED = 1.5;        // screen units a second
 const RING_WIDTH = 0.22;
 const RING_LIFE = 1.4;         // seconds a ring lasts
-const HANDOVER = 0.14;         // the oldest of the four bows out within this long of a new kick, so it has gone
-                               // before a fifth can take its place (kicks come no closer than 0.16 s)
+const HANDOVER = 0.09;         // the oldest of the four bows out within this long of a new kick, so it has gone
+                               // before a fifth can take its place (kicks come no closer than 0.1 s: see ./brain.js)
 const TIDE_SEC = 4.6;          // with no music the picture keeps a tide of its own: one slow soft ring this often
 const TIDE_SPEED = 0.5;
 const TIDE_WIDTH = 0.34;
@@ -103,6 +103,7 @@ export function makePostDrive() {
   let left = 0;                              // phrases left in that state
   let heard = 0;                             // phrases since it was left to itself
   let lastPhrase = NaN, lastDrops = NaN, own = 0;
+  let broken = false;                        // the build there is has had its drop: its level is only on its way down
   let seed = null, rand = rng(1), turn = 0;
   let tide = 0;                              // the tide's clock, 0..1 of TIDE_SEC
   let breathA = 0, breathB = 0;              // the lens's two breaths, as phases
@@ -130,6 +131,9 @@ export function makePostDrive() {
     const drops = Number.isFinite(inp.drops) ? inp.drops : NaN;
     const dropped = drops !== lastDrops && drops === drops && lastDrops === lastDrops;
     lastDrops = drops;
+    const tense = inp.build > BUILD_SHUTS;           // (a build that is no number is no build)
+    if (dropped) broken = tense;
+    else if (!tense) broken = false;
 
     if (dropped && heard > 0) {
       // a drop throws it open: with the count it has, if it had not closed
@@ -137,7 +141,7 @@ export function makePostDrive() {
       // the drop falls in does not count toward its stay.
       if (!showN) { showN = phase > 0 ? o.mirrorN : nextCount(); quick = true; left = between(SHOW_STAY) + 1; }
       else left = Math.max(left, SHOW_STAY[0] + 1);
-    } else if (inp.build > BUILD_SHUTS) {        // (a build that is no number is no build)
+    } else if (tense && !broken) {
       // …and the build before it shuts it, and keeps it shut
       if (showN) { showN = 0; left = between(SHOW_REST); }
     } else if (phrases) {

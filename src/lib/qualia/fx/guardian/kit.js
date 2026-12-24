@@ -539,8 +539,11 @@ void main() {
   float d = length(p - uWin.xy) / max(uWin.z, 1e-6);        // 1 on the rim
   float inner = step(0.5, uRole);
   // a point of light blazes; a small window's rim burns; a wide one only glows
-  vec3 rim = GLOW * mix(3.5, mix(1.8, 0.80, ss(0.10, 0.80, uWin.z)), ss(0.0, 0.35, uWin.w));
-  col = mix(col, mix(rim, col, uWin.w), inner);
+  float disc = ss(5.0, 24.0, uWin.z * 0.5 * uRes.y);        // (the point has grown into a disc: pixels)
+  vec3 rim = GLOW * mix(3.5, mix(1.25, 0.80, ss(0.10, 0.80, uWin.z)), disc);
+  // …and the light it holds is a sun's, not a lamp's: a white heart, gold toward the rim
+  vec3 sun = mix(rim, GLOW * (0.55 + 3.2 * exp(-6.0 * d * d)), disc);
+  col = mix(col, mix(sun, col, uWin.w), inner);
   float ring = mix(exp(-max(d - 1.0, 0.0) * 20.0), ss(0.93, 1.0, d), inner);
   col = mix(col, rim, ring * uRing);
   // Alpha is the figure's coverage: what the post chain keeps whole, and lays

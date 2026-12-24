@@ -9,6 +9,7 @@
 // simply is the world (same pixels, new index).
 
 import { NP, ZOOM } from './kit.js';
+import { BUILD_ON } from './brain.js';
 import { clamp, smooth, ease, rng } from './util.js';
 
 /** Eight colours each: 0 warm lead · 1 hot · 2 deep · 3 body · 4 cool · 5 fresh · 6 bright · 7 pearl. */
@@ -30,14 +31,16 @@ const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 /** A level, envelope or phase from the ears: whatever arrives, a number from 0 up to `hi`. */
 const heard = (v, hi = 1) => (v > 0 ? (v < hi ? v : hi) : 0);
 
+const RUSH = 0.9;          // the fastest a hurried life is run through, in lives a second
+const WIND = 0.6;          // …and how much of that haste a build makes: it has bars to go, a drop has none
+const STIR = 0.12;         // a build that has only begun to stir already keeps a world from leaving
+const LEAN = 0.15;         // how far into its dive a world leans over the brink as the tension peaks (a fraction of the fall)
+
 /**
  * @param {Record<string, object>} types  world descriptors by id (must include `sigil`)
  * @param {{ seed: number, index: number, visits?: Record<string, number> }} memory  where the journey stands
  *        (kept by the caller across activations): its seed, how many worlds in, and how many of each kind so far
  */
-// The fastest a hurried life is run through, in lives a second.
-const RUSH = 0.9;
-
 export function makeDirector(types, memory) {
   const journeyTypes = Object.keys(types).filter((id) => id !== 'sigil');
   const visits = memory.visits || (memory.visits = {});
@@ -58,6 +61,7 @@ export function makeDirector(types, memory) {
     hold: 0,                   // seconds spent waiting at the brink for the next world's shader
     wait: 0,                   // …and for the music: the bar line
     held: 0,                   // …or the drop that a build is holding the world open for
+    lean: 0,                   // …while it leans over the brink: how far, in u
     diveRate: 0,               // how fast u runs through this dive
     build: 0, drop: 0,         // the music's tension and its release, for whoever wants to answer them
     kick: 0,                   // the kick's envelope with a few milliseconds of attack: a hit lands as a push, not a one-frame step
@@ -187,7 +191,7 @@ export function makeDirector(types, memory) {
     deal(cur, -1, inp, '');
     deal(nxt, memory.index, inp, '');
     deal(nx2, memory.index + 1, inp, nxt.type);
-    S.u = 0; S.w = 0; S.hurry = false; S.grip = 1; S.piece = 1; S.hold = 0; S.wait = 0; S.held = 0; S.dir = 1; S.vel = 1; S.diving = false;
+    S.u = 0; S.w = 0; S.hurry = false; S.grip = 1; S.piece = 1; S.hold = 0; S.wait = 0; S.held = 0; S.lean = 0; S.dir = 1; S.vel = 1; S.diving = false;
     lastMode = inp.mode; lastPalette = inp.palette;
     started = true;
   }
@@ -256,14 +260,20 @@ export function makeDirector(types, memory) {
     S.drop += (dropEnv - S.drop) * ease(dt, dropEnv > S.drop ? 16 : 5);    // even a drop arrives as a push, never a step
     // A drop is answered with the plunge, wherever the world is in its life
     // (unless the performer is holding it).
-    if (o.drop && locked && inp.auto && !S.diving && cur.type !== 'sigil') S.hurry = true;
+    const free = locked && inp.auto && !S.diving && cur.type !== 'sigil';
+    if (o.drop && free) S.hurry = true;
+    // A build winds the world up for the drop it leads to: hurried too, but with
+    // bars to go, so that it stands at the brink, its portal open, while the
+    // tension climbs, and the drop finds it there.
+    const winding = free && build > BUILD_ON;
+    const called = S.hurry || winding, haste = S.hurry ? 1 : WIND;
     // A world hurried to its dive lets go of its set-piece first, as a smooth
     // step (no jolt at either end). The dive is then the one large motion, not a
     // set-piece played through in a blink before it. How long the letting go
     // takes is settled when the hurry begins, by how far the set-piece has
     // drawn the camera back: half a second when there is little to let go of,
     // longer from far out, so that the camera comes home no faster than a dive travels.
-    if (S.hurry && !hurried) {
+    if (called && !hurried) {
       const c = fill(cur, S.u, inp);
       cur.desc.frame(inp.aspect, cur.desc.events(c, bareE), fullCam);
       c.piece = 0;
@@ -271,22 +281,22 @@ export function makeDirector(types, memory) {
       const far = Math.abs(Math.log(fullCam[2] / bareCam[2]));
       S.letGo = 1 / clamp(0.55 + 0.35 * (far > 0 ? far : 0), 0.55, 1.2);
     }
-    hurried = S.hurry;
-    S.grip = clamp(S.grip + dt * (S.hurry ? -S.letGo : 0.8), 0, 1);
+    hurried = called;
+    S.grip = clamp(S.grip + dt * (called ? -S.letGo * haste : 0.8), 0, 1);
     S.piece = S.grip * S.grip * (3 - 2 * S.grip);
     if (!S.diving) {
       let rate = pace * diveAt / (d.lifeSec || 22);
       const journeying = inp.auto || S.hurry || cur.type === 'sigil';
       if (journeying && cur.type !== 'sigil') {
-        rate *= 1 - 0.4 * heard(o.calm) * heard(o.on);     // a quiet passage lingers
-        rate *= 1 + 2.5 * build;                           // a build winds the world up: it is at the brink when the drop comes
+        rate *= 1 - 0.25 * heard(o.calm) * heard(o.on);    // a quiet passage lingers
+        rate *= 1 + 2.5 * build;                           // a build moves things along from its first stirring
       }
       // asked to dive: the life's own clock comes to rest as the set-piece is let go of (within a sixth of a
       // second, or what was on its way in would go on growing after the press); once it has been let go of, the
       // rest of the life is run through in a second at most (quickly, but it is still run through, and no faster
       // than its smaller motions can be followed; and not before, or the rush would carry the world into a
       // set-piece on the way)
-      if (S.hurry) rate = Math.max(rate * smooth(1 - 0.15 * S.letGo, 1, S.grip), Math.min(RUSH, (diveAt - S.u) / 0.5 + 0.12) * smooth(0.04, 0, S.piece));
+      if (called) rate = Math.max(rate * smooth(1 - 0.15 * S.letGo, 1, S.grip), haste * Math.min(RUSH, (diveAt - S.u) / 0.5 + 0.12) * smooth(0.04, 0, S.piece));
       if (journeying) S.dir = 1;
       // held: the life plays forward and back between waking and the brink
       else if (S.u >= diveAt - 0.12) S.dir = -1;
@@ -302,18 +312,19 @@ export function makeDirector(types, memory) {
         if (inp.ready(nxt.type)) {
           S.hold = 0;
           // …and, when the music has a grid, on it: a dive begins on a bar line
-          // (the opening and a dive asked for by hand: on a beat), and a build
-          // holds the world open until its drop lets go. The two waits keep
-          // their own time: a build that fades without a drop still leaves
-          // on a bar line.
+          // (the opening and a dive asked for by hand: on a beat; a drop: at
+          // once), and a build holds the world open until its drop lets go. The
+          // two waits keep their own time: a build that fades without a drop
+          // still leaves on a bar line.
           let go;
           if (!locked) go = true;
-          else if (S.hurry || cur.type === 'sigil') go = newBeat || S.wait > 1.2;
-          else if (build > 0.35 && S.held < 24) { go = !!o.drop; S.held += dt; S.wait = 0; }
+          else if (S.hurry || cur.type === 'sigil') go = newBeat || !!o.drop || S.wait > 1.2;
+          else if (build > STIR && S.held < 24) { go = false; S.held += dt; S.wait = 0; }
           else go = newBar || S.wait > 4.5;
           if (go) {
             S.diving = true;
             S.wait = 0; S.held = 0;
+            S.u += S.lean; S.lean = 0;                       // (it falls from where it leant)
             // how long the fall takes: as asked, but landing on a bar line
             let dur = (d.diveSec || 5) / Math.sqrt(pace);
             if (locked) {
@@ -322,7 +333,7 @@ export function makeDirector(types, memory) {
               if (land < dur * 0.7) land += bar * Math.ceil((dur * 0.7 - land) / bar);
               dur = land;
             }
-            S.diveRate = (1 - diveAt) / dur;
+            S.diveRate = (1 - S.u) / dur;
           } else S.wait += dt;
         } else {
           // …or it is waited for, but not for long once another could go in its place
@@ -339,7 +350,17 @@ export function makeDirector(types, memory) {
           }
         }
       }
+      // held open by a build, it leans over the brink: the camera is drawn toward the portal as the tension climbs
+      S.lean += ((S.held > 0 && winding ? LEAN * (1 - diveAt) * smooth(BUILD_ON, 1, S.build) : 0) - S.lean) * ease(dt, 2);
     } else {
+      // The music may shift under a dive (a stall; the bars falling into place on the first drop): it lands on
+      // the bar line nearest to where it was going to all the same.
+      const left = 1 - S.u;
+      if (locked && left > 0.2 * (1 - diveAt)) {
+        const bar = 4 * o.period, phase = heard(o.barPhase);
+        const land = (Math.round(phase + left / (S.diveRate * bar)) - phase) * bar;
+        if (land > 0.3) S.diveRate += (clamp(left / land, 0.6 * S.diveRate, 1.6 * S.diveRate) - S.diveRate) * ease(dt, 3);
+      }
       S.u += dt * S.diveRate;
     }
     if (S.u >= 1) {
@@ -350,7 +371,7 @@ export function makeDirector(types, memory) {
       memory.index += 1;
       visits[cur.type] += 1;
       deal(nx2, memory.index + 1, inp, nxt.type);
-      S.u = 0; S.hurry = false; S.hold = 0; S.wait = 0; S.held = 0; S.dir = 1; S.diving = false;
+      S.u = 0; S.hurry = false; S.hold = 0; S.wait = 0; S.held = 0; S.lean = 0; S.dir = 1; S.diving = false;
       S.switched = true;
     }
 
@@ -374,7 +395,7 @@ export function makeDirector(types, memory) {
     nx2.desc.frame(aspect, S.R2, camN2);
     const diag = Math.sqrt(aspect * aspect + 1);
     const rin = 1.30 * diag / camN[2];                 // the window's radius, in the next world's units: its rim ends off-screen
-    const w = smooth(cur.desc.diveAt, 1, S.u);
+    const w = smooth(cur.desc.diveAt, 1, S.u + S.lean);
     S.w = w;
     const ws = w * w * (3 - 2 * w);
     const Px = S.E[14], Py = S.E[15];                  // the portal, in this world

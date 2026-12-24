@@ -21,7 +21,8 @@
 //   ./guardian/kit.js          shared GLSL (pillow kit, primitives, eye, throat, light)
 //   ./guardian/world-*.js      one file per kind of world: GLSL chunk + genome + events + framing
 //   ./guardian/director.js     the journey: life phases, the dive camera, palettes (pure)
-//   ./guardian/brain.js        ears: kick edges, envelopes, spectrum (pure)
+//   ./guardian/senses.js       the one door for what comes from outside: sliders, clock, music, performer (pure)
+//   ./guardian/brain.js        ears: kicks, tempo and beat grid, builds and drops, spectrum (pure)
 //   ./guardian/engine.js       shader builds that do not stall the page; render targets
 //   ./guardian/post.js         compose, bloom, grade
 //   ./guardian/post-drive.js   what that chain is driven by: the mirrors' ease, the kick's rings (pure)
@@ -33,14 +34,13 @@
 // the portal. The sigil waits until every world is built and has had its
 // first draw, so nothing is left to hitch once the journey is under way.
 
-import { scaleAudio } from '../field.js';
 import { makeFullscreenTri } from '../webgl.js';
 import { HEAD, KIT, MAIN, mandala, WORLD_VERT, DISC_VERTS } from './guardian/kit.js';
 import { makeBuilder, makeTargets, makeImages } from './guardian/engine.js';
 import { makePost } from './guardian/post.js';
 import { makePostDrive, MIRRORS, AUTO } from './guardian/post-drive.js';
 import { makeDirector, PALETTE_IDS } from './guardian/director.js';
-import { makeBrain } from './guardian/brain.js';
+import { makeSenses } from './guardian/senses.js';
 import { clamp, ease, makeGovernor } from './guardian/util.js';
 import { WORLDS as TYPES } from './guardian/worlds.js';
 // The Mahākāla mask art (see src/assets/qualia/mahakala/README.md), shared with the mahakala quale.
@@ -55,7 +55,11 @@ const ASSETS = {
   'mahakala-jaw': mahakalaJawUrl,
 };
 
+// What the selects offer (the first is where each starts: see ./guardian/senses.js).
 const MODES = ['journey', ...Object.keys(TYPES).filter((id) => id !== 'sigil')];
+const COLOURS = ['drift', ...PALETTE_IDS];
+const BACKDROPS = ['mandala', 'void', 'sky'];
+const MIRROR_COUNTS = ['auto', 'off', ...MIRRORS.map(String)];
 
 // Where the journey stands. Module-level so that coming back to this quale
 // carries on to the next world instead of starting over.
@@ -80,9 +84,9 @@ export default {
   params: [
     // what kind of world to travel through: any change arrives by a dive
     { id: 'mode',     label: 'world',    type: 'select', options: MODES, default: 'journey' },
-    { id: 'palette',  label: 'colour',   type: 'select', options: ['drift', ...PALETTE_IDS], default: 'drift' },
+    { id: 'palette',  label: 'colour',   type: 'select', options: COLOURS, default: 'drift' },
     // what stands behind the figure: a lotus mandala in the world's colours, the bare void, or a day sky
-    { id: 'backdrop', label: 'backdrop', type: 'select', options: ['mandala', 'void', 'sky'], default: 'mandala' },
+    { id: 'backdrop', label: 'backdrop', type: 'select', options: BACKDROPS, default: 'mandala' },
     // a momentary key: on = dive now (it puts itself back)
     { id: 'dive',     label: 'dive now', type: 'toggle', default: false },
     { id: 'auto',     label: 'auto dive', type: 'toggle', default: true },
@@ -101,14 +105,15 @@ export default {
     { id: 'trails',   label: 'trails',   type: 'range', min: 0, max: 1, step: 0.01, default: 0.30 },
     // a kaleidoscope round the figure: how many mirrors (a change of count closes it, then opens it again),
     // or left to itself: it keeps time with the music, thrown open by a drop and shut by the build before it
-    { id: 'mirrors',  label: 'mirrors',  type: 'select', options: ['auto', 'off', ...MIRRORS.map(String)], default: 'auto' },
+    { id: 'mirrors',  label: 'mirrors',  type: 'select', options: MIRROR_COUNTS, default: 'auto' },
     // echoes of the figure's silhouette, fanning out behind it
     { id: 'echo',     label: 'echo',     type: 'range', min: 0, max: 1, step: 0.01, default: 0 },
     // how far the picture itself gives: the rings a kick sends out, the breathing lens, the colour fringing
     { id: 'trip',     label: 'trip',     type: 'range', min: 0, max: 1, step: 0.01, default: 0.5 },
     { id: 'seed',     label: 'journey (0 = tonight\'s)', type: 'range', min: 0, max: 999, step: 1, default: 0 },
     // auto: full detail, giving up resolution only if the GPU cannot hold the frame rate
-    { id: 'detail',   label: 'detail',   type: 'select', options: ['auto', 'full', 'balanced', 'light'], default: 'auto' },
+    { id: 'detail',   label: 'detail',   type: 'select', options: Object.keys(DETAIL), default: 'auto' },
+    // how much the picture listens: 0 not at all (it keeps a clock of its own), 1 to what there is, 2 to every whisper
     { id: 'reactivity',     label: 'reactivity', type: 'range', min: 0, max: 2, step: 0.05, default: 1.0 },
     { id: 'poseReactivity', label: 'pose react', type: 'range', min: 0, max: 2, step: 0.05, default: 1.0 },
   ],
@@ -208,26 +213,33 @@ export default {
     // (mirrored at its edges: the post chain's mirrors and lens may look a little past them)
     const scene = targets.make({ depth: true, wrap: gl.MIRRORED_REPEAT });
 
-    const brain = makeBrain();
+    // Everything that comes in from outside (sliders, clock, music, the performer) is taken here, and only here.
+    const senses = makeSenses({ mode: MODES, palette: COLOURS, backdrop: BACKDROPS, mirrors: MIRROR_COUNTS, detail: Object.keys(DETAIL) });
     const director = makeDirector(TYPES, memory);
     const S = director.S;
     const postDrive = makePostDrive();
-    const driveIn = { mirrors: 0, trip: 0, kicks: brain.o.kicks, on: 0, bass: 0, kick: 0, reach: 1, phrase: NaN, drops: 0, build: 0, seed: 0 };
+    const driveIn = { mirrors: 0, trip: 0, kicks: senses.o.kicks, on: 0, bass: 0, kick: 0, reach: 1, phrase: 0, drops: 0, build: 0, seed: 0 };
 
     // Everything render() needs, stashed by update(); nothing is allocated per frame.
     const inp = {
       aspect: 1, height: 1, pace: 1, auto: true, mode: 'journey', palette: 'drift',
-      o: brain.o, gazeX: 0, gazeY: 0, wrath: 1, ready, usable,
+      o: senses.o, gazeX: 0, gazeY: 0, wrath: 1, ready, usable,
     };
     const audio4 = new Float32Array(4);
-    const spec = new Float32Array(brain.o.spec.length);    // the spectrum as the shaders get it: with a little mass
+    const spec = new Float32Array(senses.o.spec.length);   // the spectrum as the shaders get it: with a little mass
     const fx4 = new Float32Array(4);
-    let voidAmt = 1, groundAmt = 0, flow = 0, clock = 0, reseed = false;
-    let diveSeen = null, diveRelease = 0, presence = 0, lookX = 0, lookY = 0;
-    let frames = 0;
-    // The sliders as the picture follows them: eased, so neither a modulator's edge
-    // (a kick on `glow`) nor a jump from code or a controller ever lands as a step.
-    let paceS = -1, wrathS = 1, glowS = 1, trailS = 0, echoS = 0, tripS = 0;
+    let reseed = false, diveSeen = null, frames = 0;
+    // What the picture follows, each eased toward where it is wanted: so neither a
+    // modulator's edge (a kick on `glow`) nor a jump from code or a controller ever
+    // lands as a step. (In one object: a number written to a variable of create()
+    // is allocated anew at each writing.)
+    const now = {
+      pace: -1, wrath: 1, glow: 1, trails: 0, echo: 0, trip: 0,       // the sliders (pace -1: not heard of yet)
+      dark: 1, ground: 0,                                             // the backdrop: void or sky, and the mandala
+      presence: 0, lookX: 0, lookY: 0,                                // the performer, and the gaze
+      flow: 0,                                                        // how far the colours have travelled along the coils
+      release: 0,                                                     // seconds until the dive key is put back
+    };
 
     function sizeTargets() {
       const cap = DETAIL[detail] || DETAIL.full;
@@ -264,14 +276,14 @@ export default {
       gl.uniform1fv(U('uE[0]'), E);
       gl.uniform1fv(U('uG[0]'), world.G);
       gl.uniform3fv(U('uPal[0]'), world.pal);
-      gl.uniform1f(U('uFlow'), flow);
+      gl.uniform1f(U('uFlow'), now.flow);
       gl.uniform1fv(U('uSpec[0]'), spec);
       gl.uniform4fv(U('uAudio'), audio4);
-      gl.uniform1f(U('uVoid'), voidAmt);
+      gl.uniform1f(U('uVoid'), now.dark);
       gl.uniform4fv(U('uFx'), fx4);
-      gl.uniform4fv(U('uKick'), brain.o.kicks);
+      gl.uniform4fv(U('uKick'), senses.o.kicks);
       // the mandala: the bass lends it light, and a kick's rings light it as they pass
-      gl.uniform3f(U('uGround'), groundAmt > 0.004 ? groundAmt * (0.7 + 0.3 * S.swell) : 0, postDrive.o.ground[0], postDrive.o.ground[1]);
+      gl.uniform3f(U('uGround'), now.ground > 0.004 ? now.ground * (0.7 + 0.3 * S.swell) : 0, postDrive.o.ground[0], postDrive.o.ground[1]);
       gl.uniform3fv(U('uWave[0]'), postDrive.o.waves);
       gl.uniform2fv(U('uWaveAt'), S.anchor);
       gl.uniform4f(U('uGeom'), S.win[0], S.win[1], role ? S.win[2] : 0, rw / rh);
@@ -346,7 +358,8 @@ export default {
           const e = builder.get(k);
           if (e) b[k] = e.state === 'ready' ? Math.round(e.ms) + (e.warm === 2 ? '+' + Math.round(e.warmMs) : '') : e.state;
         }
-        return { buildMs: b, parallel: builder.parallel, hdr: targets.isHdr(), res: [rw, rh], world: S.cur.type, next: S.nxt.type, index: memory.index, u: +S.u.toFixed(3), w: +S.w.toFixed(3), x: [+(S.win[2] * rh * 0.5).toFixed(1), brain.o.kick ? 1 : 0, +brain.o.kickEnv.toFixed(2), +brain.o.on.toFixed(2), S.drawInner ? 1 : 0] };
+        return { buildMs: b, parallel: builder.parallel, hdr: targets.isHdr(), res: [rw, rh], world: S.cur.type, next: S.nxt.type, index: memory.index, u: +S.u.toFixed(3), w: +S.w.toFixed(3), x: [+(S.win[2] * rh * 0.5).toFixed(1), senses.hear.kick ? 1 : 0, +senses.o.kickEnv.toFixed(2), +senses.o.on.toFixed(2), S.drawInner ? 1 : 0],
+          ears: { bpm: +senses.hear.bpm.toFixed(1), lock: +senses.o.beatConf.toFixed(2), build: +senses.o.build.toFixed(2), drops: senses.hear.dropCount, listen: +senses.listen.toFixed(2), gain: +senses.gain.toFixed(2) } };
       },
 
       resize(w, h /*, dpr */) {
@@ -356,14 +369,15 @@ export default {
       },
 
       update(field) {
-        const p = field.params;
-        const dt = clamp(field.dt, 1 / 240, 0.1);
-        clock += dt;
-        const audio = scaleAudio(field.audio, p.reactivity);
-        const o = brain.step(audio, dt, clock);
+        // The field is read once, by the senses: from here on p is the sliders with
+        // every bad value replaced by the last good one, dt the app's own step (one
+        // step a frame, however long: the ears, the journey and the trails all take
+        // the same one), o what the picture hears.
+        const sensed = senses.take(field);
+        const p = sensed.params, dt = sensed.dt, o = sensed.o;
 
         // the journey's seed: a fixed number, or tonight's
-        const seedParam = Math.round(clamp(+p.seed || 0, 0, 999));
+        const seedParam = Math.round(p.seed);
         if (seedParam !== memory.seedParam) {
           memory.seedParam = seedParam;
           memory.seed = seedParam || tonightSeed();
@@ -373,29 +387,23 @@ export default {
         // "dive now" is a momentary key: switching it on dives, and it is put back
         // a moment later so it can be pressed again (from the panel, from code, or
         // by a pattern). A stored "on" is not a press.
-        const diveOn = !!p.dive;
-        if (diveSeen === null) { diveSeen = diveOn; if (diveOn) diveRelease = 0.25; }
-        else if (diveOn !== diveSeen) {
-          diveSeen = diveOn;
-          if (diveOn) { director.dive(); diveRelease = 0.25; }
+        if (p.dive !== diveSeen) {
+          if (p.dive) { now.release = 0.25; if (diveSeen !== null) director.dive(); }
+          diveSeen = p.dive;
         }
-        if (diveRelease > 0 && (diveRelease -= dt) <= 0) {
+        if (now.release > 0 && (now.release -= dt) <= 0) {
           try { globalThis.qualia?.setParam?.('guardian', 'dive', false); } catch { /* no panel to put back */ }
         }
 
         // the gaze: a slow wander, and the performer when the camera sees one
-        const ch = field.channels;
-        const pg = p.poseReactivity == null ? 1 : p.poseReactivity;
-        const person = field.pose && field.pose.people && field.pose.people[0];
-        presence += ((person && person.confidence > 0.25 ? 1 : 0) - presence) * ease(dt, 1.5);
-        const px = ch ? (ch['pose.rel.head.x'] || 0) * pg : 0;
-        const py = ch ? (ch['pose.rel.head.y'] || 0) * pg : 0;
-        const wander = 1 - 0.7 * presence;
-        const gx = clamp((0.7 * Math.sin(S.t * 0.47) + 0.3 * Math.sin(S.t * 1.3)) * wander + px * 1.6 * presence, -1, 1);
-        const gy = clamp(0.6 * Math.sin(S.t * 0.39 + 1.0) * wander - py * 1.2 * presence, -1, 1);
+        now.presence += (sensed.seen - now.presence) * ease(dt, 1.5);
+        const px = sensed.headX, py = sensed.headY;
+        const wander = 1 - 0.7 * now.presence;
+        const gx = clamp((0.7 * Math.sin(S.t * 0.47) + 0.3 * Math.sin(S.t * 1.3)) * wander + px * 1.6 * now.presence, -1, 1);
+        const gy = clamp(0.6 * Math.sin(S.t * 0.39 + 1.0) * wander - py * 1.2 * now.presence, -1, 1);
         const kg = ease(dt, 5);
-        lookX += (gx - lookX) * kg;
-        lookY += (gy - lookY) * kg;
+        now.lookX += (gx - now.lookX) * kg;
+        now.lookY += (gy - now.lookY) * kg;
 
         govClock += dt;
         if (govClock >= 0.5) {
@@ -407,23 +415,23 @@ export default {
             else { govScale = sc; if (detail === 'auto' && !gl.isContextLost()) sizeTargets(); }
           }
         }
-        if (detail !== p.detail && DETAIL[p.detail]) { detail = p.detail; if (!gl.isContextLost()) sizeTargets(); }
+        if (detail !== p.detail) { detail = p.detail; if (!gl.isContextLost()) sizeTargets(); }
         inp.aspect = (rw || W) / (rh || H);
         inp.height = rh || H;
-        if (paceS < 0) { paceS = p.pace; wrathS = p.wrath; glowS = p.glow; trailS = p.trails; echoS = p.echo; tripS = p.trip; }
+        if (now.pace < 0) { now.pace = p.pace; now.wrath = p.wrath; now.glow = p.glow; now.trails = p.trails; now.echo = p.echo; now.trip = p.trip; }
         const ks = ease(dt, 12), kf = ease(dt, 3);
-        paceS += (p.pace - paceS) * ks;
-        wrathS += (p.wrath - wrathS) * ks;
-        glowS += (p.glow - glowS) * ks;
-        trailS += (p.trails - trailS) * kf;
-        echoS += (p.echo - echoS) * kf;
-        tripS += (p.trip - tripS) * kf;
-        inp.pace = paceS;
-        inp.auto = !!p.auto;
+        now.pace += (p.pace - now.pace) * ks;
+        now.wrath += (p.wrath - now.wrath) * ks;
+        now.glow += (p.glow - now.glow) * ks;
+        now.trails += (p.trails - now.trails) * kf;
+        now.echo += (p.echo - now.echo) * kf;
+        now.trip += (p.trip - now.trip) * kf;
+        inp.pace = now.pace;
+        inp.auto = p.auto;
         inp.mode = p.mode;
         inp.palette = p.palette;
-        inp.gazeX = lookX; inp.gazeY = lookY;
-        inp.wrath = clamp(wrathS, 0, 2);
+        inp.gazeX = now.lookX; inp.gazeY = now.lookY;
+        inp.wrath = now.wrath;
         if (reseed) { reseed = false; director.redeal(); }
         if (!booted) {
           let pending = false, some = false;
@@ -438,17 +446,18 @@ export default {
         }
         director.step(dt, inp);
 
-        voidAmt += ((p.backdrop === 'sky' ? 0 : 1) - voidAmt) * ease(dt, 1.4);
-        groundAmt += ((p.backdrop === 'mandala' ? 1 : 0) - groundAmt) * ease(dt, 1.4);
-        flow = (flow + dt * (0.05 + 0.25 * o.mids)) % 8;        // (the palette has eight colours: a whole turn is no change)
+        const kb = ease(dt, 1.4);
+        now.dark += ((p.backdrop === 'sky' ? 0 : 1) - now.dark) * kb;
+        now.ground += ((p.backdrop === 'mandala' ? 1 : 0) - now.ground) * kb;
+        now.flow = (now.flow + dt * (0.05 + 0.25 * o.mids)) % 8;        // (the palette has eight colours: a whole turn is no change)
         audio4[0] = S.bass; audio4[1] = S.mids; audio4[2] = S.highs; audio4[3] = S.kick;
         const ku = ease(dt, 28), kd = ease(dt, 40);
         for (let i = 0; i < spec.length; i++) { const v = o.spec[i]; spec[i] += (v - spec[i]) * (v > spec[i] ? ku : kd); }
 
         const c = post.controls;
         c.dt = dt;
-        c.trails = clamp(trailS, 0, 1);
-        c.glow = clamp(glowS, 0, 2.5);
+        c.trails = now.trails;
+        c.glow = now.glow;
         c.kick = S.kick;
         c.lift = 0.05 * Math.min(1, c.glow);
         c.reOut.set(S.reOut);
@@ -456,13 +465,13 @@ export default {
         c.win[0] = S.win[0]; c.win[1] = S.win[1]; c.win[2] = S.drawInner ? S.win[2] : 0;
         c.anchor.set(S.anchor);
         c.reach = S.reach;
-        c.echo = clamp(echoS, 0, 1);
+        c.echo = now.echo;
         driveIn.mirrors = p.mirrors === 'auto' ? AUTO : +p.mirrors || 0;
-        driveIn.phrase = o.phrase;
-        if (o.drop) driveIn.drops++;
+        driveIn.phrase = o.phrases;
+        driveIn.drops = o.drops;
         driveIn.build = S.build;
         driveIn.seed = memory.seed;
-        driveIn.trip = tripS;
+        driveIn.trip = now.trip;
         driveIn.on = o.on;
         driveIn.bass = S.swell;
         driveIn.kick = S.kick;

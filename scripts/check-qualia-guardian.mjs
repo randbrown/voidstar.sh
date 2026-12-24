@@ -12,7 +12,8 @@ import { G as DEITY, SP as DEITY_SET } from '../src/lib/qualia/fx/guardian/world
 import { ART as MASK_ART, JAW as MASK_JAW } from '../src/lib/qualia/fx/guardian/world-mahakala.js';
 import { makeDirector, PALETTES, PALETTE_IDS } from '../src/lib/qualia/fx/guardian/director.js';
 import { makeBrain } from '../src/lib/qualia/fx/guardian/brain.js';
-import { rng, makeGovernor } from '../src/lib/qualia/fx/guardian/util.js';
+import { makeSenses } from '../src/lib/qualia/fx/guardian/senses.js';
+import { rng, num, makeGovernor } from '../src/lib/qualia/fx/guardian/util.js';
 import { makePostDrive, foldApex, MIRRORS, AUTO, RINGS } from '../src/lib/qualia/fx/guardian/post-drive.js';
 
 const finite = (arr, what) => { for (let i = 0; i < arr.length; i++) assert.ok(Number.isFinite(arr[i]), `${what}[${i}] is finite (got ${arr[i]})`); };
@@ -1183,6 +1184,55 @@ for (const bpm of [92, 126, 150, 174]) {
   assert.ok(dropAt > 0 && Math.abs(diveAt - dropAt) < 0.02, `the dive begins on the drop (drop ${dropAt.toFixed(2)} s, dive ${diveAt.toFixed(2)} s)`);
 }
 {
+  // a breakdown of four bars, wherever it finds the world in its life: by its end the world stands at the brink,
+  // its set-piece put away, leaning over; and the drop is answered on the very step it comes. Nothing on the way is
+  // a jump: not the camera as it leans, not at the moment it is let go.
+  let met = 0, asked = 0, leant = 0;
+  for (const bpm of [100, 126, 150]) {
+    for (let from = 5; from < 30; from += 1.7) {
+      // (the drop comes on the beat or, as often, a frame or two after the grid's)
+      const bar = 4 * 60 / bpm, start = Math.ceil(from / bar) * bar, end = start + 4 * bar + (asked % 3) * 0.02;
+      let dropped = false, answered = false, prev = 0, rest = 0;
+      gridRun(bpm, end + 0.2, 1 / 60, (t, o) => {
+        const x = (t - start) / (end - start);
+        o.build = x > 0 && t < end ? Math.min(1, 1.15 * x) : 0;
+        o.drop = !dropped && t >= end;
+        if (o.drop) { dropped = true; asked++; }
+      }, (S, t, _, wasDiving, wasType, o) => {
+        const zoom = Math.log(S.camOut[2]);
+        if (prev && !S.switched && !wasDiving && wasType !== 'sigil') assert.ok(Math.abs(zoom - prev) < 0.05, `the camera glides through a build and its drop (${(Math.abs(zoom - prev) * 100).toFixed(1)}% in one frame at ${t.toFixed(2)} s, ${bpm} bpm)`);
+        prev = zoom;
+        if (t > start && t < end && S.lean === 0 && !S.diving) rest = zoom;
+        if (S.lean > 0 && !S.diving) leant = Math.max(leant, zoom - rest);
+        if (o.drop && S.diving && !wasDiving) { answered = true; assert.ok(S.piece < 0.05 && S.u > S.cur.desc.diveAt + 0.01 && S.lean === 0, `the plunge begins from where the world leant (u ${S.u.toFixed(3)}, set-piece ${S.piece.toFixed(2)})`); }
+      });
+      if (answered) met++;
+    }
+  }
+  assert.ok(met / asked > 0.9, `a drop after four bars of build finds the world at the brink (${met} of ${asked})`);
+  assert.ok(leant > 0.2 && leant < 0.5, `as the tension climbs the camera is drawn in, by a third or so (${((Math.exp(leant) - 1) * 100).toFixed(0)}%)`);
+}
+{
+  // a dive aims for a bar line, and still lands on one when the bars move under it (a stall, a first drop)
+  for (const shift of [-0.4, -0.2, 0.2, 0.4]) {
+    const bpm = 126, bar = 4 * 60 / bpm;
+    let begun = 0, at = Infinity, lands = 0;
+    gridRun(bpm, 120, 1 / 60, (t, o) => {
+      // (half a second into a dive the music is found to be `shift` seconds further on than was thought, or less far)
+      const s = t > at + 0.5 ? shift : 0, b = (t + s) / bar;
+      o.bar = Math.floor(b); o.barPhase = b - o.bar; o.beatCount = Math.floor(4 * b);
+    }, (S, t, _, wasDiving, wasType, o) => {
+      if (S.diving && !wasDiving && wasType !== 'sigil' && ++begun === 1) at = t;
+      if (S.switched && wasType !== 'sigil') {
+        lands++;
+        const off = Math.min(o.barPhase, 1 - o.barPhase) * bar;
+        assert.ok(off < 0.05, `a dive lands on a bar line though the bars moved by ${shift} s under it (off by ${off.toFixed(3)} s)`);
+      }
+    });
+    assert.ok(lands >= 2, 'dives landed');
+  }
+}
+{
   // a build that never drops does not hold the journey for ever
   let diveAt = -1, brinkAt = -1;
   gridRun(126, 90, 1 / 60, (t, o) => { o.build = 0.8; }, (S, t, bar, wasDiving, wasType) => {
@@ -1341,66 +1391,774 @@ if (WORLDS.eye) {
 }
 
 // ── the ears ──
-function audioFrame() {
-  return { bands: { bass: 0, mids: 0, highs: 0, total: 0 }, beat: { active: false, pulse: 0 }, mids: { active: false, pulse: 0 }, highs: { active: false, pulse: 0 }, rms: 0, spectrum: new Uint8Array(512), waveform: null };
+// What the quale hears, checked at its door: senses.take(field) is handed a
+// field as the app builds it, and what comes out drives the real director.
+// (The brain has a long suite of its own, every tempo and kick pattern through
+// the app's beat detector: scripts/check-qualia-guardian-ears.mjs.)
+
+const SELECTS = {
+  mode: ['journey', ...regJourney], palette: ['drift', ...PALETTE_IDS], backdrop: ['mandala', 'void', 'sky'],
+  mirrors: ['auto', 'off', ...MIRRORS.map(String)], detail: ['auto', 'full', 'balanced', 'light'],
+};
+// The quale's sliders and toggles as guardian.js declares them. (It cannot be loaded
+// here, it brings its pictures with it: they are read off its source, where a param
+// has its min, max and default on the line of its id.)
+const QUALE = readFileSync(new URL('../src/lib/qualia/fx/guardian.js', import.meta.url), 'utf8');
+const SLIDERS = {}, TOGGLES = {}, STARTS = {};
+for (const [, id, type, rest] of QUALE.matchAll(/^[ \t]*\{\s*id:\s*'(\w+)'\s*,[^\n]*?\btype:\s*'(\w+)'([^\n]*)/gm)) {
+  if (type !== 'range' && type !== 'toggle' && type !== 'select') continue;
+  const start = /\bdefault:\s*(?:'([^']*)'|(true|false)\b|(-?[\d.]+))/.exec(rest), range = /\bmin:\s*(-?[\d.]+)\s*,\s*max:\s*(-?[\d.]+)/.exec(rest);
+  assert.ok(start && (type !== 'range' || (range && start[3] !== undefined)), `the param ${id} is declared with its default${type === 'range' ? ', min and max' : ''} on the line of its id (this check reads them there)`);
+  if (type === 'range') { SLIDERS[id] = [+range[1], +range[2]]; STARTS[id] = +start[3]; }
+  else if (type === 'toggle') { TOGGLES[id] = true; STARTS[id] = start[2] === 'true'; }
+  else STARTS[id] = start[1];
 }
-// The app updates audio on its own 60 Hz tick; a render frame sees whatever the last tick left.
-function countKicks(renderFps, bpm, seconds) {
-  const brain = makeBrain();
-  const a = audioFrame();
-  const r = rng(99);
-  let kicks = 0, beats = 0, lastBeat = -1, tickT = 0, t = 0;
-  const dt = 1 / renderFps, beatLen = 60 / bpm;
-  while (t < seconds) {
-    t += dt;
-    let fired = false;
-    while (tickT + 1 / 60 <= t) {
-      tickT += 1 / 60;
-      const idx = Math.floor(tickT / beatLen);
-      const on = idx !== lastBeat;
-      if (on) { lastBeat = idx; beats++; }
-      fired = on;                                          // only the last tick's flag is visible
-      a.beat.active = on;
-      a.beat.pulse = on ? 1 : a.beat.pulse * Math.pow(0.001, 1 / 60);
-      const ph = (tickT / beatLen) % 1;
-      a.bands.bass = 0.3 + 0.5 * Math.exp(-ph * 7); a.bands.mids = 0.3; a.bands.highs = 0.2;
-      a.bands.total = (a.bands.bass + 0.5) / 3; a.rms = 0.5;
-      for (let i = 0; i < 512; i++) a.spectrum[i] = 60 + 100 * r();
+{
+  // every param the quale declares is one the senses clean, to the range it is declared with:
+  // a param added to guardian.js gets its line in guardian/senses.js, and then all that follows here
+  for (const id of ['pace', 'wrath', 'glow', 'trails', 'echo', 'trip', 'seed', 'reactivity', 'poseReactivity']) assert.ok(SLIDERS[id], `guardian.js declares the slider ${id}`);
+  assert.ok(TOGGLES.dive && TOGGLES.auto && 'mode' in STARTS, 'guardian.js declares the toggles dive and auto and the select mode');
+  const handed = (/makeSenses\(\{([^}]*)\}\)/.exec(QUALE) || ['', ''])[1];
+  const first = makeSenses(SELECTS).take({}).params;
+  for (const id in STARTS) {
+    const senses = makeSenses(SELECTS), given = (v) => senses.take({ params: { [id]: v } }).params[id];
+    if (id in SLIDERS) {
+      const [lo, hi] = SLIDERS[id];
+      assert.ok(first[id] === STARTS[id] && given(lo - 1) === lo && given(hi + 1) === hi && given('x') === hi,
+        `the slider ${id} is cleaned by the senses, ${lo}..${hi} from ${STARTS[id]}: in guardian/senses.js it wants "params.${id} = num(raw.${id}, ${lo}, ${hi}, params.${id});" in take() and "${id}: ${STARTS[id]}" in params`);
+    } else if (id in TOGGLES) {
+      assert.ok(first[id] === STARTS[id] && given(!STARTS[id]) === !STARTS[id] && given('x') === !STARTS[id],
+        `the toggle ${id} is cleaned by the senses, from ${STARTS[id]}: in guardian/senses.js it wants "params.${id} = flag(raw.${id}, params.${id});" in take() and "${id}: ${STARTS[id]}" in params`);
+    } else {
+      assert.ok(new RegExp(`\\b${id}\\s*:`).test(handed) && SELECTS[id], `the select ${id} is handed to makeSenses() with its options, in create() of guardian.js (and to SELECTS here)`);
+      assert.ok(first[id] === STARTS[id] && given('x') === STARTS[id], `the select ${id} starts at ${STARTS[id]}, the first of its options, and takes no other word`);
     }
-    void fired;
-    const o = brain.step(a, dt, t);
-    if (o.kick) kicks++;
-    finite(o.spec, 'spec'); finite(o.kicks, 'kicks');
-    for (const k of ['on', 'bass', 'mids', 'highs', 'energy', 'level', 'kickEnv']) assert.ok(o[k] >= 0 && o[k] <= 1.0001, `${k} in 0..1 (${o[k]})`);
   }
-  return { kicks, beats };
 }
-for (const fps of [24, 30, 60, 144]) {
-  for (const bpm of [90, 126, 150]) {
-    const { kicks, beats } = countKicks(fps, bpm, 30);
-    assert.ok(Math.abs(kicks - beats) <= 2, `one kick per beat at ${fps} fps, ${bpm} bpm (${kicks} for ${beats})`);
+
+// Simulated music, as the app hands it over: its audio engine ticks 60 times a
+// second, and a rendered frame sees what the last tick left (an onset's flag
+// for that one tick, its pulse fading after it). kind: 'steady', 'pad', 'mute'
+// (a source that is silent) or 'song': 16 bars round and round, 8 of groove,
+// a 4-bar breakdown (no kick, the highs climbing), then 4 bars louder than
+// before, so the drop is on beat 48 of every 64.
+function makeMusic(kind, bpm = 126, gain = 1) {
+  const onset = () => ({ active: false, pulse: 0 });
+  const frame = { bands: { bass: 0, mids: 0, highs: 0, total: 0 }, beat: onset(), mids: onset(), highs: onset(), rms: 0, spectrum: new Uint8Array(64), waveform: null };
+  const P = 60 / bpm, fade = Math.pow(0.001, 1 / 60), drums = kind === 'steady' || kind === 'song', kicks = [];
+  let n = 0, lastBeat = -1, lastAnd = -1;
+  // the frame as it stands at time t
+  function to(t) {
+    const bd = frame.bands;
+    while ((n + 1) / 60 <= t + 1e-9) {
+      n++;
+      const tt = n / 60, pos = tt / P, b = Math.floor(pos), bar = (b >> 2) % 16;
+      let kickOn = drums, level = kind === 'mute' ? 0 : gain, rise = 0;
+      if (kind === 'song' && bar >= 8) {
+        if (bar < 12) { kickOn = false; rise = ((pos / 4) % 16 - 8) / 4; level *= 0.45 + 0.35 * rise; } else level *= 1.25;
+      }
+      if (kind === 'pad') level *= 0.55 + 0.3 * Math.sin(tt * 0.21);
+      const kick = kickOn ? Math.exp(-(pos - b) * 7) : 0;
+      const and = Math.floor(pos + 0.5), hat = drums ? Math.exp(-(pos + 0.5 - and) * 14) * (0.6 + 0.6 * rise) : 0;
+      bd.bass = Math.min(1, level * (0.26 + 0.14 * Math.sin(tt * 0.7) + 0.52 * kick));
+      bd.mids = Math.min(1, level * (0.30 + 0.16 * Math.sin(tt * 0.43 + 1)));
+      bd.highs = Math.min(1, level * (0.16 + 0.10 * Math.sin(tt * 1.9)) + gain * (0.30 * hat + 0.35 * rise));
+      bd.total = (bd.bass + bd.mids + bd.highs) / 3;
+      frame.rms = Math.min(1, 0.9 * bd.total + 0.25 * kick * level);
+      const onKick = kickOn && b !== lastBeat, onSnare = onKick && (b & 1) === 1, onHat = drums && and !== lastAnd;
+      lastBeat = b; lastAnd = and;
+      frame.beat.active = onKick; frame.beat.pulse = onKick ? 1 : frame.beat.pulse * fade;
+      frame.mids.active = onSnare; frame.mids.pulse = onSnare ? 1 : frame.mids.pulse * fade;
+      frame.highs.active = onHat; frame.highs.pulse = onHat ? 1 : frame.highs.pulse * fade;
+      if (onKick) kicks.push(tt);
+    }
+    const s = frame.spectrum;
+    for (let i = 0; i < 64; i++) {
+      const v = i < 6 ? bd.bass : i < 28 ? bd.mids * (1.2 - i / 40) : bd.highs * (1.4 - i / 60);
+      s[i] = v >= 1 ? 255 : (v * 255) | 0;
+    }
+    return frame;
+  }
+  return { to, kicks, P };
+}
+
+// One frame of the quale's update(), as far as it needs no GL: the senses take
+// the field, the director is given what they made of it.
+function makeShow(params = {}) {
+  const senses = makeSenses(SELECTS);
+  const field = { params: { ...params }, audio: null, dt: 0, time: 0, pose: null, channels: null };
+  const d = makeDirector(REG, { seed: 9, index: 0 });
+  const inp = inputs({ o: senses.o, aspect: 9 / 16 });
+  function frame(f = field) {
+    const s = senses.take(f);
+    inp.pace = s.params.pace; inp.auto = s.params.auto; inp.mode = s.params.mode; inp.palette = s.params.palette;
+    inp.wrath = s.params.wrath; inp.gazeX = s.headX; inp.gazeY = s.headY;
+    d.step(s.dt, inp);
+    return s;
+  }
+  return { senses, hear: senses.hear, o: senses.o, field, S: d.S, frame };
+}
+
+// Every number the brain gives (UNIT), and every number the picture is driven by (HEARD), is in its range.
+const UNIT = ['on', 'idle', 'bass', 'mids', 'highs', 'bassN', 'midsN', 'highsN', 'energy', 'level', 'kickEnv', 'snareEnv', 'hatEnv', 'kickAmp', 'beatConf', 'beatPhase', 'barPhase', 'phrasePhase', 'build', 'dropEnv', 'calm'];
+const HEARD = ['on', 'energy', 'bass', 'mids', 'highs', 'kickEnv', 'beatConf', 'barPhase', 'build', 'dropEnv', 'calm'];
+function outOfRange(o, unit) {
+  for (const k of unit) if (!(o[k] >= 0 && o[k] <= 1)) return `${k} = ${o[k]}`;
+  if (!(o.period > 0.3 && o.period < 0.9)) return `period = ${o.period}`;
+  if (!(Number.isInteger(o.beatCount) && o.beatCount >= 0 && Number.isInteger(o.bar) && o.bar >= 0)) return `beat ${o.beatCount}, bar ${o.bar}`;
+  if (typeof o.drop !== 'boolean') return `drop is ${typeof o.drop}`;
+  for (let i = 0; i < NSPEC; i++) if (!(o.spec[i] >= 0 && o.spec[i] <= 1)) return `spec[${i}] = ${o.spec[i]}`;
+  for (let i = 0; i < 4; i++) {
+    if (!(o.kicks[i] >= 0 && o.kicks[i] <= 30) || (i && o.kicks[i] < o.kicks[i - 1])) return `kicks = ${Array.from(o.kicks)}`;
+    if (!(o.kickAmps[i] >= 0 && o.kickAmps[i] <= 1)) return `kickAmps[${i}] = ${o.kickAmps[i]}`;
+  }
+  return null;
+}
+function sane(show, what) {
+  const bad = outOfRange(show.hear, UNIT) || outOfRange(show.o, HEARD);
+  if (bad) assert.fail(`${what}: ${bad}`);
+  const S = show.S;
+  if (!(S.t - S.t === 0 && S.u >= 0 && S.u <= 1 && S.kick >= 0 && S.kick <= 1 && S.bass >= 0 && S.bass <= 1)) assert.fail(`${what}: the journey is not a number (t ${S.t}, u ${S.u}, kick ${S.kick}, bass ${S.bass})`);
+}
+// Play `music` (or, with none, the audio switched off) to a show for `seconds` at `fps`.
+function play(show, music, fps, seconds, each, what = 'playing') {
+  const n = Math.round(seconds * fps), field = show.field;
+  for (let i = 1; i <= n; i++) {
+    const t = i / fps;
+    field.audio = music ? music.to(t) : null; field.dt = 1 / fps; field.time = t;
+    const was = show.S.diving, wasType = show.S.cur.type;
+    show.frame();
+    sane(show, what);
+    if (each) each(show.S, t, was, wasType);
+  }
+}
+
+for (const fps of [15, 30, 60, 144]) {
+  // every kick is heard once, in the frame it arrives in, at any frame rate; the beat is found within a few of them
+  const show = makeShow(), music = makeMusic('steady', 126), h = show.hear, P = music.P;
+  const heard = [];
+  let lockedAt = -1, phase = 0;
+  play(show, music, fps, 14, (S, t) => {
+    if (h.kick) heard.push(t);
+    if (lockedAt < 0 && h.beatConf >= 0.5) lockedAt = t;
+    if (t > 6) { let e = h.beatCount + h.beatPhase - t / P; e -= Math.round(e); phase = Math.max(phase, Math.abs(e) * P); }
+  }, `steady at ${fps} fps`);
+  const played = music.kicks.filter((t) => t >= 1 / fps - 1e-9);     // (one from before the first frame is only a pulse in flight)
+  assert.equal(heard.length, played.length, `one kick heard for each one played at ${fps} fps (${heard.length} for ${played.length})`);
+  heard.forEach((t, i) => assert.ok(t >= played[i] - 1e-6 && t < played[i] + 1 / fps + 1e-6, `at ${fps} fps kick ${i} is heard in the frame it arrives in (played ${played[i].toFixed(3)}, heard ${t.toFixed(3)})`));
+  assert.ok(lockedAt > 0 && (lockedAt - played[0]) / P <= 4, `at ${fps} fps the beat is trusted within four beats (${((lockedAt - played[0]) / P).toFixed(1)})`);
+  assert.ok(Math.abs(h.bpm - 126) < 1.3, `at ${fps} fps the tempo is found (${h.bpm.toFixed(1)} for 126)`);
+  assert.ok(phase < 0.75 / fps + 0.02, `at ${fps} fps the grid is on the music's beats (off by up to ${(phase * 1000).toFixed(0)} ms)`);
+  assert.ok(h.on > 0.999 && h.build < 0.05 && h.dropCount === 0, `a steady groove at ${fps} fps is neither a build nor a drop`);
+}
+for (const [bpm, fps] of [[126, 60], [140, 30]]) {
+  // ears and journey together on a steady groove: dives begin and land on the brain's own bar lines
+  const show = makeShow(), h = show.hear;
+  let starts = 0, lands = 0;
+  play(show, makeMusic('steady', bpm), fps, 75, (S, t, was, wasType) => {
+    const off = Math.min(h.barPhase, 1 - h.barPhase) * 4 * h.period;       // seconds from the brain's nearest bar line
+    if (S.diving && !was && wasType !== 'sigil') { starts++; assert.ok(off < 1.01 / fps + 1e-6, `at ${bpm} bpm a dive begins on a bar line the ears heard (off by ${off.toFixed(3)} s at ${t.toFixed(2)} s)`); }
+    if (S.switched && wasType !== 'sigil') { lands++; assert.ok(off < 2.01 / fps + 1e-6, `at ${bpm} bpm a dive lands on a bar line the ears heard (off by ${off.toFixed(3)} s at ${t.toFixed(2)} s)`); }
+  }, `steady ${bpm}`);
+  assert.ok(starts >= 2 && lands >= 2, `with the ears on a groove at ${bpm} bpm the journey keeps moving (${starts} dives begun, ${lands} landed)`);
+}
+{
+  // the song: its drops and no others; the grid is kept through each breakdown, a world the build has hold of is
+  // not let go before the drop, and a drop is answered with the plunge (unless a dive is under way already)
+  const show = makeShow(), music = makeMusic('song', 126), h = show.hear, o = show.o, P = music.P;
+  const drops = [], dives = [];
+  let trust = 1, topBuild = 0, strayBuild = 0, early = 0, lands = 0, astray = 0;
+  play(show, music, 30, 4 * 64 * P - 1, (S, t, was, wasType) => {
+    const b = (t / P) % 64;                                  // beats into the round: the breakdown is 32..48
+    if (h.drop) drops.push({ t, falling: (S.diving && was) || S.switched, held: !(S.diving && was) && S.u >= S.cur.desc.diveAt });
+    // (the first drop sets where the bars are: the ears slide theirs onto it over the next beats, and the dive it sets off lands on them)
+    if (S.switched && drops.length) { lands++; astray = Math.max(astray, Math.min(h.barPhase, 1 - h.barPhase) * 4 * h.period); }
+    if (b > 33 && b < 47.9) { trust = Math.min(trust, o.beatConf); topBuild = Math.max(topBuild, h.build); }
+    if (t > 8 && (b < 31 || b > 53)) strayBuild = Math.max(strayBuild, h.build);
+    if (S.diving && !was && wasType !== 'sigil') { dives.push(t); if (o.build > 0.35 && b > 33 && b < 47.9) early++; }
+  }, 'the song');
+  const want = [0, 1, 2, 3].map((k) => (48 + 64 * k) * P);
+  assert.equal(drops.length, want.length, `the song has ${want.length} drops, and ${drops.length} are heard (at ${drops.map((d) => d.t.toFixed(2))})`);
+  drops.forEach((d, i) => assert.ok(d.t >= want[i] - 1e-6 && d.t < want[i] + 0.1, `drop ${i} is heard as it happens (played ${want[i].toFixed(2)}, heard ${d.t.toFixed(2)})`));
+  assert.ok(topBuild > 0.6 && strayBuild < 0.08, `the breakdown is a build (${topBuild.toFixed(2)}) and the groove is not (${strayBuild.toFixed(2)})`);
+  assert.ok(trust >= 0.5, `the picture keeps the beat grid through a breakdown (its trust fell to ${trust.toFixed(2)})`);
+  assert.equal(early, 0, 'a world the build has hold of is not let go before the drop');
+  let held = 0, answered = 0;
+  drops.forEach((d, i) => {
+    if (d.falling) return;
+    const after = dives.find((x) => x >= d.t - 1e-6) - d.t;
+    answered++;
+    assert.ok(after < 2.6, `drop ${i} is answered with a dive (${(after).toFixed(2)} s later)`);
+    if (d.held) { held++; assert.ok(after < P + 2 / 30, `a world held at the brink for its drop plunges within a beat of it (drop ${i}: ${after.toFixed(2)} s)`); }
+  });
+  assert.ok(answered >= 3 && held >= 3, `drops find worlds to plunge (${answered} of ${drops.length}), most of them held at the brink by the build (${held})`);
+  assert.equal(o.drops, drops.length, 'the picture\'s count of drops is theirs');
+  assert.ok(lands >= 3 && astray < 2.01 / 30, `once the first drop has set the bars, every dive, hurried or not, lands on one (${lands} landings, off by up to ${astray.toFixed(3)} s)`);
+}
+for (const kind of [null, 'mute', 'pad']) {
+  // nothing playing (no source, or a silent one): the idle clock, and the journey goes on. A pad is sound without a beat.
+  const show = makeShow(), h = show.hear, o = show.o;
+  let kicks = 0, waves = 0, newest = 30, lo = 1, hi = 0, top = 0, lands = 0, stands = 0, least = 1, most = 0;
+  play(show, kind && makeMusic(kind), 60, 60, (S, t) => {
+    if (h.kick) kicks++;
+    if (o.kicks[0] < newest) waves++;
+    newest = o.kicks[0];
+    lo = Math.min(lo, o.bass); hi = Math.max(hi, o.bass); top = Math.max(top, o.kickEnv);
+    for (let i = 0; i < NSPEC; i++) { stands += o.spec[i] / (NSPEC * 3600); least = Math.min(least, o.spec[i]); most = Math.max(most, o.spec[i]); }
+    if (S.switched) lands++;
+  }, kind || 'audio off');
+  assert.ok(lands >= 2 && show.S.t > 30, `with ${kind || 'the audio off'} the journey keeps moving (${lands} dives in a minute)`);
+  if (kind === 'pad') {
+    assert.ok(h.on > 0.999 && kicks === 0 && h.beatConf < 0.05 && h.calm > 0.5 && h.build < 0.05, 'a pad is sound with no beat: calm, no kicks, no grid to trust');
+    assert.ok(Math.abs(show.senses.gain - 1) < 1e-9, 'sound without a beat is taken at the level it comes in at');
+    continue;
+  }
+  assert.ok(h.on === 0 && h.idle === 1 && o.on === 0, `${kind || 'audio off'}: silence is idle`);
+  assert.ok(lo > 0.05 && hi - lo > 0.05 && hi < 0.3, `idle breathes, quietly (bass ${lo.toFixed(2)}..${hi.toFixed(2)})`);
+  assert.ok(Math.abs(kicks - 80) <= 1, `the idle clock beats 80 times a minute (${kicks})`);
+  assert.ok(top > 0.2 && top < 0.33, `its kicks are soft (${top.toFixed(2)})`);
+  assert.ok(Math.abs(waves - 40) <= 1, `every other one of them sends a wave through the picture (${waves})`);
+  assert.ok(o.beatConf === 0, 'idle has no grid to trust');
+  // (the worlds take the length of a spike or a mane from the spectrum: this is the level they are drawn for)
+  assert.ok(Math.abs(stands - 0.30) < 0.02 && least > 0.02 && most < 0.7, `idle has a spectrum, standing at 0.3 (on average ${stands.toFixed(3)}, between ${least.toFixed(2)} and ${most.toFixed(2)})`);
+}
+{
+  // a quiet source and a hot one give the same picture; a quiet passage still stands below a loud one
+  const mean = {};
+  for (const gain of [0.4, 1, 2.2]) {
+    const show = makeShow(), o = show.o, P = 60 / 126;
+    let groove = 0, ng = 0, low = 0, nl = 0, trust = 1;
+    play(show, makeMusic('song', 126, gain), 20, 3 * 64 * P - 1, (S, t) => {
+      const b = (t / P) % 64;
+      if (b > 33 && b < 47.9) trust = Math.min(trust, o.beatConf);
+      if (t < 61) return;                                    // (two rounds for the level to be learnt)
+      if (b > 2 && b < 30) { groove += o.energy; ng++; } else if (b > 34 && b < 44) { low += o.energy; nl++; }
+    }, `the song at gain ${gain}`);
+    mean[gain] = [groove / ng, low / nl];
+    assert.ok(trust >= 0.5, `at gain ${gain} the beat grid is kept through the breakdowns (its trust fell to ${trust.toFixed(2)})`);
+  }
+  for (const gain of [0.4, 2.2]) assert.ok(Math.abs(mean[gain][0] / mean[1][0] - 1) < 0.2, `a source ${gain} times as loud drives the picture as hard (energy ${mean[gain][0].toFixed(2)} for ${mean[1][0].toFixed(2)})`);
+  for (const gain of [0.4, 1, 2.2]) assert.ok(mean[gain][1] < 0.75 * mean[gain][0], `at gain ${gain} the breakdown still stands below the groove (${mean[gain][1].toFixed(2)} under ${mean[gain][0].toFixed(2)})`);
+  // …but only so far: what is barely there is not blown up into a show
+  const faint = makeShow(), idle = makeBrain();
+  let top = 0, least = 1;
+  play(faint, makeMusic('steady', 126, 0.06), 20, 40, (S, t) => { idle.step(null, 1 / 20, t); if (t > 30) { top = Math.max(top, faint.o.energy); least = Math.min(least, faint.o.on); } }, 'a faint source');
+  assert.ok(Math.abs(faint.senses.gain - 3) < 1e-9 && top < 0.12, `a source far too faint is brought up three times and no more (gain ${faint.senses.gain.toFixed(2)}, energy up to ${top.toFixed(2)})`);
+  // …and faint as it is, its beat is trusted and so the picture is all its own: the waves are its kicks, not the idle clock's
+  assert.ok(least === 1 && faint.o.beatConf >= 0.5 && Math.abs(faint.o.kicks[1] - faint.o.kicks[0] - 60 / 126) < 0.03,
+    `a beat that is trusted carries the picture however faint it is (${least.toFixed(2)} of the picture is its own, its waves ${(faint.o.kicks[1] - faint.o.kicks[0]).toFixed(3)} s apart)`);
+  // …and when it stops, what is left is the idle clock's own breathing, not that brought up as well
+  play(faint, null, 20, 6, (S, t) => idle.step(null, 1 / 20, t), 'after a faint source');
+  assert.ok(faint.o.on === 0 && ['bass', 'mids', 'highs'].every((k) => Math.abs(faint.o[k] - idle.o[k]) < 1e-9), `after a faint source, silence is the idle clock's own level (bass ${faint.o.bass.toFixed(3)} for ${idle.o.bass.toFixed(3)})`);
+}
+{
+  // sound that is barely there (a line left open with nothing playing on it, a room) is heard, but is no
+  // picture by itself: the idle clock makes up the rest, so that the picture is not left with next to nothing
+  // in it. (The ears' own gate is a hard one, at an rms of 0.01: nothing may step there.)
+  const hiss = (level) => {
+    const r = rng(3), onset = () => ({ active: false, pulse: 0 });
+    const frame = { bands: { bass: 0, mids: 0, highs: 0, total: 0 }, beat: onset(), mids: onset(), highs: onset(), rms: 0, spectrum: new Uint8Array(64), waveform: null };
+    return { to() {
+      const L = level * (0.8 + 0.4 * r()), bd = frame.bands;
+      bd.bass = L * 1.2; bd.mids = L; bd.highs = L * 0.8; bd.total = L; frame.rms = L * 0.7;
+      frame.spectrum.fill(Math.round(L * 255));
+      return frame;
+    } };
+  };
+  const run = (level) => {
+    const show = makeShow(), o = show.o;
+    let energy = 0, on = 0, n = 0, waves = 0, newest = 30, lands = 0;
+    play(show, level > 0 ? hiss(level) : null, 30, 90, (S, t) => {
+      if (o.kicks[0] < newest) waves++;
+      newest = o.kicks[0];
+      if (S.switched) lands++;
+      if (t > 30) { energy += o.energy; on += o.on; n++; }
+    }, `a level of ${level}`);
+    return { level, energy: energy / n, waves, lands, on: on / n, heard: show.hear.on };
+  };
+  const off = run(0), under = run(0.01), runs = [0.02, 0.05, 0.09, 0.16].map(run), over = runs[0];
+  assert.ok(under.heard === 0 && over.heard > 0.999, `the ears' gate is between a level of 0.01 and one of 0.02 (on ${under.heard} and ${over.heard})`);
+  assert.ok(Math.abs(over.energy - under.energy) < 0.25 * off.energy && Math.abs(over.waves - under.waves) <= 2,
+    `nothing steps at the gate (energy ${under.energy.toFixed(3)} under it and ${over.energy.toFixed(3)} over, ${under.waves} and ${over.waves} kick waves)`);
+  // (the idle clock's own energy is 0.13 on average: a source takes the picture over as it grows as loud)
+  runs.forEach((faint, i) => {
+    const want = Math.min(1, faint.level * 1.1 / off.energy);
+    assert.ok(faint.heard > 0.999 && Math.abs(faint.on - want) < 0.12 && (i === 0 || faint.on > runs[i - 1].on), `at a level of ${faint.level} the picture is ${Math.round(want * 100)}% what was heard (${faint.on.toFixed(2)})`);
+    assert.ok(faint.energy > 0.7 * off.energy && faint.lands >= off.lands - 1,
+      `…and has no less than most of what there is with the audio off in it (energy ${faint.energy.toFixed(3)} for ${off.energy.toFixed(3)}, ${faint.lands} dives for ${off.lands})`);
+  });
+  assert.ok(Math.abs(over.waves - off.waves) <= 2 && runs[3].on > 0.999, `under what is barely there the idle clock still sends its waves (${over.waves} for ${off.waves}); a source as loud as the idle clock has the picture to itself`);
+}
+{
+  // what a beat taught about its source is kept through a breakdown, however long the build holds the grid, and
+  // for half a minute after a beat that simply ends; then it is let go, and what plays by then is taken as it comes
+  for (const gain of [0.4, 2.2]) {
+    const show = makeShow(), groove = makeMusic('steady', 126, gain), pad = makeMusic('pad', 126, 1 / gain);
+    let taught = 0, early = 0, kept = 0;
+    play(show, { to: (t) => (t < 40 ? groove.to(t) : pad.to(t)) }, 20, 190, (S, t) => {
+      if (t > 39.9 && t <= 40) taught = show.senses.gain;
+      if (t > 54.9 && t <= 55) early = show.senses.gain;      // (the grid is let go some 5 s after the last kick: until then the ears go on learning)
+      if (t > 71.9 && t <= 72) kept = show.senses.gain;
+    }, `a beat at gain ${gain}, then none`);
+    const far = (g) => (gain < 1 ? g > 1.4 : g < 0.8);
+    assert.ok(far(taught), `a beat at gain ${gain} teaches the level of its source (levels are taken ${taught.toFixed(2)} times)`);
+    assert.ok(far(kept) && Math.abs(kept / early - 1) < 0.06, `half a minute after the last kick that is still known (levels are taken ${kept.toFixed(2)} times; ${early.toFixed(2)} a quarter of a minute in)`);
+    assert.ok(Math.abs(show.senses.gain - 1) < 0.05, `two and a half minutes after it, it is let go (levels are taken ${show.senses.gain.toFixed(2)} times)`);
   }
 }
 {
-  // nothing playing: it still breathes, and says so
-  const brain = makeBrain();
-  const a = audioFrame();
-  a.spectrum = null;
-  let kicks = 0;
-  for (let i = 0; i < 60 * 30; i++) { const o = brain.step(a, 1 / 60, i / 60); if (o.kick) kicks++; }
-  const o = brain.o;
-  assert.ok(o.on < 0.01 && o.idle > 0.99, 'silence is idle');
-  assert.ok(o.bass > 0.05 && o.energy > 0.05, 'idle still breathes');
-  assert.ok(kicks >= 8 && kicks <= 24, `idle has a slow heartbeat (${kicks} in 30 s)`);
-  assert.equal(o.spec.length, NSPEC);
-  assert.ok(o.spec.some((v) => v > 0.05), 'idle spectrum is not flat zero');
+  // when the kicks stop and nothing builds, the grid is let go (and the journey with it: it no longer waits for bar lines)
+  const show = makeShow(), groove = makeMusic('steady', 126), pad = makeMusic('pad', 126);
+  let kept = 1;
+  play(show, { to: (t) => (t < 10 ? groove.to(t) : pad.to(t)) }, 30, 22, (S, t) => { if (t > 9 && t < 10) kept = Math.min(kept, show.o.beatConf); }, 'a groove that ends');
+  assert.ok(kept > 0.9 && show.o.beatConf < 0.5, `a grid no kick has confirmed for two dozen beats is not trusted (trust ${show.o.beatConf.toFixed(2)}, from ${kept.toFixed(2)})`);
+}
+
+// ── reactivity: how much the picture listens ──
+{
+  // at 0 it is the audio switched off, whatever plays: the same picture, number for number
+  const deaf = makeShow({ reactivity: 0 }), off = makeShow(), music = makeMusic('song', 126);
+  const sKeys = Object.keys(deaf.S).filter((k) => typeof deaf.S[k] === 'number');
+  const sig = ({ o, S }) => [o.on, o.energy, o.bass, o.mids, o.highs, o.kickEnv, o.beatConf, o.build, o.dropEnv, o.calm, +o.drop, ...o.spec, ...o.kicks, ...o.kickAmps, ...sKeys.map((k) => S[k]), S.cur.seed, S.nxt.seed];
+  for (let i = 1; i <= 60 * 45; i++) {
+    const t = i / 60;
+    deaf.field.audio = music.to(t); off.field.audio = null;
+    deaf.field.dt = off.field.dt = 1 / 60; deaf.field.time = off.field.time = t;
+    deaf.frame(); off.frame();
+    const a = sig(deaf), b = sig(off);
+    for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) assert.fail(`reactivity 0 is not the audio off: number ${k} differs at ${t.toFixed(2)} s (${a[k]} for ${b[k]})`);
+    assert.equal(deaf.S.cur.type, off.S.cur.type, 'reactivity 0: the same world as with the audio off');
+  }
+  assert.ok(deaf.hear.on > 0.999 && Math.abs(deaf.hear.bpm - 126) < 1.3, '…while the ears go on listening (the tempo is there when the slider comes back)');
 }
 {
-  // a connected but silent source is idle too (non-null spectrum, no sound)
+  // in between it is continuous: at every instant, neighbouring settings of the slider give neighbouring pictures,
+  // nothing leaves its range, more listening is more level, and the beat grid does not know the slider exists
+  const R = Array.from({ length: 17 }, (_, i) => i / 8);
+  const shows = R.map((r) => makeShow({ reactivity: r })), music = makeMusic('song', 126);
+  const energy = R.map(() => 0), kick = R.map(() => 0);
+  const LEVELS = ['on', 'energy', 'bass', 'mids', 'highs', 'kickEnv', 'build', 'dropEnv', 'calm'];
+  for (let i = 1; i <= 20 * 27; i++) {
+    const t = i / 20, f = music.to(t);
+    shows.forEach((s, k) => {
+      s.field.audio = f; s.field.dt = 1 / 20; s.field.time = t;
+      s.senses.take(s.field);
+      const bad = outOfRange(s.o, HEARD);
+      if (bad) assert.fail(`reactivity ${R[k]}: ${bad}`);
+      energy[k] += s.o.energy / (20 * 27); kick[k] = Math.max(kick[k], s.o.kickEnv);
+    });
+    for (let k = 1; k < R.length; k++) {
+      const a = shows[k - 1].o, b = shows[k].o;
+      for (const key of LEVELS) if (Math.abs(b[key] - a[key]) > 0.125 + 1e-9) assert.fail(`${key} steps by ${Math.abs(b[key] - a[key]).toFixed(3)} between reactivity ${R[k - 1]} and ${R[k]} (at ${t.toFixed(2)} s)`);
+      for (let j = 0; j < NSPEC; j++) if (Math.abs(b.spec[j] - a.spec[j]) > 0.125 + 1e-6) assert.fail(`spec[${j}] steps between reactivity ${R[k - 1]} and ${R[k]} (at ${t.toFixed(2)} s)`);
+      if (Math.abs(b.beatConf - a.beatConf) > 0.25 + 1e-9) assert.fail(`the grid's trust steps between reactivity ${R[k - 1]} and ${R[k]} (at ${t.toFixed(2)} s)`);
+      if (a.period !== b.period || a.beatCount !== b.beatCount || a.bar !== b.bar || a.barPhase !== b.barPhase) assert.fail(`the beat grid moves with the slider (reactivity ${R[k - 1]} and ${R[k]}, at ${t.toFixed(2)} s)`);
+    }
+  }
+  for (let k = 1; k < R.length; k++) assert.ok(energy[k] > energy[k - 1], `more listening is more level (energy ${energy[k].toFixed(3)} at ${R[k]}, ${energy[k - 1].toFixed(3)} at ${R[k - 1]})`);
+  assert.ok(energy[16] > 1.3 * energy[8] && energy[8] > 1.3 * energy[0], `from idle through what was heard to twice as keen (energy ${energy[0].toFixed(2)}, ${energy[8].toFixed(2)}, ${energy[16].toFixed(2)})`);
+  const at1 = shows[8];
+  assert.ok(at1.o.kickEnv === at1.hear.kickEnv && at1.o.build === at1.hear.build && at1.o.calm === at1.hear.calm && at1.o.on === at1.hear.on, 'at 1 the picture hears what was heard');
+  // a wave carries its kick's strength, times what that kick counts for in the picture: the music's kicks from
+  // half listening up (three quarters of their strength at 0.75), the idle clock's own soft ones below that
+  const amps = (k) => Array.from(shows[k].o.kickAmps);
+  assert.ok(amps(8).every((v) => v > 0.5) && amps(6).every((v, i) => Math.abs(v - 0.75 * amps(8)[i]) < 1e-6),
+    `at 0.75 the music's kicks count three quarters (strengths ${amps(6).map((v) => v.toFixed(2)).join(' ')} for ${amps(8).map((v) => v.toFixed(2)).join(' ')} at 1)`);
+  assert.ok(amps(0).every((v) => v >= 0.2 && v <= 0.33) && amps(2).every((v, i) => Math.abs(v - 0.75 * amps(0)[i]) < 1e-6),
+    `at 0.25 the idle clock's kicks count three quarters (strengths ${amps(2).map((v) => v.toFixed(2)).join(' ')} for ${amps(0).map((v) => v.toFixed(2)).join(' ')} at 0)`);
+  assert.ok(kick[16] <= 1 && kick[16] < kick[8] * 1.1, `at 2 a kick is no harder a blow than at 1 (${kick[16].toFixed(3)} for ${kick[8].toFixed(3)})`);
+}
+{
+  // all the way up, on a source that is far too hot, from its first note (before its level is known): pinned
+  // at the top at times, never past it
+  const show = makeShow({ reactivity: 2 }), o = show.o;
+  let top = 0;
+  play(show, makeMusic('song', 126, 2.2), 20, 32, () => { top = Math.max(top, o.energy, o.bass, o.kickEnv, o.spec[2]); }, 'a hot source at reactivity 2');
+  assert.ok(top > 0.95 && top <= 1, `a hot source at reactivity 2 fills the range and stays in it (top ${top.toFixed(3)})`);
+}
+{
+  // however the slider is thrown about (a pattern writing it on every frame, end to end), it is followed, not
+  // obeyed at once; the journey is jolted about as much as the music alone jolts it (a kick out of a quiet
+  // moment is the hardest push there is, with or without the slider); the grid is the one it would have been
+  const still = makeShow({ reactivity: 2 }), wild = makeShow({ reactivity: 2 }), music = makeMusic('steady', 126);
+  const KEYS = ['kick', 'bass', 'mids', 'highs', 'swell', 'build', 'drop'];
+  const jolt = { still: 0, wild: 0 };
+  let slew = 0, was = 2, least = 2, most = 0;
+  const prev = { still: KEYS.map(() => 0), wild: KEYS.map(() => 0) };
+  // how much a level shivers from frame to frame: how far each value lies from the middle of its two neighbours
+  const shiver = { still: 0, wild: 0 }, last = { still: [0, 0], wild: [0, 0] };
+  for (let i = 1; i <= 60 * 24; i++) {
+    const t = i / 60, f = music.to(t);
+    wild.field.params.reactivity = i < 60 * 12 ? (i & 1) * 2 : (Math.floor(i / 20) & 1) * 2;      // every frame, then three times a second
+    for (const [name, s] of [['still', still], ['wild', wild]]) {
+      s.field.audio = f; s.field.dt = 1 / 60; s.field.time = t;
+      s.frame();
+      sane(s, `slider ${name}`);
+      KEYS.forEach((k, j) => { if (t > 2) jolt[name] = Math.max(jolt[name], Math.abs(s.S[k] - prev[name][j])); prev[name][j] = s.S[k]; });
+      const [e2, e1] = last[name];
+      if (t > 2 && t < 12) shiver[name] += Math.abs(e1 - (e2 + s.o.energy) / 2) / 600;
+      last[name][0] = e1; last[name][1] = s.o.energy;
+    }
+    if (t > 2 && t < 12) { least = Math.min(least, wild.senses.listen); most = Math.max(most, wild.senses.listen); }
+    slew = Math.max(slew, Math.abs(wild.senses.listen - was)); was = wild.senses.listen;
+    for (const k of ['period', 'beatCount', 'bar', 'barPhase', 'bpm', 'on', 'beatConf']) if (wild.hear[k] !== still.hear[k]) assert.fail(`the ears' ${k} moves with the slider (at ${t.toFixed(2)} s)`);
+    for (const k of ['period', 'beatCount', 'bar', 'barPhase']) if (wild.o[k] !== still.o[k]) assert.fail(`the picture's ${k} moves with the slider (at ${t.toFixed(2)} s)`);
+  }
+  assert.ok(slew > 0.1 && slew < 0.3, `the slider is followed, never obeyed at once (a jump from end to end moved it ${slew.toFixed(3)} in a frame)`);
+  // written end to end on every frame it cannot be followed, and no easing takes all of that away: what is left of
+  // it is under a twentieth of the swing at 60 frames a second, and the levels shiver by no more than that
+  assert.ok(most - least < 0.09 && most > 1 && least < 1, `a slider written end to end on every frame is all but held in the middle (${least.toFixed(3)}..${most.toFixed(3)})`);
+  assert.ok(shiver.wild < 0.02 + shiver.still, `…and the picture's level shivers little under it (energy by ${shiver.wild.toFixed(4)} a frame; ${shiver.still.toFixed(4)} with the slider held)`);
+  assert.ok(jolt.wild <= jolt.still * 1.25, `a slider thrown about jolts the picture no more than a kick does (${jolt.wild.toFixed(3)} a frame, the music alone ${jolt.still.toFixed(3)})`);
+  assert.ok(Math.abs(wild.senses.gain - still.senses.gain) < 1e-12, 'how loud the source usually is does not depend on the slider');
+}
+
+// ── the boundary: nothing that comes in from outside can poison the quale ──
+{
+  // the guard every number passes
+  for (const [v, want] of [[1.5, 1.5], ['1.5', 1.5], [' 2 ', 2], ['1e1', 4], ['0x10', 4], [-5, 0], [99, 4], ['-3', 0], [0, 0], [4, 4]]) {
+    assert.equal(num(v, 0, 4, 'was'), want, `num(${JSON.stringify(v)}) is ${want}`);
+  }
+  for (const v of [NaN, Infinity, -Infinity, '', '   ', 'x', '12px', 'Infinity', 'NaN', null, undefined, true, false, [], [3], {}, 10n, () => 1]) {
+    assert.equal(num(v, 0, 4, 'was'), 'was', `num(${typeof v} ${String(v)}) keeps the last good value`);
+  }
+}
+// A field as the app builds it, with every input the quale takes (and a param the senses have not been told of).
+const cleanParams = () => ({ ...STARTS, someday: 0.25 });
+function cleanField(music, t) {
+  const m = music.to(t);
+  return {
+    params: cleanParams(), dt: 1 / 60, time: t,
+    audio: { bands: { ...m.bands }, beat: { ...m.beat }, mids: { ...m.mids }, highs: { ...m.highs }, rms: m.rms, spectrum: m.spectrum, waveform: null },
+    pose: { people: [{ confidence: 0.9 }] }, channels: { 'pose.rel.head.x': 0.4, 'pose.rel.head.y': -0.2 },
+  };
+}
+// what take() gives besides the ears: clean, whatever came in
+function cleanOut(s, what) {
+  const p = s.params;
+  for (const k in SLIDERS) if (!(typeof p[k] === 'number' && p[k] >= SLIDERS[k][0] && p[k] <= SLIDERS[k][1])) assert.fail(`${what}: ${k} came through as ${typeof p[k]} ${String(p[k])}`);
+  for (const k in SELECTS) if (!SELECTS[k].includes(p[k])) assert.fail(`${what}: ${k} came through as ${String(p[k])}`);
+  for (const k in TOGGLES) if (typeof p[k] !== 'boolean') assert.fail(`${what}: ${k} came through as ${typeof p[k]}`);
+  if (!(s.dt >= 0 && s.dt <= 2)) assert.fail(`${what}: dt came through as ${s.dt}`);
+  if (!((s.seen === 0 || s.seen === 1) && s.headX >= -2 && s.headX <= 2 && s.headY >= -2 && s.headY <= 2)) assert.fail(`${what}: the performer came through as ${s.seen}, ${s.headX}, ${s.headY}`);
+}
+const NONSENSE = [NaN, 'x', undefined, null, Infinity, -Infinity, '', {}, []];      // no value at all
+const ODD = [true, -1, '1.5', 1e12];                         // values, of a sort: taken where they mean something, held to range
+{
+  // one frame in which every input is the same bad value: it costs that frame at most
+  const music = makeMusic('song', 126), ref = makeShow();
+  const cases = [...NONSENSE, ...ODD].map((v) => ({ v, show: makeShow() }));
+  const BAD = 60 * 4;
+  for (let i = 1; i <= 60 * 7; i++) {
+    const t = i / 60, f = cleanField(music, t);
+    const sRef = ref.frame(f);
+    for (const { v, show } of cases) {
+      const what = `after one frame of ${typeof v} ${String(v)}`;
+      let g = f;
+      if (i === BAD) {
+        g = cleanField(music, t);
+        for (const k in g.params) g.params[k] = v;
+        g.params.extra = v;
+        g.dt = v; g.time = v;
+        g.audio = { bands: { bass: v, mids: v, highs: v, total: v }, beat: { active: v, pulse: v }, mids: { active: v, pulse: v }, highs: { active: v, pulse: v }, rms: v, spectrum: v, waveform: v };
+        g.pose = { people: [{ confidence: v }] }; g.channels = { 'pose.rel.head.x': v, 'pose.rel.head.y': v };
+      }
+      const s = show.frame(g);
+      sane(show, what); cleanOut(s, what);
+      if (i === BAD + 1) {
+        for (const k in sRef.params) assert.equal(s.params[k], sRef.params[k], `${what}: ${k} is what the performer set again`);
+        assert.equal(s.dt, sRef.dt, `${what}: the step is the app's again`);
+      }
+      if (i === BAD + 120 && NONSENSE.includes(v)) {
+        for (const k of HEARD) assert.ok(Math.abs(show.o[k] - ref.o[k]) < 0.02, `${what}: ${k} is where it would have been (${show.o[k].toFixed(3)} for ${ref.o[k].toFixed(3)})`);
+        assert.ok(show.o.beatCount === ref.o.beatCount && Math.abs(show.S.t - ref.S.t) < 0.03 && Math.abs(show.S.u - ref.S.u) < 0.01 && show.S.cur.type === ref.S.cur.type, `${what}: the journey is where it would have been (t ${show.S.t.toFixed(3)} for ${ref.S.t.toFixed(3)})`);
+        assert.ok(Math.abs(s.headX - sRef.headX) < 1e-9 && s.seen === sRef.seen, `${what}: the performer is seen where they are`);
+      }
+    }
+  }
+  const tEnd = ref.S.t;
+  ref.frame(cleanField(music, 7 + 1 / 60));
+  for (const { v, show } of cases) {
+    const t0 = show.S.t;
+    show.frame(cleanField(music, 7 + 1 / 60));
+    assert.ok(Math.abs((show.S.t - t0) - (ref.S.t - tEnd)) < 1e-3 && show.S.t > t0, `after one frame of ${typeof v} ${String(v)} the journey goes on at its pace`);
+  }
+}
+{
+  // each input on its own, each bad value in turn: the frame's own numbers are clean, the value before it stands
+  // (or, for an odd value that means something, is taken and held to its range), and nothing is left behind
+  const music = makeMusic('steady', 126), ref = makeShow(), show = makeShow();
+  const at = (path) => (f, v) => { const keys = path.split('/'); let o = f; for (const k of keys.slice(0, -1)) o = o[k]; o[keys[keys.length - 1]] = v; };
+  const INPUTS = ['params', 'dt', 'time', 'audio', 'audio/bands', 'audio/bands/bass', 'audio/bands/mids', 'audio/bands/highs', 'audio/bands/total', 'audio/rms',
+    'audio/beat', 'audio/beat/active', 'audio/beat/pulse', 'audio/mids', 'audio/mids/pulse', 'audio/highs', 'audio/highs/pulse', 'audio/spectrum',
+    'pose', 'pose/people', 'pose/people/0', 'pose/people/0/confidence', 'channels', 'channels/pose.rel.head.x', 'channels/pose.rel.head.y',
+    ...Object.keys(cleanParams()).map((k) => `params/${k}`)];
+  let i = 0;
+  const clean = () => { i++; const f = cleanField(music, i / 60); ref.frame(cleanField(music, i / 60)); return f; };
+  for (const path of INPUTS) {
+    for (const v of [...NONSENSE, 'constructor', '__proto__', ...ODD]) {
+      const what = `${path} = ${typeof v} ${String(v)}`;
+      const f = clean();
+      at(path)(f, v);
+      const s = show.frame(f);
+      sane(show, what); cleanOut(s, what);
+      const key = path.startsWith('params/') ? path.slice(7) : null, good = cleanParams()[key];
+      if (key in SLIDERS) assert.equal(s.params[key], num(v, SLIDERS[key][0], SLIDERS[key][1], good), `${what}: a slider takes a number in its range, or stays`);
+      else if (key in SELECTS) assert.equal(s.params[key], good, `${what}: a select takes one of its options, or stays`);
+      else if (key in TOGGLES) assert.equal(s.params[key], ODD.includes(v) ? true : good, `${what}: a toggle takes on or off (a number that is not 0 is on), or stays`);
+      else if (key === 'someday') assert.equal(s.params.someday, num(v, -Infinity, Infinity, 0.25), `${what}: a param the senses were not told of, a number when it first came, takes a number or stays`);
+      else if (path === 'dt') { const step = num(v, 0, Infinity, 1 / 60); assert.equal(s.dt, step <= 2 ? step : 1 / 60, `${what}: the step is a time of 0..2 s, or the last one`); }
+      cleanOut(show.frame(clean()), `after ${what}`); sane(show, `after ${what}`);
+    }
+  }
+  for (let k = 0; k < 60 * 5; k++) show.frame(clean());
+  const s = show.frame(clean()), sRef = ref.frame(cleanField(music, i / 60));
+  for (const k in sRef.params) assert.equal(s.params[k], sRef.params[k], `after every bad input in turn, ${k} is what the performer set`);
+  for (const k of ['energy', 'bass', 'mids', 'highs', 'on', 'calm', 'build']) assert.ok(Math.abs(show.o[k] - ref.o[k]) < 0.03, `after every bad input in turn, ${k} is where it would have been (${show.o[k].toFixed(3)} for ${ref.o[k].toFixed(3)})`);
+  assert.ok(Math.abs(show.hear.bpm - 126) < 1.3 && show.o.beatConf > 0.9, `…and the beat is still held (${show.hear.bpm.toFixed(1)} bpm)`);
+  assert.ok(s.headX === sRef.headX && s.headY === sRef.headY && s.seen === 1, '…and the performer is seen where they are');
+}
+{
+  // no field, an empty one, nothing but nonsense for seconds on end: no throw, clean numbers, and the journey goes on
+  const show = makeShow();
+  for (const f of [undefined, null, 0, 'field', {}, { params: null, audio: 7, pose: 'x', channels: 3 }]) { cleanOut(show.frame(f), `a field that is ${String(f)}`); sane(show, `a field that is ${String(f)}`); }
+  const music = makeMusic('steady', 126);
+  let i = 0;
+  for (; i < 300; i++) show.frame(cleanField(music, (i + 1) / 60));
+  const t0 = show.S.t;
+  for (; i < 480; i++) {
+    const v = NONSENSE[i % NONSENSE.length], f = { params: { pace: v, wrath: v, glow: v, trails: v, seed: v, reactivity: v, poseReactivity: v, mode: v, palette: v, auto: v }, dt: v, time: v, audio: v, pose: v, channels: v };
+    cleanOut(show.frame(f), 'three seconds of nonsense'); sane(show, 'three seconds of nonsense');
+  }
+  assert.ok(show.S.t - t0 > 3 * 0.55 * 0.99, `through three seconds of nonsense the journey goes on at the last good step (${(show.S.t - t0).toFixed(2)} of its seconds)`);
+  // values kept from an earlier visit arrive as strings: they are numbers from the first frame on
+  const senses = makeSenses(SELECTS);
+  const s = senses.take({ params: { pace: '2', wrath: '0.5', glow: ' 1.5 ', trails: '0.4', seed: '7', reactivity: '0.5', poseReactivity: '2', mode: 'nowhere', detail: 'toString' }, dt: '0.016', time: '3' });
+  assert.deepEqual([s.params.pace, s.params.wrath, s.params.glow, s.params.trails, s.params.seed, s.params.reactivity, s.params.poseReactivity, s.dt], [2, 0.5, 1.5, 0.4, 7, 0.5, 2, 0.016], 'numbers that arrive as strings are numbers from the first frame');
+  assert.deepEqual([s.params.mode, s.params.detail], ['journey', 'auto'], 'a select that never had a good value starts at its first option');
+  assert.equal(s.o, senses.o, 'what the picture hears is one object, written in place');
+  for (const v of [false, 0, '0', -0]) assert.equal(senses.take({ params: { auto: v } }).params.auto, false, `a toggle given ${typeof v} ${String(v)} is off`);
+  assert.equal(senses.take({ params: { auto: 1 } }).params.auto, true, 'a toggle given 1 is on');
+  // a param the senses were not told of is passed on as it came; one that was a number when it first came stays a number
+  const later = makeSenses(SELECTS);
+  assert.equal(later.take({ params: { someday: 3, lamp: false, word: null } }).params.someday, 3, 'a param the senses were not told of is passed on');
+  for (const v of ['x', '', null, undefined, NaN, Infinity, {}, true]) assert.equal(later.take({ params: { someday: v } }).params.someday, 3, `…and, a number when it first came, keeps its last one when given ${typeof v} ${String(v)}`);
+  assert.deepEqual([later.take({ params: { someday: '4.5' } }).params.someday, later.take({ params: { someday: -1e6 } }).params.someday], [4.5, -1e6], '…takes a number that is spelt, and any finite one (its range is not known)');
+  for (const v of ['y', 1, false, 0, true, 'z']) assert.equal(later.take({ params: { lamp: v } }).params.lamp, v, `one that was not a number when it first came is passed on as it comes (${typeof v} ${String(v)})`);
+  assert.equal(later.take({ params: { lamp: NaN, word: 7 } }).params.lamp, 'z', '…though never a number gone bad');
+  assert.equal(later.take({ params: { word: 'x' } }).params.word, 7, 'one that came empty at first is taken for what it is when it is first something');
+  // the performer: seen when the camera is fairly sure of them; their head counts for as much as `poseReactivity` says
+  const head = { 'pose.rel.head.x': 0.4, 'pose.rel.head.y': -0.2 }, who = (c) => ({ people: [{ confidence: c }] });
+  const seen = (pose) => senses.take({ pose, channels: head }).seen;
+  assert.deepEqual([seen(who(0.9)), seen(who(0.3)), seen(who(0.2)), seen({ people: [] }), seen(null)], [1, 1, 0, 0, 0], 'the performer is seen when the camera is fairly sure of them');
+  for (const r of [0, 1, 2]) {
+    const s2 = senses.take({ params: { poseReactivity: r }, pose: who(0.9), channels: head });
+    assert.ok(Math.abs(s2.headX - 0.4 * r) < 1e-12 && Math.abs(s2.headY + 0.2 * r) < 1e-12, `at poseReactivity ${r} the head counts ${r} times (${s2.headX}, ${s2.headY})`);
+  }
+  const gone = senses.take({ params: { poseReactivity: 2 }, pose: null, channels: null });
+  assert.ok(gone.headX === 0 && gone.headY === 0 && gone.seen === 0, 'with no camera there is no head to follow');
+}
+{
+  // the audio frame has one reader, the brain's first lines: whatever is in it, the brain's numbers stay in range
+  const brain = makeBrain(), r = rng(7);
+  const junk = [NaN, undefined, null, -1, 0, 1e-9, 0.3, 1, 7, 1e9, Infinity, -Infinity, '0.5', 'x', {}, [], true];
+  const spectra = [null, undefined, new Uint8Array(0), new Uint8Array(3), new Uint8Array(512).fill(255), new Float32Array(64).fill(NaN), [1, 2, NaN, 'x'], 'spectrum', 42, {}, { length: 700 }, { length: -5 }, { length: 'x' },
+    new BigInt64Array(64).fill(3n), new BigUint64Array(512), [1n, 2n, 3n, 4n], [Symbol('a'), Symbol('b'), Symbol('c')], [0.5, Symbol('a'), {}, 'x', null, [], 9n, 0.5], { length: 8n }, { length: Symbol('n') }, { length: {} }, { length: Infinity }];
+  const any = () => (r() < 0.4 ? junk[Math.floor(r() * junk.length)] : r());
+  let t = 0;
+  for (let i = 0; i < 2500; i++) {
+    const onset = () => (r() < 0.05 ? any() : { active: r() < 0.1 ? any() : r() < 0.05, pulse: any() });
+    const f = r() < 0.03 ? any() : { bands: r() < 0.05 ? any() : { bass: any(), mids: any(), highs: any(), total: any() }, beat: onset(), mids: onset(), highs: onset(), rms: any(), spectrum: spectra[Math.floor(r() * spectra.length)] };
+    t = r() < 0.05 ? any() : (typeof t === 'number' && t - t === 0 ? t : 0) + 1 / 60;
+    const bad = outOfRange(brain.step(f, r() < 0.15 ? any() : 1 / 60, t), UNIT);
+    if (bad) assert.fail(`the brain on junk: ${bad} (step ${i})`);
+  }
+  // a level goes through the guard a slider goes through: junk in its place is silence for that step (and a
+  // missing total the mean of the bands), a string that spells a number is that number
+  const A = makeBrain(), B = makeBrain(), tune = makeMusic('steady', 126);
+  const bad = [NaN, Infinity, -Infinity, 'x', '', null, undefined, {}, [], true];
+  for (let i = 1; i <= 480; i++) {
+    const m = tune.to(i / 60), v = bad[Math.floor(i / 14) % bad.length], hit = i % 7 === 0, spelt = i % 5 === 0;
+    const fa = { bands: { ...m.bands }, beat: { ...m.beat }, mids: { ...m.mids }, highs: { ...m.highs }, rms: m.rms, spectrum: m.spectrum };
+    const fb = { bands: { ...m.bands }, beat: { ...m.beat }, mids: { ...m.mids }, highs: { ...m.highs }, rms: m.rms, spectrum: m.spectrum };
+    if (hit && i % 2) {
+      fa.bands.bass = fa.bands.highs = fa.bands.total = fa.rms = fa.highs.pulse = v;
+      fb.bands.bass = fb.bands.highs = fb.rms = fb.highs.pulse = 0; fb.bands.total = m.bands.mids / 3;
+    } else if (hit) {
+      fa.bands.mids = fa.mids.pulse = v;
+      fb.bands.mids = fb.mids.pulse = 0;
+    } else if (spelt) {
+      fb.bands.total = m.bands.total / 2;                                       // (not the mean of the bands: it has to be read)
+      for (const k in fb.bands) fa.bands[k] = String(fb.bands[k]);
+      fa.rms = ` ${m.rms} `;
+      fa.beat.pulse = String(m.beat.pulse); fa.mids.pulse = String(m.mids.pulse); fa.highs.pulse = String(m.highs.pulse);
+    }
+    const a = A.step(fa, 1 / 60, i / 60), b = B.step(fb, 1 / 60, i / 60);
+    for (const k in b) {
+      const same = typeof b[k] === 'object' ? b[k].every((x, j) => x === a[k][j]) : a[k] === b[k];
+      if (!same) assert.fail(`${hit ? `${typeof v} ${String(v)} for a level is not silence` : 'a level spelt as a string is not its number'}: ${k} is ${a[k]} for ${b[k]} (step ${i})`);
+    }
+  }
+  assert.ok(A.o.kickCount === tune.kicks.length && A.o.beatConf > 0.9, `and the beat is heard through it (${A.o.kickCount} kicks of ${tune.kicks.length}, trust ${A.o.beatConf.toFixed(2)})`);
+  // …and junk for the level of a source that is silent is not sound
+  const mute = makeBrain();
+  for (let i = 1; i <= 240; i++) mute.step({ bands: { bass: 0, mids: 0, highs: 0, total: 0 }, rms: bad[i % bad.length], spectrum: new Uint8Array(64) }, 1 / 60, i / 60);
+  assert.ok(mute.o.on === 0, `junk for a level is not sound (on ${mute.o.on})`);
+  // an onset is a flag that is true or a pulse that is a number: nothing else in their places is heard as one
+  const calm = makeBrain(), odd = ['x', {}, [], 1, Infinity, NaN, null, undefined];
+  for (let i = 1; i <= 120; i++) {
+    const v = odd[i % odd.length], w = odd[(i >> 3) % odd.length], pulse = typeof w === 'number' && w - w === 0 ? 0 : w;
+    calm.step({ bands: { bass: 0.3, mids: 0.3, highs: 0.2, total: 0.27 }, beat: { active: v, pulse }, mids: { active: v, pulse }, highs: { active: v, pulse }, rms: 0.3, spectrum: new Uint8Array(64).fill(90) }, 1 / 60, i / 60);
+  }
+  assert.ok(calm.o.kickCount === 0 && calm.o.snareCount === 0 && calm.o.hatCount === 0 && calm.o.on === 1, `junk where an onset's flag or pulse belongs is no onset (${calm.o.kickCount} kicks, ${calm.o.snareCount} snares, ${calm.o.hatCount} hats heard)`);
+  // a spectrum that claims a billion bins does not stall the frame
+  const t0 = performance.now();
+  calm.step({ bands: { bass: 0.3, mids: 0.3, highs: 0.2, total: 0.27 }, rms: 0.3, spectrum: { length: 1e9 } }, 1 / 60, 121 / 60);
+  assert.ok(performance.now() - t0 < 500, `a spectrum of absurd length is not walked (${(performance.now() - t0).toFixed(0)} ms)`);
+}
+{
+  // a spectrum is a list of numbers, bytes as the analyser gives them or levels of 0..1, and which of the two is
+  // told off the array of each step: the same sound reads the same either way, and one frame of the other kind
+  // (the first one, even) is not remembered
+  const bytes = makeBrain(), levels = makeBrain(), late = makeBrain(), mixed = makeBrain(), tune = makeMusic('steady', 126);
+  const asLevels = new Float32Array(64), blank = new Float32Array(64);
+  for (let i = 1; i <= 240; i++) {
+    const m = tune.to(i / 60), other = { ...m, spectrum: asLevels };
+    for (let j = 0; j < 64; j++) asLevels[j] = m.spectrum[j] / 255;
+    const a = bytes.step(m, 1 / 60, i / 60), b = levels.step(other, 1 / 60, i / 60);
+    const c = late.step(i === 1 ? { ...m, spectrum: blank } : m, 1 / 60, i / 60), d = mixed.step(i & 1 ? other : m, 1 / 60, i / 60);
+    for (let j = 0; j < NSPEC; j++) {
+      if (Math.abs(b.spec[j] - a.spec[j]) > 1e-6 || Math.abs(d.spec[j] - a.spec[j]) > 1e-6) assert.fail(`a spectrum in levels of 0..1 does not read as the same spectrum in bytes (band ${j} at step ${i}: ${b.spec[j]} and, the two kinds taking turns, ${d.spec[j]} for ${a.spec[j]})`);
+      if (i > 180 && Math.abs(c.spec[j] - a.spec[j]) > 1e-3) assert.fail(`a first spectrum of another kind is remembered (band ${j} reads ${c.spec[j]} for ${a.spec[j]}, three seconds on)`);
+    }
+  }
+  // a bin that is no finite number is an empty bin: it costs itself, not its band, and nothing throws
+  const whole = makeBrain(), holed = makeBrain(), flat = new Array(64).fill(0.5), holes = flat.map((v, j) => (j % 3 === 1 ? [NaN, 7n, Symbol('x'), 'x', null, {}, Infinity, -Infinity][(j >> 1) % 8] : v));
+  for (let i = 1; i <= 60; i++) {
+    const f = { bands: { bass: 0.3, mids: 0.3, highs: 0.2, total: 0.27 }, rms: 0.3 };
+    whole.step({ ...f, spectrum: flat }, 1 / 60, i / 60); holed.step({ ...f, spectrum: holes }, 1 / 60, i / 60);
+  }
+  // (every third bin is a hole: a band two bins wide or more has a whole one in it, a narrower one may have
+  // nothing but the slope into a hole)
+  assert.ok(holed.o.spec.every((v) => v >= 0 && v <= 0.5 + 1e-6) && holed.o.spec.slice(24).every((v) => Math.abs(v - 0.5) < 1e-6), `bins that are no numbers are empty bins among the others (the bands read ${Array.from(holed.o.spec, (v) => v.toFixed(2)).join(' ')})`);
+  assert.ok(whole.o.spec.every((v) => Math.abs(v - 0.5) < 1e-6), 'a flat spectrum in a plain array reads flat');
+}
+{
+  // a frame whose audio cannot be read leaves no hit behind: the pulses found again a frame later, still fading
+  // from the last hit, are not new ones (nor does the beat grid notice)
+  const spoil = [() => null, () => ({}), (f) => ({ ...f, beat: null, mids: null, highs: null }), (f) => ({ ...f, beat: { active: false, pulse: NaN }, mids: { active: false, pulse: 'x' }, highs: { active: false } })];
+  for (const fps of [30, 60, 144]) {
+    const A = makeBrain(), B = makeBrain(), tune = makeMusic('steady', 126);
+    let bad = 0;
+    for (let i = 1; i <= fps * 30; i++) {
+      const m = tune.to(i / fps), lost = i > fps * 4 && i % 53 === 0;
+      if (lost) bad++;
+      const a = A.step(lost ? spoil[bad % spoil.length](m) : m, 1 / fps, i / fps), b = B.step(m, 1 / fps, i / fps);
+      if (a.kickCount > b.kickCount || a.snareCount > b.snareCount || a.hatCount > b.hatCount) {
+        assert.fail(`at ${fps} fps a frame that could not be read is followed by a hit that was never played (${a.kickCount} kicks, ${a.snareCount} snares, ${a.hatCount} hats for ${b.kickCount}, ${b.snareCount}, ${b.hatCount}, at ${(i / fps).toFixed(2)} s)`);
+      }
+      let e = a.beatCount + a.beatPhase - b.beatCount - b.beatPhase;
+      e -= Math.round(e);
+      if (Math.abs(a.bpm - b.bpm) > 0.05 || Math.abs(e) > 0.01) assert.fail(`at ${fps} fps a frame that could not be read moves the beat grid (${a.bpm.toFixed(2)} bpm for ${b.bpm.toFixed(2)}, ${e.toFixed(3)} of a beat apart, at ${(i / fps).toFixed(2)} s)`);
+    }
+    // (a hit that fell in such a frame is heard a frame late, by its pulse)
+    assert.ok(bad >= 12 && B.o.kickCount >= 60 && B.o.hatCount >= 60, `(${bad} such frames at ${fps} fps)`);
+    assert.deepEqual([A.o.kickCount, A.o.snareCount, A.o.hatCount], [B.o.kickCount, B.o.snareCount, B.o.hatCount], `at ${fps} fps every hit is heard, and no other, through frames that could not be read`);
+  }
+  // …and two hits are two hits: a kick a sixth of a second after another is heard, one that comes again within the
+  // tenth of a second it takes a kick to be over is the same kick
+  for (const [gap, want] of [[10, 2], [4, 1]]) {
+    const roll = makeBrain();
+    for (let i = 1; i <= 120; i++) {
+      const on = i === 60 || i === 60 + gap, since = i < 60 ? 99 : (i - (i >= 60 + gap ? 60 + gap : 60)) / 60;
+      roll.step({ bands: { bass: 0.3, mids: 0.3, highs: 0.2, total: 0.27 }, beat: { active: on, pulse: Math.pow(0.001, since) }, rms: 0.3, spectrum: new Uint8Array(64).fill(90) }, 1 / 60, i / 60);
+    }
+    assert.equal(roll.o.kickCount, want, `two kicks ${(gap / 60).toFixed(2)} s apart are heard as ${want}`);
+  }
+}
+{
+  // the quale reads the field through the senses and nowhere else
+  const src = QUALE.replace(/\/\/[^\n]*/g, '');
+  assert.ok(/senses\.take\(field\)/.test(src), 'guardian.js takes the field through its senses');
+  const direct = src.match(/\bfield\s*\.\s*\w+/g) || [];
+  assert.deepEqual(direct, [], `guardian.js reads nothing off the field itself (found ${direct.join(', ')}): a new input goes through guardian/senses.js`);
+  // …and what the senses made of it goes where it belongs, as it is. (The file cannot be run here: these are
+  // read off its source. Whoever rewires one of them rewrites its line here, knowing what it was for.)
+  assert.ok(/\bdt\s*=\s*sensed\.dt\s*[,;]/.test(src), 'the frame\'s step is the senses\' dt as it is: "dt = sensed.dt", not cut down or held up on the way (the journey, the trails and the ears take the same one)');
+  assert.ok(/\bo\s*:\s*senses\.o\s*[,}]/.test(src), 'the director is handed what the picture hears: "o: senses.o" in its inputs (not the listening brain\'s own output, which does not know the `reactivity` slider)');
+  assert.ok(/uniform4fv\(\s*U\('uKick'\)\s*,\s*senses\.o\.kicks\s*\)/.test(src), 'the shaders\' uKick is the picture\'s kick waves: "senses.o.kicks" (the brain\'s own ring has every soft idle kick in it, and real ones at reactivity 0)');
+  assert.ok(/\(\s*sensed\.seen\s*-\s*now\.presence\s*\)/.test(src), 'the gaze turns to the performer only while the camera sees one: presence eases towards "sensed.seen"');
+  assert.ok(/\bpx\s*=\s*sensed\.headX\s*,\s*py\s*=\s*sensed\.headY\s*;/.test(src), 'the gaze follows the performer\'s head, x for x and y for y: "px = sensed.headX, py = sensed.headY"');
+}
+
+// ── the frame's step is the app's own, whatever its length ──
+{
+  // the same music at 144, 60, 30, 5 frames a second and at 1: the same journey
+  const runs = [144, 60, 30, 5, 1].map((fps) => {
+    const show = makeShow(), worlds = [];
+    play(show, makeMusic('steady', 126), fps, 40, (S) => { if (S.switched) worlds.push(S.cur.type + S.cur.seed); }, `at ${fps} fps`);
+    return { fps, t: show.S.t, worlds, bpm: show.hear.bpm, conf: show.hear.beatConf };
+  });
+  const base = runs[1];
+  for (const r of runs) {
+    assert.ok(Math.abs(r.t / base.t - 1) < 0.05, `at ${r.fps} fps the journey runs at the same speed (${r.t.toFixed(1)} of its seconds in 40, ${base.t.toFixed(1)} at 60 fps)`);
+    assert.ok(Math.abs(r.worlds.length - base.worlds.length) <= 1 && r.worlds.length >= 2, `at ${r.fps} fps as many dives (${r.worlds.length} for ${base.worlds.length})`);
+    const n = Math.min(r.worlds.length, base.worlds.length);
+    assert.deepEqual(r.worlds.slice(0, n), base.worlds.slice(0, n), `at ${r.fps} fps the same worlds in the same order`);
+    if (r.fps >= 5) assert.ok(Math.abs(r.bpm - 126) < 1.3 && r.conf > 0.9, `at ${r.fps} fps the beat is found (${r.bpm.toFixed(1)} bpm)`);
+  }
+}
+for (const days of [0, 12]) {
+  // a stall: the app hands over a tenth of a second for a frame that took a third of one, and its clock says so.
+  // The ears go by the clock (the music did not wait), so the grid is still on the beat afterwards. (And the
+  // same on a clock that has been running for days.)
+  const show = makeShow(), music = makeMusic('steady', 126), h = show.hear, P = music.P, t0 = days * 86400;
+  let t = 0, worst = 0;
+  for (let i = 1; i <= 60 * 12; i++) {
+    const stall = i === 60 * 8;
+    t += stall ? 0.35 : 1 / 60;
+    show.field.audio = music.to(t); show.field.dt = stall ? 0.1 : 1 / 60; show.field.time = t0 + t;
+    show.frame();
+    sane(show, 'a stall');
+    if (stall) assert.ok(Math.abs(h.dt - 0.35) < 1e-6, `the ears take a stall at its true length (${h.dt.toFixed(3)} s for 0.35)`);
+    if (stall || (t > 8.3 && t < 8.8)) { let e = h.beatCount + h.beatPhase - t / P; e -= Math.round(e); worst = Math.max(worst, Math.abs(e) * P); }
+  }
+  assert.ok(worst < 0.04, `after a stall${days ? `, ${days} days in,` : ''} the grid is still on the beat (off by ${(worst * 1000).toFixed(0)} ms)`);
+  assert.ok(Math.abs(h.bpm - 126) < 1.3 && h.beatConf > 0.9, '…and the beat is held through it');
+}
+{
+  // the longest step: the ears never take one as longer than a second and a half, by the clock or at its word…
   const brain = makeBrain();
-  const a = audioFrame();
-  for (let i = 0; i < 60 * 10; i++) brain.step(a, 1 / 60, i / 60);
-  assert.ok(brain.o.on < 0.05, 'a silent source counts as idle');
+  brain.step(null, 1 / 60, 0);
+  assert.deepEqual([brain.step(null, 0.1, 10).dt, brain.step(null, 5, 10).dt, brain.step(null, 0.5, 10.5).dt, brain.step(null, 0, 10.5).dt, brain.step(null, undefined, 10.75).dt], [1.5, 1.5, 0.5, 0, 0.25],
+    'a step is as long as it is said to be, or as the clock says where it was cut short or not given, and never longer than 1.5 s');
+  // …and for the picture a step longer than any there is, is no step at all: the last good one stands, and the
+  // journey does not leap
+  const show = makeShow(), music = makeMusic('steady', 126);
+  play(show, music, 60, 3);
+  const before = show.S.t, at = (dt, i) => { show.field.audio = music.to(3 + i / 60); show.field.dt = dt; show.field.time = 3 + i / 60; return show.frame().dt; };
+  assert.equal(at(1e12, 1), 1 / 60, 'a step of 1e12 s is no step: the last good one stands');
+  assert.ok(show.S.t - before < 0.03, `…and the journey does not leap (it moved ${(show.S.t - before).toFixed(3)} of its seconds)`);
+  assert.deepEqual([at(2, 2), at(2.001, 3), at(Infinity, 4), at('7', 5), at(0.25, 6), at(-3, 7)], [2, 2, 2, 2, 0.25, 0], 'the longest step there is, is 2 s; a negative one is no time at all');
+}
+{
+  // the kick waves are told in the ears' time, as the kicks are: at full listening the picture's four are the
+  // last four kicks the ears heard, to the millisecond, whatever the frame's step says of itself (the app cut
+  // it short after a stall; a frame that takes no time while the clock runs on). So waves never pile up.
+  const show = makeShow(), music = makeMusic('steady', 126), h = show.hear, o = show.o;
+  let t = 0, worst = 0, close = 30;
+  for (let i = 1; i <= 60 * 16; i++) {
+    const stall = i === 60 * 6, held = i > 60 * 9 && i <= 60 * 12;
+    t += stall ? 0.35 : 1 / 60;
+    show.field.audio = music.to(t); show.field.dt = stall ? 0.1 : held ? 0 : 1 / 60; show.field.time = t;
+    show.frame();
+    sane(show, 'the kick waves');
+    if (t < 3) continue;
+    for (let k = 0; k < 4; k++) worst = Math.max(worst, Math.abs(o.kicks[k] - h.kicks[k]));
+    close = Math.min(close, o.kicks[1] - o.kicks[0]);
+  }
+  assert.ok(worst < 1e-3, `the picture's kick waves are the ears' last four kicks (off by up to ${worst.toFixed(4)} s)`);
+  assert.ok(close > 0.4, `no two waves start on top of each other (${close.toFixed(3)} s apart at the least)`);
 }
 
 // ── the post chain's driver: a kaleidoscope that eases open and shut, rings that are born and die at nothing ──
@@ -1470,6 +2228,33 @@ const PUSH_MOST = 0.045;        // the most a ring may move the picture (screen 
     const d = makePostDrive();
     for (let i = 0; i < 120; i++) d.step(1 / 60, driveIn({ mirrors: junk }));
     assert.equal(d.o.mirrors, 0, `asked for ${junk}: no mirrors`);
+  }
+}
+{
+  // the whole chain on a song: the ears, the journey, and a kaleidoscope left to itself. The build before a drop
+  // finds it shut or shuts it, so that the figure stands alone; the drop throws it open.
+  const P = 60 / 126;
+  let drops = 0, shut = 0, open = 0;
+  for (const seed of [1, 2, 3, 4]) {
+    const show = makeShow(), o = show.o, d = makePostDrive(), inp = driveIn({ mirrors: AUTO, seed, phrase: 0, drops: 0, build: 0 });
+    let dropAt = NaN;
+    play(show, makeMusic('song', 126), 30, 3 * 64 * P, (S, t) => {
+      if (o.drop) { drops++; dropAt = t; if (d.o.mirrors < 0.05) shut++; }
+      inp.phrase = o.phrases; inp.drops = o.drops; inp.build = S.build;
+      d.step(1 / 30, inp);
+      if (Math.abs(t - dropAt - 1.3) < 1 / 60 && d.o.mirrors > 0.95) open++;
+    }, 'a song and its kaleidoscope');
+    assert.ok(Math.abs(o.phrases - 12) <= 1, `phrases of sixteen beats are counted (${o.phrases} in 192 beats)`);
+  }
+  assert.ok(drops === 12 && shut === drops && open === drops, `each drop finds the kaleidoscope shut (${shut} of ${drops}) and has it open a second later (${open})`);
+  // with `reactivity` at 0 the picture keeps its own time in this too: the idle clock's phrases, 12 s each
+  const deaf = makeShow({ reactivity: 0 });
+  play(deaf, makeMusic('steady', 174), 30, 62, null, 'reactivity 0');
+  assert.equal(deaf.o.phrases, 5, `at reactivity 0 the phrases are the idle clock's (${deaf.o.phrases} in 62 s)`);
+  // …and guardian.js hands these on as they are
+  const src = QUALE.replace(/\/\/[^\n]*/g, '');
+  for (const [id, from] of [['phrase', 'o.phrases'], ['drops', 'o.drops'], ['build', 'S.build'], ['on', 'o.on']]) {
+    assert.ok(new RegExp(`driveIn\\.${id}\\s*=\\s*${from.replace('.', '\\.')}\\s*;`).test(src), `guardian.js drives the kaleidoscope with "driveIn.${id} = ${from};"`);
   }
 }
 {
@@ -1565,6 +2350,12 @@ const PUSH_MOST = 0.045;        // the most a ring may move the picture (screen 
     assert.equal(held.peak, 0, 'and while the build lasts it stays shut, however many phrases go by');
     const back = run({ secs: at + 20 + 1.3, builds: [[at, at + 20]], drops: [at + 20] });
     assert.equal(back.d.o.mirrors, 1, 'the drop after the build throws it open');
+    // (the build's level takes a moment to fall once its drop has come: that is not another build…)
+    const trail = run({ secs: at + 20 + 1.3, builds: [[at, at + 20.5]], drops: [at + 20] });
+    assert.equal(trail.d.o.mirrors, 1, 'a build whose level is still falling does not shut what its drop has opened');
+    // (…but the next build is one)
+    const again = run({ secs: at + 28, builds: [[at, at + 20.5], [at + 25, at + 60]], drops: [at + 20] });
+    assert.equal(again.d.o.mirrors, 0, 'the build after that shuts it again');
     const short = run({ secs: at + 1 + 1.3, builds: [[at, at + 1]], drops: [at + 1] });
     assert.ok(short.d.o.mirrors === 1 && short.d.o.mirrorN === turn[3], 'a drop while it was still closing opens it again as it was');
     assert.ok(short.steepest < 1.3, 'and it turned round without a step');
@@ -1706,12 +2497,12 @@ const PUSH_MOST = 0.045;        // the most a ring may move the picture (screen 
 }
 // A kick train as the ears deliver it (ages count up; a kick shifts them along), each ring followed from birth to
 // the step it is dropped: it is born at nothing, it never jumps, and it is spent by the time it has to go.
-for (const gap of [0.16, 0.21, 0.345, 0.48, 0.9, 2.5]) {
+for (const gap of [0.1, 0.16, 0.21, 0.345, 0.48, 0.9, 2.5]) {
   for (const dt of [1 / 240, 1 / 60]) {
     const d = makePostDrive(), kicks = new Float32Array(4).fill(99), inp = driveIn({ kicks, trip: 1 });
     const born = [-1, -1, -1, -1], last = new Map();
     let since = 0, n = 0, peak = 0;
-    const most = PUSH_MOST * 13 * dt + 1e-7;         // (a ring's push, at its steepest, turns over in a twelfth of a second)
+    const most = PUSH_MOST * 17 * dt + 1e-7;         // (a ring's push, at its steepest, turns over in a seventeenth of a second)
     for (let t = 0; t < 12; t += dt) {
       for (let i = 0; i < 4; i++) kicks[i] += dt;
       since += dt;
@@ -1733,7 +2524,8 @@ for (const gap of [0.16, 0.21, 0.345, 0.48, 0.9, 2.5]) {
       }
       assert.equal(o.rings[13], 0, 'with music playing the tide is still');
     }
-    assert.ok(peak > 0.02 && peak <= PUSH_MOST + 1e-6, `rings do push, and no harder than they may (${peak.toFixed(4)})`);
+    // (ten kicks a second: each ring is out of the picture before it has reached the figure's edge)
+    assert.ok(peak > (gap < 0.15 ? 0.005 : 0.02) && peak <= PUSH_MOST + 1e-6, `rings do push, and no harder than they may (${peak.toFixed(4)})`);
   }
 }
 {

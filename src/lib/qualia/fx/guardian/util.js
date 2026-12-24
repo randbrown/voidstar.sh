@@ -8,6 +8,21 @@ export const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); r
 export const env = (u, a, b, c, d) => smooth(a, b, u) * (1 - smooth(c, d, u));
 /** Frame-rate independent approach factor: 1 - e^(-dt * rate). */
 export const ease = (dt, rate) => 1 - Math.exp(-dt * rate);
+const INK = /\S/;       // a string with something written in it (Number() makes 0 of a blank one)
+
+/**
+ * The guard for a number that comes from outside (a slider, the clock, a
+ * camera): v if it is a finite number, or a string that spells one, held to
+ * lo..hi; for anything else (NaN, Infinity, a blank or wordy string, null, an
+ * object) the value passed as `was`: the last good one, or a default.
+ *
+ *   glow = num(p.glow, 0, 2, glow);      // a bad value costs the frame it came in, and nothing after
+ */
+export function num(v, lo, hi, was) {
+  if (typeof v === 'string') v = INK.test(v) ? Number(v) : NaN;
+  if (typeof v !== 'number' || v - v !== 0) return was;
+  return v < lo ? lo : v > hi ? hi : v;
+}
 
 /** A small seeded generator (xorshift32): rng(seed)() → [0, 1). */
 export function rng(seed) {
