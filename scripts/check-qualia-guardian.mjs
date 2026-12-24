@@ -13,7 +13,7 @@ import { ART as MASK_ART, JAW as MASK_JAW } from '../src/lib/qualia/fx/guardian/
 import { makeDirector, PALETTES, PALETTE_IDS } from '../src/lib/qualia/fx/guardian/director.js';
 import { makeBrain } from '../src/lib/qualia/fx/guardian/brain.js';
 import { makeSenses } from '../src/lib/qualia/fx/guardian/senses.js';
-import { rng, num, makeGovernor } from '../src/lib/qualia/fx/guardian/util.js';
+import { rng, num } from '../src/lib/qualia/fx/guardian/util.js';
 import { makePostDrive, foldApex, MIRRORS, AUTO, RINGS } from '../src/lib/qualia/fx/guardian/post-drive.js';
 
 const finite = (arr, what) => { for (let i = 0; i < arr.length; i++) assert.ok(Number.isFinite(arr[i]), `${what}[${i}] is finite (got ${arr[i]})`); };
@@ -2088,7 +2088,18 @@ const ODD = [true, -1, '1.5', 1e12];                         // values, of a sor
   assert.ok(/\bo\s*:\s*senses\.o\s*[,}]/.test(src), 'the director is handed what the picture hears: "o: senses.o" in its inputs (not the listening brain\'s own output, which does not know the `reactivity` slider)');
   assert.ok(/uniform4fv\(\s*U\('uKick'\)\s*,\s*senses\.o\.kicks\s*\)/.test(src), 'the shaders\' uKick is the picture\'s kick waves: "senses.o.kicks" (the brain\'s own ring has every soft idle kick in it, and real ones at reactivity 0)');
   assert.ok(/\(\s*sensed\.seen\s*-\s*now\.presence\s*\)/.test(src), 'the gaze turns to the performer only while the camera sees one: presence eases towards "sensed.seen"');
+  assert.ok(/governor\.step\(\s*now\.unjudged\s*,\s*S\.diving\s*,\s*detail !== 'auto' \|\| document\.hidden\s*,\s*sensed\.gap\s*\)/.test(src), 'the detail governor is told of dives, of a detail set by hand, of a hidden page and of pauses: "governor.step(now.unjudged, S.diving, detail !== \'auto\' || document.hidden, sensed.gap)"');
+  assert.ok(/governor\.frame\(\s*now - rafLast\s*,\s*govPlain\s*,\s*govBusy\s*,\s*!govDrew\s*\)/.test(src), 'the detail governor is told of every frame what kind it was: "governor.frame(now - rafLast, govPlain, govBusy, !govDrew)"');
+  assert.ok(/makeGovernor\(\s*undefined\s*,\s*learnt\s*\)/.test(src) && /govScale\s*=\s*governor\.canvas\(/.test(src), 'what the governor has learnt outlives the quale, and goes by the canvas: "makeGovernor(undefined, learnt)", "govScale = governor.canvas(…)"');
   assert.ok(/\bpx\s*=\s*sensed\.headX\s*,\s*py\s*=\s*sensed\.headY\s*;/.test(src), 'the gaze follows the performer\'s head, x for x and y for y: "px = sensed.headX, py = sensed.headY"');
+}
+
+{
+  // the pause the app tells of reaches whoever asks (the detail governor does); with none told, it is the step itself
+  const senses = makeSenses(SELECTS);
+  assert.equal(senses.take({ dt: 0.1, renderDt: 40 }).gap, 40, 'forty seconds since the app last drew are forty seconds');
+  for (const junk of [undefined, null, NaN, Infinity, 'x']) assert.equal(senses.take({ dt: 0.1, renderDt: junk }).gap, 0.1, `a pause of ${junk} is none`);
+  assert.equal(senses.take({ dt: 0.1, renderDt: -3 }).gap, 0, 'nor does time run backwards');
 }
 
 // ── the frame's step is the app's own, whatever its length ──
@@ -2618,57 +2629,6 @@ for (const gap of [0.1, 0.16, 0.21, 0.345, 0.48, 0.9, 2.5]) {
     assert.ok(Math.abs(fed.o.lens - clean.o.lens) < 1e-6 && Math.abs(fed.o.ground[1] - clean.o.ground[1]) < 1e-3 && Math.abs(fed.o.ground[0] - clean.o.ground[0]) < 1e-3,
       'a frame that is no time at all takes none: the lens and the mandala are where they would have been without it');
   }
-}
-
-// ── the detail governor: resolution for frame rate, without hunting ──
-// A display with refresh `hz` and a GPU that needs `fullMs` for a frame at full
-// resolution (cost falls with the square of the scale); frames land on vsync.
-function govern(hz, fullMs, seconds, events = () => {}) {
-  const g = makeGovernor();
-  const vs = 1000 / hz;
-  let t = 0, acc = 0, changes = 0, last = g.scale;
-  const trace = [];
-  while (t < seconds) {
-    const cost = fullMs(t) * g.scale * g.scale;
-    const interval = Math.max(1, Math.ceil(cost / vs - 1e-9)) * vs;
-    events(g, t);
-    g.frame(interval + (((t * 1000) | 0) % 3 - 1) * 0.3);      // a little jitter, like a real clock
-    t += interval / 1000; acc += interval / 1000;
-    if (acc >= 0.5) { g.step(acc); acc = 0; if (g.scale !== last) { changes++; last = g.scale; } }
-    trace.push({ t, scale: g.scale, fps: 1000 / interval });
-  }
-  const tail = trace.filter((r) => r.t > seconds - 60);
-  return { scale: g.scale, changes, fps: tail.reduce((a, r) => a + r.fps, 0) / tail.length, level: g.level };
-}
-{
-  const fast = govern(60, () => 6, 300);
-  assert.equal(fast.scale, 1, 'a GPU with room to spare keeps full detail');
-  assert.equal(fast.changes, 0, '…and is never touched');
-
-  const hi = govern(144, () => 5, 300);
-  assert.equal(hi.scale, 1, 'a 144 Hz display with a fast GPU keeps full detail');
-
-  const weak = govern(60, () => 45, 600);
-  assert.ok(weak.scale < 1, 'a weak GPU gives up resolution');
-  assert.ok(weak.fps >= 30, `…and holds 30 fps or better (${weak.fps.toFixed(1)})`);
-  assert.ok(weak.changes <= 14, `…without hunting (${weak.changes} changes in 10 minutes)`);
-
-  const hopeless = govern(60, () => 400, 300);
-  assert.equal(hopeless.scale, 0.5, 'a hopeless GPU ends at the lowest level and stays');
-
-  // a 30 Hz display looks slow at every resolution: that is found out, and full detail kept
-  const thirty = govern(30, () => 20, 600);
-  assert.equal(thirty.scale, 1, 'a 30 Hz display ends at full detail');
-  assert.ok(thirty.changes <= 10, `…after one look, not a habit (${thirty.changes} changes in 10 minutes)`);
-
-  // a heavy passage that passes: detail comes back, eventually
-  const passing = govern(60, (t) => (t < 60 ? 45 : 6), 600);
-  assert.equal(passing.scale, 1, 'detail returns when the load has gone');
-
-  // stalls (a tab switch, a GC pause) say nothing
-  const g = makeGovernor();
-  for (let i = 0; i < 600; i++) { g.frame(i % 50 === 0 ? 900 : 16.7); if (i % 30 === 0) g.step(0.5); }
-  assert.equal(g.scale, 1, 'isolated stalls do not cost detail');
 }
 
 console.log('check-qualia-guardian: all good');

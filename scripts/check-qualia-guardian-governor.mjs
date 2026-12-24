@@ -1,0 +1,247 @@
+// Checks for the Guardian quale's detail governor (src/lib/qualia/fx/guardian/governor.js):
+// it is run for hours at a time against venues of every kind (displays, GPUs, busy pages,
+// pauses), and has to end where the picture is sharpest at the display's pace, without hunting.
+import assert from 'node:assert/strict';
+import { rng } from '../src/lib/qualia/fx/guardian/util.js';
+import { makeGovernor } from '../src/lib/qualia/fx/guardian/governor.js';
+
+// A venue: a display of `hz`, a GPU that needs `full` ms for a heavy world at
+// full detail (the part that goes with the pixels) and `fixed` ms whatever the
+// pixels, frames landing on the display's refresh; and around the governor,
+// what guardian.js does with it. The opening is the sigil (cheap) for 1.1 s,
+// then a dive of 2.6 s into the first world; a world lasts 27 s, its last 4.9 s
+// a dive (world: seconds of world between dives of 5 s, where they come thick).
+// hidden: the page is hidden (no frames of its own; update() goes on).
+// covered: the frames stop without the page being called hidden. hold: detail
+// is set by hand. again: the times at which the quale is disposed and made anew.
+// away: [at, seconds] pairs, the page hidden with nothing to drive it (no frames
+// and no update(), as in a tab left with no output window open).
+function venue(v) {
+  const rnd = rng(v.seed || 5), val = (x, ...a) => (typeof x === 'function' ? x(...a) : x);
+  const mem = v.mem || {}, changes = [], lives = (v.again || []).slice(), away = (v.away || []).slice();
+  let t = 0, g, scale, px, clock, drew, plain, busy, last, upd, ta, dive0, born, debt = 0, n = 0, first = -1, tailMs = 0, tailN = 0;
+  const make = () => {
+    g = makeGovernor(undefined, mem);
+    px = val(v.px, t) || 1920 * 1080;
+    scale = g.canvas(px);
+    clock = 0; drew = plain = busy = false; last = 0; upd = born = t; ta = 0; dive0 = -1;
+  };
+  make();
+  while (t < v.seconds) {
+    if (lives.length && t >= lives[0]) { lives.shift(); t += 2; make(); }
+    if (away.length && t >= away[0][0]) t += away.shift()[1];
+    const hidden = !!val(v.hidden, t), still = hidden || !!val(v.covered, t), hold = !!val(v.hold, t);
+    const D = 1000 / val(v.hz, t);
+    const p = val(v.px, t) || 1920 * 1080;
+    if (p !== px) { px = p; const s = g.canvas(p); if (s !== scale) { changes.push({ t, from: scale, to: s, canvas: true }); scale = s; } }
+    // update(): the journey moves on, and the governor block
+    let did = false, heavy = 0, world = 0;
+    if (!v.cap || t - upd >= 1 / v.cap - 0.002) {
+      const gap = t - upd, dt = Math.min(0.1, Math.max(1 / 240, gap));
+      upd = t; did = true; ta += dt;
+      if (dive0 < 0 && ta >= 1.1) dive0 = ta;
+      const life = v.world ? v.world + 5 : 27, u = ta - dive0, w = (u - 2.6) % life;
+      const diving = dive0 >= 0 && (u < 2.6 || w >= (v.world || 22.1));
+      heavy = dive0 < 0 ? 0 : u < 2.6 ? (u / 2.6) ** 2 : 1;
+      world = Math.max(0, Math.floor((u - 2.6) / life));
+      if (first < 0 && dive0 >= 0 && u >= 2.6) first = t;
+      clock += dt; drew = true; plain = dive0 < 0; busy = diving || t - born < 0.6;
+      if (clock >= 0.5) {
+        const s = g.step(clock, diving, hold || hidden, gap);
+        clock = 0;
+        if (s !== scale) {
+          assert.ok(!diving, 'nothing changes in the middle of a dive');
+          changes.push({ t, from: scale, to: s, still });
+          scale = s;
+        }
+      }
+    }
+    // the frame watcher (the page's other frame callback, after the app's own)
+    if (!still) { if (last) g.frame(t * 1000 - last, plain, busy, !drew); drew = false; last = t * 1000; }
+    // the frame: its cost, as the display lets it through
+    let ms = 1000 / 60;
+    if (!still) {
+      const sh = (hold ? 1 : scale * scale) * px / (1920 * 1080);
+      const cost = did ? (1 - heavy) * (0.8 + 1.2 * sh) + heavy * ((val(v.fixed, t) || 0) + val(v.full, t, world) * sh) : 0.3;
+      if (v.free) { debt += Math.max(D, cost); ms = Math.max(1, Math.floor(debt / D + 1e-9)) * D; debt -= ms; }
+      else ms = Math.max(1, Math.ceil(cost / D - 1e-9)) * D;
+      ms += (rnd() * 2 - 1) * (v.jitter ?? 0.3);
+      if (v.timing) ms = v.timing(n, ms, t);
+      if (v.stall) ms += v.stall(t) || 0;
+      if (did && heavy === 1 && t > v.seconds - 60) { tailMs += ms; tailN++; }
+    }
+    n++; t += ms / 1000;
+  }
+  const at = (x) => changes.reduce((s, c) => (c.t <= x ? c.to : s), 1);
+  // (under: the seconds between a and b spent below scale x)
+  const under = (x, a = 0, b = v.seconds) => changes.concat({ t: b }).reduce((s, c, i, all) => {
+    const from = Math.max(a, i ? all[i - 1].t : 0), to = Math.min(b, c.t);
+    return s + (to > from && (i ? all[i - 1].to : 1) < x ? to - from : 0);
+  }, 0);
+  return { changes, scale, mem, first, frameMs: tailMs / tailN, at, under, yard: Math.max(20, mem.disp, mem.own) };
+}
+{
+  const HOUR = 3600;
+  const quiet = (v, why) => { const r = venue(v); assert.equal(r.changes.length, 0, `${why} (${r.changes.map((c) => `${c.t.toFixed(0)}s:${c.to}`)})`); return r; };
+  const told = (r) => r.changes.map((c) => `${c.t.toFixed(0)}s:${c.to}`).join(' ');
+
+  // a GPU with time to spare, on any display: nothing, ever
+  quiet({ hz: 60, full: 6, seconds: 900 }, 'a GPU with time to spare keeps full detail');
+  quiet({ hz: 144, full: 11.1, free: true, seconds: 300 }, 'ninety frames a second on a 144 Hz display are enough');
+  quiet({ hz: 50, full: 8, seconds: 300 }, 'a 50 Hz output is not a slow GPU');
+  for (const hz of [30, 25, 24]) quiet({ hz, full: 8, seconds: 600 }, `a ${hz} Hz output is not a slow GPU: the opening shows the display's pace`);
+
+  // the display's pace not known (the opening was not seen): one look at the bottom and back, once
+  const unseen = venue({ hz: 30, full: 8, seconds: 4 * HOUR, hidden: (t) => t < 4 });
+  assert.deepEqual(unseen.changes.filter((c) => c.t < 60).map((c) => c.to), [0.5, 1], `a slow output of unknown pace is looked at once, at the bottom, and never walked down (${told(unseen)})`);
+  assert.equal(unseen.changes.length, 2, `and that look is not taken again in four hours (${told(unseen)})`);
+  for (let at = 5; at < 11; at += 0.25) {
+    const r = venue({ hz: 30, full: 8, seconds: 40, hidden: (t) => t < 4, stall: (t) => (Math.abs(t - at) < 0.017 ? 300 : 0) });
+    assert.ok(r.scale === 1 && r.changes.length <= 2, `a stall among the frames it compares does not leave it at the bottom (stall at ${at} s: ${told(r)})`);
+  }
+  const lives = venue({ hz: 30, full: 8, seconds: 600, hidden: (t) => t % 150 < 6, again: [148, 298, 448] });
+  assert.equal(lives.changes.length, 2, `made again on the same slow output, it does not look again (${told(lives)})`);
+
+  // a weak GPU on 60 Hz: the highest level that holds, soon, then left alone
+  const weak = venue({ hz: 60, full: 25, seconds: 4 * HOUR });
+  const down = weak.changes[0], ups = weak.changes.filter((c) => c.to > c.from && c.t > 60).map((c) => c.t);
+  assert.ok(down && down.to === 0.72 && down.t < weak.first + 15, `a weak GPU is at the level that holds within 15 s of its first heavy world (${told(weak)})`);
+  assert.ok(weak.changes.filter((c) => c.t < 60).length <= 5, 'with a handful of changes on the way');
+  assert.ok(weak.scale === 0.72 && weak.frameMs < 17.5, `and it holds the display's pace there (${weak.frameMs.toFixed(1)} ms a frame at ${weak.scale})`);
+  assert.ok(ups.length >= 2 && ups.every((t, i) => !i || t - ups[i - 1] > 590) && ups.every((t, i) => i < 2 || t - ups[i - 1] >= (ups[i - 1] - ups[i - 2]) * 0.9),
+    `it tries the level above ten minutes apart at first, then more rarely (${ups.map((t) => (t / 60).toFixed(0) + ' min')})`);
+  assert.ok(weak.changes.length <= 12 && weak.changes.filter((c) => c.t > HOUR).length <= 2, `never hunting (${weak.changes.length} changes in four hours)`);
+  const made = venue({ hz: 60, full: 25, seconds: 400, again: [120, 240] });
+  assert.ok(made.at(119) === 0.72 && made.changes.every((c) => c.t < 120) && made.scale === 0.72, `made again, it starts from the level it had found (${told(made)})`);
+  const mixed = venue({ hz: 60, full: (t, w) => (w % 2 ? 25 : 8), seconds: HOUR });
+  assert.ok(mixed.scale === 0.72 && mixed.changes.length <= 7, `worlds of unequal weight: the level that holds the heaviest, not a change with every world (${told(mixed)})`);
+  const thick = venue({ hz: 60, full: 25, seconds: 120, world: 0.7 });
+  assert.ok(thick.scale === 0.72 && thick.changes.length === 1, `dives with hardly a second between them: a look carries across them, and a weak GPU is still found (${told(thick)})`);
+  const g30 = venue({ hz: 30, full: 47, seconds: 600 });
+  assert.ok(g30.scale === 0.72 && g30.frameMs < 34, `a weak GPU on a 30 Hz output gives up detail and holds the 30 (${g30.frameMs.toFixed(1)} ms at ${g30.scale})`);
+
+  // fewer pixels buy nothing: back at full detail
+  const hopeless = venue({ hz: 60, full: 0.5, fixed: 40, seconds: 2 * HOUR });
+  assert.ok(hopeless.scale === 1 && hopeless.changes.length <= 5 && hopeless.changes.every((c) => c.t < 600), `where pixels are not the cost it looks, checks once, and stays at full detail (${told(hopeless)})`);
+
+  // hitches are not a slow GPU
+  for (const ms of [100, 250, 1600, 5000]) for (const at of [2, 5.3, 9.1, 14.7, 22.4, 31]) quiet({ hz: 60, full: 6, seconds: 60, stall: (t) => (Math.abs(t - at) < 0.009 ? ms : 0) }, `a stall of ${ms} ms at ${at} s costs no detail`);
+  for (const at of [3, 8.2, 20, 33.3]) quiet({ hz: 60, full: 6, seconds: 60, timing: (i, ms, t) => (t >= at && t < at + 0.6 ? ms * 2 : ms) }, `doubled frames for 0.6 s at ${at} s cost no detail`);
+  const passing = venue({ hz: 60, full: 6, seconds: 240, timing: (i, ms, t) => (t >= 10 && t < 16 ? ms * 2 : ms) });
+  assert.ok(passing.scale === 1 && passing.at(150) === 1, `a step taken for a passing load (six seconds of doubled frames) is undone within two minutes (${told(passing)})`);
+
+  // irregular timing, the app's own frame cap: a GPU with headroom keeps full detail
+  quiet({ hz: 60, full: 6, seconds: 300, jitter: 3 }, 'jitter is not slowness');
+  quiet({ hz: 60, full: 6, seconds: 300, timing: (i, ms) => (i % 2 ? 25 : 8) + ms - 16.67 }, 'frames in pairs of 8 and 25 ms are 60 a second');
+  quiet({ hz: 60, full: 6, seconds: 300, cap: 15 }, 'the app drawing 15 frames a second by its own choice is not a slow GPU');
+  quiet({ hz: 60, full: 45, seconds: 300, cap: 15 }, 'nor is a GPU that keeps up with what the app asks of it: frames the app did not draw in are not its doing');
+
+  // the display changes under it
+  const slower = venue({ hz: (t) => (t < 120 ? 60 : 30), full: 6, seconds: 180 });
+  assert.ok(Math.abs(slower.yard - 33.3) < 2 && slower.scale === 1, `a display that slows down: within the minute the yardstick is its pace (${slower.yard.toFixed(1)} ms; ${told(slower)})`);
+  const slowerOn = venue({ hz: (t) => (t < 120 ? 60 : 30), full: 6, seconds: 900 });
+  assert.ok(slowerOn.scale === 1 && slowerOn.changes.length <= 5 && slowerOn.changes.every((c) => c.t < 300), `one look, checked once, and no more (${told(slowerOn)})`);
+  const faster = quiet({ hz: (t) => (t < 120 ? 30 : 60), full: 6, seconds: 180 }, 'a display that speeds up changes nothing');
+  assert.ok(faster.mem.disp < 18, `and the yardstick follows it (${faster.mem.disp.toFixed(1)} ms)`);
+  const ratchet = venue({ hz: (t) => (t < 10 ? 60 : 50), full: (t) => (t > 600 && t < 640 ? 45 : 8), seconds: 1500 });
+  assert.ok(ratchet.at(599) === 1 && ratchet.at(640) < 1 && ratchet.at(820) === 1 && ratchet.scale === 1, `after a moment on a faster display, detail given up for a heavy passage still comes back (${told(ratchet)})`);
+
+  // no frames, no verdict
+  const look = down.t + 1, tryAt = weak.changes[1].t + 1;      // in the middle of its first look down; of its first try up
+  for (const [at, stood] of [[look, 1], [tryAt, 0.72], [120, 0.72]]) {
+    const r = venue({ hz: 60, full: 25, seconds: at + 720, hidden: (t) => t >= at && t < at + 600 });
+    const away = r.changes.filter((c) => c.still);
+    assert.ok(away.length <= 1 && r.at(at + 3) === stood && r.at(at + 599) === stood, `hidden at ${at.toFixed(0)} s: it stands where it last stood, and moves no more until frames return (${told(r)})`);
+    assert.equal(r.scale, 0.72, 'and carries on when they do');
+  }
+  const covered = venue({ hz: 60, full: 25, seconds: look + HOUR + 60, covered: (t) => t >= look && t < look + HOUR });
+  assert.ok(covered.at(look + 3.5) === 1 && covered.at(look + HOUR - 1) === 1 && covered.scale === 0.72, `the frames stop in the middle of a look: it is given up within seconds, not left at a level nothing has proved (${told(covered)})`);
+  // slow frames seen while a dive was under way wait for it to land; if the frames stop first, they say nothing
+  const stale = (silence, landed) => {
+    const g = makeGovernor();
+    let low = 1;
+    const step = (sec, diving) => { low = Math.min(low, g.step(sec, diving)); };
+    const run = (sec, ms, diving) => { for (let t = 0, c = 0; t < sec; t += ms / 1000) { g.frame(ms); if ((c += ms / 1000) >= 0.5) { step(c, diving); c = 0; } } };
+    run(6, 16.7, false);
+    run(8, 45, true);
+    assert.equal(low, 1, 'nothing moves during a dive');
+    for (let i = 0; i < silence * 2; i++) step(0.5, true);
+    if (landed) run(4, 45, false); else for (let i = 0; i < 2 * HOUR * 2; i++) step(0.5, false);
+    return low;
+  };
+  assert.ok(stale(1, true) < 1, 'slow frames before and after a dive: it acts when the dive has landed');
+  assert.equal(stale(1, false), 1, 'no verdict at a step that saw no frame, not even for a moment');
+  assert.equal(stale(3, false), 1, 'slow frames from before the frames stopped say nothing seconds later, or two hours later');
+
+  // the detail param; the canvas
+  const held = venue({ hz: 60, full: 25, seconds: 900, hold: (t) => t >= 200 && t < 500 });
+  assert.ok(held.changes.every((c) => c.t < 200 || c.t > 560) && held.at(560) === 0.72 && held.scale === 0.72, `detail set by hand: the governor waits, and auto resumes where it stood, without a burst (${told(held)})`);
+  const grown = venue({ hz: 60, full: 45, seconds: 700, px: (t) => (t < 300 ? 1280 * 720 : 1920 * 1080) });
+  const jump = grown.changes.find((c) => c.canvas);
+  assert.ok(grown.at(299) === 0.85 && jump && jump.to === 0.5 && grown.scale === 0.6 && grown.frameMs < 17.5, `a bigger canvas starts from the level that asks no more of the GPU, and finds its own (${told(grown)})`);
+  // a busy page: a share of the frames comes a refresh late, in runs. Looks then differ among themselves, and
+  // no single one of them is a verdict: a GPU with time to spare keeps full detail (one look down and its check
+  // are what the unevenness may cost), and a weak one still ends where it holds the pace
+  const F = 1000 / 60;
+  const late = (share, run, seed) => {
+    const r = rng(seed);
+    let left = 0;
+    return (i, ms) => { if (left > 0) left--; else if (r() < share / (run * (1 - share) + share)) left = run - 1; else return ms; return ms + F; };
+  };
+  for (const [share, run, seed] of [[0.3, 6, 1], [0.4, 6, 2], [0.46, 6, 2], [0.46, 1, 1]]) {
+    const r = venue({ hz: 60, full: 6, seconds: HOUR, timing: late(share, run, seed) });
+    assert.ok(r.scale === 1 && r.under(1) < 60 && r.changes.length <= 6,
+      `${share * 100} % of the frames late, ${run} at a time: full detail, but for a look down and its check (${r.under(1).toFixed(0)} s below it; ${told(r)})`);
+  }
+  for (const seed of [1, 2]) {
+    const r = venue({ hz: 60, full: 25, seconds: HOUR, timing: late(0.3, 6, seed) });
+    assert.ok(r.scale === 0.72 && r.under(0.72) < 120 && r.under(0.73) > HOUR - 120, `a weak GPU on a busy page is still found, and not walked down past the level that holds (${told(r)})`);
+  }
+
+  // short of the pace at every level: its own best stands, and the levels above it are tried as any others are
+  const best = venue({ hz: 60, fixed: (t) => (t < 60 ? 40 : 20), full: (t) => (t < 60 ? 0.5 : 20), seconds: HOUR });
+  assert.ok(best.scale === 0.72 && best.under(0.72) < 120, `a look that ends at the bottom with its own best does not leave it there (${told(best)})`);
+  // ...and where the display is known to be faster, it is looked at again: an hour on, then two (what holds a
+  // machine to its own pace can pass, and nothing shows it from where it stands)
+  const eased = venue({ hz: 60, full: 30, fixed: (t) => (t < 600 ? 10 : 0), seconds: 1.1 * HOUR });
+  assert.ok(eased.at(HOUR - 5) === 1 && eased.scale === 0.72 && eased.frameMs < 17.5, `its own best is looked at again an hour on, and the level that now holds the display's pace is found (${told(eased)})`);
+  const own = venue({ hz: 60, full: 30, fixed: 10, seconds: 4 * HOUR });
+  const again = own.changes.filter((c) => c.to === 0.5 && c.t > 600).map((c) => c.t);
+  assert.ok(again.length === 2 && Math.abs(again[0] - HOUR) < 120 && Math.abs(again[1] - 3 * HOUR) < 240 && own.scale === 0.85,
+    `where it is still its best, such looks come an hour on, then two hours after that (${again.map((t) => (t / 60).toFixed(0) + ' min')}; ${told(own)})`);
+
+  // a passing stutter costs the same every time: the levels it was taken down past are not held against it
+  for (const [every, most] of [[2400, 150], [1200, 150]]) {
+    const r = venue({ hz: 60, full: 6, seconds: 4 * HOUR, timing: (i, ms, t) => (t >= 1200 && (t - 1200) % every < 5 ? ms * 2 : ms) });
+    const worst = Math.max(...Array.from({ length: Math.floor((4 * HOUR - 1200) / every) }, (_, k) => r.under(1, 1200 + k * every, 1200 + (k + 1) * every)));
+    assert.ok(r.scale === 1 && worst < most, `five seconds of doubled frames every ${every / 60} minutes: full detail again within minutes, each time (${worst.toFixed(0)} s below it at the worst; ${told(r)})`);
+  }
+
+  // made again while the page is busy: the opening reads the display slower than it is. What was proved is
+  // void, but no detail is handed back on that reading
+  const busyAgain = venue({ hz: 60, full: 25, seconds: HOUR, again: [300], stall: (t) => (t >= 302 && t < 310 ? F : 0) });
+  assert.ok(busyAgain.at(330) === 0.72 && busyAgain.scale === 0.72 && busyAgain.frameMs < 17.5, `made again under load, a weak GPU keeps the level that holds (${told(busyAgain)})`);
+
+  // a look down that found nothing does not make it deaf for an hour: a GPU that runs short later is heard
+  for (const [why, v] of [['a busy page', { hz: 60, stall: (t) => (t >= 60 && t < 300 ? 25 : 0) }], ['a slower display', { hz: (t) => (t >= 60 && t < 300 ? 30 : 60) }]]) {
+    const r = venue({ ...v, full: (t) => (t >= 600 ? 25 : 12), seconds: 1500 });
+    const heard = r.changes.find((c) => c.t > 600 && c.to === 0.72);
+    assert.ok(heard && heard.t < 600 + 300 && r.scale === 0.72, `${why} for four minutes, then a GPU short of time: the level that holds within five minutes (${told(r)})`);
+  }
+  const cpu = venue({ hz: 60, full: 6, seconds: 4 * HOUR, stall: (t) => (t >= 300 && t % 600 < 300 ? 25 : 0) });
+  const looks = cpu.changes.filter((c) => c.to < c.from).map((c) => c.t);
+  assert.ok(cpu.scale === 1 && looks.length <= 7 && looks.every((t, i) => i < 3 || t - looks[i - 1] >= (looks[i - 1] - looks[i - 2]) * 1.5),
+    `a page that is busy every other five minutes: the looks that find nothing come ever further apart (${looks.map((t) => (t / 60).toFixed(0) + ' min')})`);
+
+  // the display's pace unseen, a look to the bottom, a jump back up that fails: the levels between have their turn within the minute
+  const between = venue({ hz: 60, full: 20, fixed: 8, seconds: 600, hidden: (t) => t < 10 });
+  assert.ok(between.at(120) === 0.6 && between.under(0.6, 0, 600) < 60, `a jump back up that fails does not leave it at the bottom for ten minutes (${told(between)})`);
+
+  // back from a minute away (no frames and no update()): a look finished before it is not judged after it
+  for (let at = 40; at < 42; at += 0.05) {
+    const r = venue({ hz: 60, full: 6, seconds: at + 70, timing: (i, ms, t) => (t >= at - 4.6 && t < at ? ms * 2 : ms), away: [[at, 60]] });
+    assert.ok(!r.changes.some((c) => c.t > at + 60 && c.t < at + 63), `slow frames, then a minute away from ${at.toFixed(2)} s: nothing changes on coming back (${told(r)})`);
+  }
+}
+
+console.log('check-qualia-guardian-governor: all good');

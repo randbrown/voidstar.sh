@@ -24,6 +24,7 @@
 //   dt       the frame's step in seconds as the app gives it, 0..2: the same
 //            step for the ears, the journey and the trails. (One longer than
 //            that is no step, whatever made it: the last good one stands.)
+//   gap      seconds since the app last drew, by the clock (after a pause dt stops short of it)
 //   o        what the picture hears (below)
 //   seen     1 while the camera sees the performer, else 0
 //   headX, headY   their head, -1..1 from its resting place, times `poseReactivity`
@@ -142,7 +143,7 @@ export function makeSenses(selects = {}) {
     build: 0, drop: false, dropEnv: 0, drops: 0, phrases: 0, calm: 1,
     spec: new Float32Array(NSPEC), kicks: new Float32Array(4).fill(LONG_AGO), kickAmps: new Float32Array(4),
   };
-  const out = { params, dt: 0, o, seen: 0, headX: 0, headY: 0 };
+  const out = { params, dt: 0, gap: 0, o, seen: 0, headX: 0, headY: 0 };
 
   // What is kept from one frame to the next. (In an object, as the output is: a number
   // written to a variable of makeSenses() itself is allocated anew at each writing.)
@@ -255,6 +256,7 @@ export function makeSenses(selects = {}) {
     // mistaken) is not cut down to the longest: it is no step, and the last good one stands.
     const dt = num(f.dt, 0, Infinity, out.dt);
     if (dt <= DT_MAX) out.dt = dt;
+    out.gap = num(f.renderDt, 0, CLOCK_MAX, out.dt);
 
     // ── the sliders (each with its least and its most), the toggles, the selects ──
     // (a new slider is cleaned once it has its line here and its start in `params` above)

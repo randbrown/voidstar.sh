@@ -26,6 +26,7 @@
 //   ./guardian/engine.js       shader builds that do not stall the page; render targets
 //   ./guardian/post.js         compose, bloom, grade
 //   ./guardian/post-drive.js   what that chain is driven by: the mirrors' ease, the kick's rings (pure)
+//   ./guardian/governor.js     resolution for frame rate, where a GPU cannot have both (pure)
 //
 // Shaders build without holding the main thread (see ./guardian/engine.js),
 // so create() returns at once and the music's scheduler is never held up.
@@ -41,7 +42,8 @@ import { makePost } from './guardian/post.js';
 import { makePostDrive, MIRRORS, AUTO } from './guardian/post-drive.js';
 import { makeDirector, PALETTE_IDS } from './guardian/director.js';
 import { makeSenses } from './guardian/senses.js';
-import { clamp, ease, makeGovernor } from './guardian/util.js';
+import { makeGovernor } from './guardian/governor.js';
+import { clamp, ease } from './guardian/util.js';
 import { WORLDS as TYPES } from './guardian/worlds.js';
 // The Mahākāla mask art (see src/assets/qualia/mahakala/README.md), shared with the mahakala quale.
 import mahakalaColorUrl  from '../../../assets/qualia/mahakala/home-color.webp?url';
@@ -64,6 +66,9 @@ const MIRROR_COUNTS = ['auto', 'off', ...MIRRORS.map(String)];
 // Where the journey stands. Module-level so that coming back to this quale
 // carries on to the next world instead of starting over.
 const memory = { seed: 1, index: 0, seedParam: -1 };
+// What the detail governor has learnt about this machine and its display, kept
+// for the same reason: the quale made again starts at the level it had found.
+const learnt = {};
 
 // Internal resolution: the longest side the worlds are rendered at.
 const DETAIL = { auto: 1920, full: 1920, balanced: 1440, light: 1024 };
@@ -155,11 +160,13 @@ export default {
 
     // The browser's own frame rate, watched on the side: it is what tells a
     // struggling GPU from a frame cap (see makeGovernor).
-    const governor = makeGovernor();
-    let govScale = 1, govClock = 0, rafId = 0, rafLast = 0;
+    const governor = makeGovernor(undefined, learnt);
+    let govScale = governor.scale, rafId = 0, rafLast = 0;
+    let govPlain = false, govBusy = false, govDrew = false;      // what update() last saw; whether it ran since the last frame
     const onFrame = (now) => {
       if (disposed) return;
-      if (rafLast && !document.hidden) governor.frame(now - rafLast);
+      if (rafLast && !document.hidden) governor.frame(now - rafLast, govPlain, govBusy, !govDrew);
+      govDrew = false;
       rafLast = now;
       rafId = requestAnimationFrame(onFrame);
     };
@@ -239,9 +246,13 @@ export default {
       presence: 0, lookX: 0, lookY: 0,                                // the performer, and the gaze
       flow: 0,                                                        // how far the colours have travelled along the coils
       release: 0,                                                     // seconds until the dive key is put back
+      unjudged: 0,                                                    // seconds since the governor last looked at the frames
     };
 
     function sizeTargets() {
+      // (the governor's level goes with the pixels it was found on: it is told the canvas's, at full detail)
+      const full = Math.min(1, DETAIL.auto / Math.max(W, H));
+      govScale = governor.canvas(W * H * full * full);
       const cap = DETAIL[detail] || DETAIL.full;
       const k = Math.min(1, cap / Math.max(W, H)) * (detail === 'auto' ? govScale : 1);
       const w = Math.max(2, Math.round(W * k)), h = Math.max(2, Math.round(H * k));
@@ -405,15 +416,15 @@ export default {
         now.lookX += (gx - now.lookX) * kg;
         now.lookY += (gy - now.lookY) * kg;
 
-        govClock += dt;
-        if (govClock >= 0.5) {
-          const sc = governor.step(govClock);
-          govClock = 0;
-          if (sc !== govScale) {
-            // never in the middle of a dive: the change waits for it to land
-            if (S.diving) governor.settle();
-            else { govScale = sc; if (detail === 'auto' && !gl.isContextLost()) sizeTargets(); }
-          }
+        govDrew = true;
+        govPlain = S.cur.type === 'sigil' && !S.diving;
+        govBusy = S.diving || builder.busy();
+        if ((now.unjudged += dt) >= 0.5) {
+          // (it moves nothing in the middle of a dive, and holds what it has while detail is set by hand or the page is hidden;
+          // it is told how long ago the app last drew: what it had seen before a pause is not judged after it)
+          const sc = governor.step(now.unjudged, S.diving, detail !== 'auto' || document.hidden, sensed.gap);
+          now.unjudged = 0;
+          if (sc !== govScale) { govScale = sc; if (detail === 'auto' && !gl.isContextLost()) sizeTargets(); }
         }
         if (detail !== p.detail) { detail = p.detail; if (!gl.isContextLost()) sizeTargets(); }
         inp.aspect = (rw || W) / (rh || H);
