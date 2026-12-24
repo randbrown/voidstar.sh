@@ -1,0 +1,388 @@
+// Guardian — the director: which world we are in, how far through its life,
+// where the camera is, and the dive from one world into the next. Pure (no GL,
+// no DOM) and allocation-free per step, so it can be checked in node.
+//
+// Continuity is the whole point. Inside a world only envelopes move. Anything
+// discrete — another face, another palette, another kind of world — arrives
+// through the dive: the next world sits at 1/ZOOM scale in this one's portal,
+// the camera falls into it exponentially, and at the bottom the nested world
+// simply is the world (same pixels, new index).
+
+import { NP, ZOOM } from './kit.js';
+import { clamp, smooth, ease, rng } from './util.js';
+
+/** Eight colours each: 0 warm lead · 1 hot · 2 deep · 3 body · 4 cool · 5 fresh · 6 bright · 7 pearl. */
+export const PALETTES = {
+  candy:    [1.00, 0.50, 0.07,  1.00, 0.24, 0.50,  0.58, 0.27, 0.90,  0.18, 0.44, 0.98,  0.04, 0.76, 0.72,  0.50, 0.85, 0.16,  1.00, 0.82, 0.14,  1.00, 0.92, 0.76],
+  ember:    [1.00, 0.44, 0.05,  0.96, 0.17, 0.12,  1.00, 0.68, 0.10,  1.00, 0.30, 0.42,  0.10, 0.60, 0.82,  0.82, 0.24, 0.05,  1.00, 0.85, 0.30,  1.00, 0.93, 0.78],
+  dusk:     [1.00, 0.30, 0.62,  0.70, 0.22, 0.86,  1.00, 0.55, 0.20,  0.36, 0.26, 0.92,  0.10, 0.80, 0.86,  1.00, 0.78, 0.25,  0.95, 0.20, 0.40,  1.00, 0.90, 0.85],
+  voidstar: [1.00, 0.45, 0.10,  1.00, 0.20, 0.75,  0.36, 0.22, 0.95,  0.05, 0.12, 0.42,  0.00, 0.83, 1.00,  0.40, 0.94, 1.00,  1.00, 0.82, 0.40,  1.00, 1.00, 1.00],
+  mahakala: [1.00, 0.70, 0.18,  0.86, 0.14, 0.12,  0.10, 0.16, 0.50,  0.07, 0.23, 0.60,  0.12, 0.45, 0.85,  0.95, 0.45, 0.10,  1.00, 0.84, 0.40,  1.00, 0.93, 0.80],
+  acid:     [0.75, 1.00, 0.10,  1.00, 0.15, 0.65,  0.55, 0.20, 1.00,  0.10, 0.95, 0.55,  0.10, 0.85, 1.00,  1.00, 0.95, 0.15,  1.00, 0.40, 0.10,  0.95, 1.00, 0.85],
+};
+export const PALETTE_IDS = Object.keys(PALETTES);
+
+// t0: where the world's own clock began (see deal); mu: how far it has morphed from the face it woke with;
+// mem: the world's own scratch for that
+const makeWorld = () => ({ type: '', desc: null, seed: 0, kind: 0, t0: 0, mu: 0, mem: {}, palId: 'candy', G: new Float32Array(NP), pal: new Float32Array(24) });
+
+const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
+/** A level, envelope or phase from the ears: whatever arrives, a number from 0 up to `hi`. */
+const heard = (v, hi = 1) => (v > 0 ? (v < hi ? v : hi) : 0);
+
+/**
+ * @param {Record<string, object>} types  world descriptors by id (must include `sigil`)
+ * @param {{ seed: number, index: number, visits?: Record<string, number> }} memory  where the journey stands
+ *        (kept by the caller across activations): its seed, how many worlds in, and how many of each kind so far
+ */
+export function makeDirector(types, memory) {
+  const journeyTypes = Object.keys(types).filter((id) => id !== 'sigil');
+  const visits = memory.visits || (memory.visits = {});
+  for (const id in types) if (!(visits[id] >= 0)) visits[id] = 0;
+  let cur = makeWorld(), nxt = makeWorld(), nx2 = makeWorld();
+
+  const S = {
+    t: 0,                      // the animation clock (each world reads it from its own t0)
+    u: 0,                      // phase of the current world's life
+    dir: 1,                    // which way u runs while the journey is held
+    vel: 1,                    // …eased, so a turn is never a bounce
+    w: 0,                      // dive progress 0..1
+    hurry: false,              // a dive has been asked for (by the performer, or by a drop)
+    grip: 1,                   // the world's hold on its set-piece: let go when it is hurried, taken up again after
+    piece: 1,                  // …as the worlds get it: how much of the set-piece may show
+    diving: false,             // past the brink: the dive is under way and will complete
+    hold: 0,                   // seconds spent waiting at the brink for the next world's shader
+    wait: 0,                   // …and for the music: the bar line
+    held: 0,                   // …or the drop that a build is holding the world open for
+    diveRate: 0,               // how fast u runs through this dive
+    build: 0, drop: 0,         // the music's tension and its release, for whoever wants to answer them
+    kick: 0,                   // the kick's envelope with a few milliseconds of attack: a hit lands as a push, not a one-frame step
+    bass: 0, mids: 0, highs: 0, // the bands, likewise given mass: what they move has weight
+    swell: 0,                  // the bass again, slower: a push that rolls through a thing instead of shaking it
+    E: new Float32Array(NP),   // current world's events
+    R: new Float32Array(NP),   // next world's events, at rest
+    R2: new Float32Array(NP),
+    camOut: new Float32Array(3),
+    camIn: new Float32Array(3),
+    win: new Float32Array(4),  // window on screen: centre xy, radius, how resolved
+    ring: 0,                   // how present the window is
+    drawInner: false,
+    discOut: 1e-3,             // the window's radius in the current world's units
+    discIn: 1e-3,              // …and the next window's, in the next world's
+    switched: false,           // true on the step a dive completed
+    // Where this frame's pixels were on the last frame, as p_prev = A + B * p
+    // (screen units), for the world we are in and for the one in the window:
+    // [Ax, Ay, B]. Lets a feedback pass keep its history glued to the picture
+    // through a zoom instead of smearing rings across it.
+    reOut: new Float32Array([0, 0, 1]),
+    reIn: new Float32Array([0, 0, 1]),
+    cur, nxt,                  // the world we are in, and the one in its portal (plain fields, kept in step below)
+  };
+  const camA = new Float32Array(3), camN = new Float32Array(3), camN2 = new Float32Array(3);
+  const prevOut = new Float32Array(3), prevIn = new Float32Array(3);
+  let havePrev = false;
+  const ctx = { t: 0, u: 0, kind: 0, piece: 1, bass: 0, mids: 0, highs: 0, kick: 0, swell: 0, gazeX: 0, gazeY: 0, wrath: 1, build: 0, drop: 0 };
+
+  const pool = [];
+  // Which kind of world comes at `index`. A seeded draw by weight; a kind that
+  // has only one face (no genome to vary) never follows itself.
+  function typeFor(index, inp, prevType) {
+    if (inp.mode !== 'journey' && inp.mode !== 'sigil' && own(types, inp.mode) && inp.usable(inp.mode)) return inp.mode;
+    pool.length = 0;
+    let total = 0;
+    for (const id of journeyTypes) {
+      if (!inp.usable(id) || (id === prevType && types[id].single)) continue;
+      pool.push(id);
+      total += types[id].weight || 1;
+    }
+    if (!pool.length) return journeyTypes.find(inp.usable) || 'sigil';
+    let x = rng(memory.seed * 13 + index * 101)() * total;
+    for (const id of pool) { x -= types[id].weight || 1; if (x <= 0) return id; }
+    return pool[pool.length - 1];
+  }
+  // Which set-piece a world plays, from how many worlds of its own type came
+  // before it on this journey: every one of its kinds once per round, in a
+  // seeded order, and never the same one twice running.
+  const perm = new Int8Array(16);
+  function shuffled(round, n) {
+    const r = rng(memory.seed * 53 + round * 7 + 1);
+    for (let i = 0; i < n; i++) perm[i] = i;
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); const t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
+  }
+  function kindFor(nth, kinds) {
+    const n = Math.max(1, Math.min(16, kinds | 0));
+    if (n === 1 || nth < 0) return 0;
+    if (n === 2) return (nth + memory.seed) % 2;
+    const round = Math.floor(nth / n), pos = nth - round * n;
+    let prevLast = -1;
+    if (round > 0) { shuffled(round - 1, n); prevLast = perm[n - 1]; }
+    shuffled(round, n);
+    // (with three or more kinds, swapping a round's first two never moves its last)
+    if (perm[0] === prevLast) { const t = perm[0]; perm[0] = perm[1]; perm[1] = t; }
+    return perm[pos];
+  }
+  function deal(world, index, inp, prevType, forced) {
+    const type = index < 0 ? 'sigil' : forced || typeFor(index, inp, prevType);
+    world.type = type;
+    world.desc = types[type];
+    world.seed = memory.seed * 1000 + index;
+    // (the world after next comes one later in its type's turn when the next one is of the same type)
+    world.kind = kindFor(index < 0 ? -1 : visits[type] + (world === nx2 && nxt.type === type ? 1 : 0), world.desc.kinds || 3);
+    world.mu = 0;
+    // Each world keeps time from its own beginning (plus a seeded head start), so the
+    // number its shader gets stays small and exact however long the night runs.
+    world.t0 = S.t - rng(world.seed * 17 + 3)() * 64;
+    if (world.desc.morph) world.desc.morph(world.seed, world.kind, 0, world.G, world.mem);
+    else world.desc.genome(world.seed, world.G, world.kind);
+    repaint(world, inp);
+    world.pal.set(PALETTES[world.palId]);
+    return world;
+  }
+  function easePal(world, k) {
+    const target = PALETTES[world.palId];
+    for (let i = 0; i < 24; i++) world.pal[i] += (target[i] - world.pal[i]) * k;
+  }
+  // A world's colours: the palette the performer chose, or (on "drift") its own, drawn from its seed.
+  function repaint(world, inp) {
+    world.palId = own(PALETTES, inp.palette) ? inp.palette
+      : PALETTE_IDS[Math.floor(rng(world.seed * 31 + 7)() * PALETTE_IDS.length) % PALETTE_IDS.length];
+  }
+  // The first ready world that may come after the one we are in (one with a single face never follows itself).
+  function readyType(inp) {
+    for (const id of journeyTypes) if (inp.ready(id) && !(id === cur.type && types[id].single)) return id;
+    return '';
+  }
+
+  let started = false, redeal = false, rewind = false, lastMode = '', lastPalette = '';
+  let lastBeat = -1, lastBar = -1;
+  // A journey chosen afresh starts at its beginning.
+  function toTheStart() {
+    rewind = false;
+    memory.index = 0;
+    for (const id in types) visits[id] = 0;
+  }
+  function start(inp) {
+    if (rewind) toTheStart();
+    deal(cur, -1, inp, '');
+    deal(nxt, memory.index, inp, '');
+    deal(nx2, memory.index + 1, inp, nxt.type);
+    S.u = 0; S.w = 0; S.hurry = false; S.grip = 1; S.piece = 1; S.hold = 0; S.wait = 0; S.held = 0; S.dir = 1; S.vel = 1; S.diving = false;
+    lastMode = inp.mode; lastPalette = inp.palette;
+    started = true;
+  }
+
+  function fill(world, u, inp) {
+    ctx.t = S.t - world.t0; ctx.u = u; ctx.kind = world.kind;
+    ctx.piece = world === cur ? S.piece : 1;
+    ctx.bass = S.bass; ctx.mids = S.mids; ctx.highs = S.highs; ctx.kick = S.kick; ctx.swell = S.swell;
+    ctx.gazeX = inp.gazeX; ctx.gazeY = inp.gazeY;
+    ctx.wrath = inp.wrath + 0.45 * S.build + 0.5 * S.drop;       // tension shows in the face; the drop is its roar
+    ctx.build = S.build; ctx.drop = S.drop;
+    return ctx;
+  }
+
+  /**
+   * Advance one frame.
+   * inp: { aspect, height (px of the render target), pace, auto, mode, palette,
+   *        o (brain output), gazeX, gazeY, wrath, ready(type), usable(type) }
+   */
+  function step(dt, inp) {
+    if (!started) start(inp);
+    S.switched = false;
+    // Nothing that arrives here may poison what is eased from it: a bad number is no time, no sound, an even pace.
+    dt = dt > 0 ? Math.min(dt, 2) : 0;
+    const o = inp.o;
+    const pace = inp.pace > 0 ? clamp(inp.pace, 0.05, 8) : 1;
+    const energy = heard(o.energy), kickEnv = heard(o.kickEnv), bass = heard(o.bass), mids = heard(o.mids), highs = heard(o.highs);
+    const dS = dt * (0.55 + 0.9 * energy) * Math.sqrt(pace);
+    S.t += dS;
+    S.kick += (kickEnv - S.kick) * ease(dt, kickEnv > S.kick ? 34 : 70);
+    S.bass += (bass - S.bass) * ease(dt, bass > S.bass ? 22 : 40);
+    S.mids += (mids - S.mids) * ease(dt, mids > S.mids ? 30 : 40);
+    S.highs += (highs - S.highs) * ease(dt, 45);
+    S.swell += (bass - S.swell) * ease(dt, bass > S.swell ? 12 : 3.5);
+
+    // The performer changed what kind of world they want, or its colours:
+    // colours ease; the kind of world arrives by diving into it.
+    if (inp.mode !== lastMode) { lastMode = inp.mode; redeal = true; }
+    if (redeal && !S.diving) {
+      // (a dive under way finishes first: what is in the window stays what it is)
+      redeal = false;
+      if (rewind) toTheStart();
+      deal(nxt, memory.index, inp, cur.type);
+      deal(nx2, memory.index + 1, inp, nxt.type);
+      if (inp.mode !== 'journey' && cur.type !== nxt.type && cur.type !== 'sigil') S.hurry = true;
+    }
+    if (inp.palette !== lastPalette) {
+      lastPalette = inp.palette;
+      repaint(cur, inp); repaint(nxt, inp); repaint(nx2, inp);
+    }
+    const kp = ease(dt, 1.2);
+    easePal(cur, kp); easePal(nxt, kp); easePal(nx2, kp);
+
+    // ── the world's life ──
+    const d = cur.desc;
+    const diveAt = d.diveAt;
+    // What the ears make of the music (all optional: without them the journey runs on its own clock).
+    // The grid is trusted only at a tempo music can have.
+    const locked = o.beatConf >= 0.5 && o.period > 0.2 && o.period < 2.5;
+    const newBeat = locked && o.beatCount !== lastBeat;
+    const newBar = locked && o.bar !== lastBar;
+    lastBeat = o.beatCount; lastBar = o.bar;
+    const build = heard(o.build);
+    S.build += (build - S.build) * ease(dt, 3);
+    const dropEnv = heard(o.dropEnv);
+    S.drop += (dropEnv - S.drop) * ease(dt, dropEnv > S.drop ? 16 : 5);    // even a drop arrives as a push, never a step
+    // A drop is answered with the plunge, wherever the world is in its life
+    // (unless the performer is holding it).
+    if (o.drop && locked && inp.auto && !S.diving && cur.type !== 'sigil') S.hurry = true;
+    // A world hurried to its dive lets go of its set-piece first (in a little over
+    // half a second, as a smooth step: no jolt at either end) and the rush builds
+    // as it goes. The dive is then the one large motion, not a set-piece played
+    // through in a blink before it.
+    S.grip = clamp(S.grip + dt * (S.hurry ? -1.7 : 0.8), 0, 1);
+    S.piece = S.grip * S.grip * (3 - 2 * S.grip);
+    if (!S.diving) {
+      let rate = pace * diveAt / (d.lifeSec || 22);
+      const journeying = inp.auto || S.hurry || cur.type === 'sigil';
+      if (journeying && cur.type !== 'sigil') {
+        rate *= 1 - 0.4 * heard(o.calm) * heard(o.on);     // a quiet passage lingers
+        rate *= 1 + 2.5 * build;                           // a build winds the world up: it is at the brink when the drop comes
+      }
+      // asked to dive: once the set-piece has been let go of, the rest of the life is run through in half a second
+      // (quickly, but it is still run through; and not before, or the rush would carry the world into a set-piece on the way)
+      if (S.hurry) rate = Math.max(rate, ((diveAt - S.u) / 0.5 + 0.12) * smooth(0.04, 0, S.piece));
+      if (journeying) S.dir = 1;
+      // held: the life plays forward and back between waking and the brink
+      else if (S.u >= diveAt - 0.12) S.dir = -1;
+      else if (S.u <= 0.10) S.dir = 1;
+      // the turn is eased, never a bounce (and a hold that begins near the brink walks back from it)
+      S.vel += (S.dir - S.vel) * ease(dt, journeying ? 4 : Math.max(0.9, rate / 0.04));
+      S.u = Math.max(0, S.u + rate * dt * S.vel);
+      if (!journeying && S.u > diveAt - 0.002) S.u = diveAt - 0.002;
+      if (S.u < diveAt) { S.wait = 0; S.held = 0; }          // (away from the brink no wait is running)
+      else {
+        // at the brink: go only if the next world can be drawn…
+        S.u = diveAt;
+        if (inp.ready(nxt.type)) {
+          S.hold = 0;
+          // …and, when the music has a grid, on it: a dive begins on a bar line
+          // (the opening and a dive asked for by hand: on a beat), and a build
+          // holds the world open until its drop lets go. The two waits keep
+          // their own time: a build that fades without a drop still leaves
+          // on a bar line.
+          let go;
+          if (!locked) go = true;
+          else if (S.hurry || cur.type === 'sigil') go = newBeat || S.wait > 1.2;
+          else if (build > 0.35 && S.held < 24) { go = !!o.drop; S.held += dt; S.wait = 0; }
+          else go = newBar || S.wait > 4.5;
+          if (go) {
+            S.diving = true;
+            S.wait = 0; S.held = 0;
+            // how long the fall takes: as asked, but landing on a bar line
+            let dur = (d.diveSec || 5) / Math.sqrt(pace);
+            if (locked) {
+              const bar = 4 * o.period;
+              let land = (1 - heard(o.barPhase)) * bar;
+              if (land < dur * 0.7) land += bar * Math.ceil((dur * 0.7 - land) / bar);
+              dur = land;
+            }
+            S.diveRate = (1 - diveAt) / dur;
+          } else S.wait += dt;
+        } else {
+          S.hold += dt;
+          if (!inp.usable(nxt.type) || S.hold > 5) {
+            // its shader failed, or is taking too long: take a world that is ready
+            // (and deal the one behind it again, so the two keep their turns)
+            let alt = readyType(inp);
+            if (!alt && !inp.usable(nxt.type) && cur.type !== 'sigil' && inp.ready(cur.type)) alt = cur.type;    // nothing else is left
+            if (alt && alt !== nxt.type) {
+              deal(nxt, memory.index, inp, cur.type, alt);
+              deal(nx2, memory.index + 1, inp, nxt.type);
+            }
+          }
+        }
+      }
+    } else {
+      S.u += dt * S.diveRate;
+    }
+    if (S.u >= 1) {
+      // the bottom of the dive: the nested world is the world
+      const spent = cur;
+      cur = nxt; nxt = nx2; nx2 = spent;
+      S.cur = cur; S.nxt = nxt;
+      memory.index += 1;
+      visits[cur.type] += 1;
+      deal(nx2, memory.index + 1, inp, nxt.type);
+      S.u = 0; S.hurry = false; S.hold = 0; S.wait = 0; S.held = 0; S.dir = 1; S.diving = false;
+      S.switched = true;
+    }
+
+    // ── the face keeps changing ──
+    // A world that can morph drifts from genome to genome for as long as it is
+    // the world we are in (held or not); the worlds ahead wait as they were dealt.
+    if (cur.desc.morph) {
+      cur.mu += dS * (cur.desc.morphRate || 0.1);
+      cur.desc.morph(cur.seed, cur.kind, cur.mu, cur.G, cur.mem);
+    }
+
+    // ── events ──
+    cur.desc.events(fill(cur, S.u, inp), S.E);
+    nxt.desc.events(fill(nxt, 0, inp), S.R);
+    nx2.desc.events(fill(nx2, 0, inp), S.R2);
+
+    // ── camera ──
+    const aspect = inp.aspect;
+    cur.desc.frame(aspect, S.E, camA);
+    nxt.desc.frame(aspect, S.R, camN);
+    nx2.desc.frame(aspect, S.R2, camN2);
+    const diag = Math.sqrt(aspect * aspect + 1);
+    const rin = 1.30 * diag / camN[2];                 // the window's radius, in the next world's units: its rim ends off-screen
+    const w = smooth(cur.desc.diveAt, 1, S.u);
+    S.w = w;
+    const ws = w * w * (3 - 2 * w);
+    const Px = S.E[14], Py = S.E[15];                  // the portal, in this world
+    const camS = camA[2] * Math.exp(w * Math.log(ZOOM * camN[2] / camA[2]));
+    // where the portal sits on screen: from its place in this world's framing to the next world's centre
+    const pTx = (camA[0] + Px * camA[2]) * (1 - ws) + camN[0] * ws;
+    const pTy = (camA[1] + Py * camA[2]) * (1 - ws) + camN[1] * ws;
+    S.camOut[0] = pTx - Px * camS; S.camOut[1] = pTy - Py * camS; S.camOut[2] = camS;
+    S.camIn[0] = pTx; S.camIn[1] = pTy; S.camIn[2] = camS / ZOOM;
+    const radius = rin * camS / ZOOM;
+    const discPx = radius * inp.height * 0.5;
+    S.win[0] = pTx; S.win[1] = pTy; S.win[2] = radius;
+    S.win[3] = smooth(18, 70, discPx);
+    S.ring = smooth(0.6, 5, discPx);
+    S.drawInner = discPx > 18 && inp.ready(nxt.type);
+    S.discOut = rin / ZOOM;
+    S.discIn = 1.30 * diag / camN2[2] / ZOOM;
+
+    // ── reprojection ──
+    // At the bottom of a dive the world we are now in is the one that was in
+    // the window a frame ago, so its history is the window's.
+    if (!havePrev) { S.reOut[0] = S.reOut[1] = 0; S.reOut[2] = 1; S.reIn.set(S.reOut); }
+    else {
+      const po = S.switched ? prevIn : prevOut;
+      const bo = po[2] / S.camOut[2];
+      S.reOut[0] = po[0] - S.camOut[0] * bo; S.reOut[1] = po[1] - S.camOut[1] * bo; S.reOut[2] = bo;
+      if (S.switched) S.reIn.set(S.reOut);           // (the new window is a point: it has no history yet)
+      else {
+        const bi = prevIn[2] / S.camIn[2];
+        S.reIn[0] = prevIn[0] - S.camIn[0] * bi; S.reIn[1] = prevIn[1] - S.camIn[1] * bi; S.reIn[2] = bi;
+      }
+    }
+    prevOut.set(S.camOut); prevIn.set(S.camIn); havePrev = true;
+    return S;
+  }
+
+  return {
+    S, step,
+    /** The performer's "dive now". */
+    dive() { S.hurry = true; },
+    /**
+     * A new seed: the journey starts at its beginning, and the worlds ahead are
+     * dealt again (never the one on screen; a dive under way lands first).
+     */
+    redeal() { rewind = true; redeal = started; },
+  };
+}

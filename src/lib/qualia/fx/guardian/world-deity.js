@@ -1,0 +1,809 @@
+// Guardian — the bead deity: a wrathful protector's face built from candy
+// beads, ribbed coils, fangs and a crown of cones whose reach is the spectrum.
+// Bilaterally symmetric on purpose: the head can part into two (|x| - s) with
+// no seam, and a mirror line can rise under it for four.
+//
+// The face never settles. For as long as a world lives it glides from one
+// genome to the next, so every trait is a real number: a count fans its row in
+// and out from the mirror axis, what a face can lack (horns, tusks, a crown of
+// skulls, a beard, a nose ring, brow flames) is a size that runs down to
+// nothing, and each element's own chance cross-fades between two seeds.
+
+import { NP } from './kit.js';
+import { clamp, smooth, env, rng } from './util.js';
+
+// The genome's slots: uG[i] in the shader, where slot NAME reads as G_NAME.
+// (PAL is the shift every world's candy() adds; SEEDA, SEEDB and SEEDM are the
+// face's seeds at either end of a glide and the mix, for the kit's rnd().)
+// Exported so that the checks can name what they look at.
+export const G = {
+  PAL: 0,       // palette shift, circular over the eight colours
+  WARM: 1,      // how far the ground takes the palette's warmth
+  ROUND: 2,     // eyes: 0 almond … 1 round and staring
+  SPIKEN: 3,    // crown cones (how many: a real number)
+  SPIKEL: 4,    // cone length
+  BEAD: 5,      // skin bead pitch
+  EYE: 6,       // eye size
+  EYETILT: 7,   // eye slant
+  MOUTHW: 8,    // mouth width
+  TUSK: 9,      // tusks, 0 = none
+  EAR: 10,      // ears
+  NOSE: 11,     // nose
+  SKY: 12,      // sky: day → sunset → dusk
+  TOOTHN: 13,   // teeth (how many: a real number)
+  DOME: 14,     // dome
+  IRIS: 15,     // iris hue, circular
+  TEMPLE: 16,   // pinwheels
+  HEADW: 17,    // head width
+  EYE3V: 18,    // third eye: 0 lying … 1 standing
+  SATN: 19,     // satellites (how many: a real number)
+  SEED: 20,     // the world's own seed (stars, hills): the same for every face it wears
+  SEEDA: 21,
+  SEEDB: 22,
+  SEEDM: 23,
+  HORN: 24,     // horns, 0 = none
+  SKULL: 25,    // crown of skulls, 0 = none
+  BEARD: 26,    // beard of bead strands, 0 = none
+  RING: 27,     // nose ring, 0 = none
+  FANG: 28,     // canine length
+  FANGC: 29,    // canine curve: a sabre
+  TWIST: 30,    // pinwheel twist: 0 spokes … 1 tight spirals; its sign is the handedness
+  BROWF: 31,    // brow flames, 0 = none
+  FAN: 32,      // how far round the dome the crown reaches (radians): a crest … a fan
+  CHIN: 33,     // jaw: -1 pointed … 0 an egg … 1 square
+};
+
+const CHUNK = /* glsl */`
+#define E_JAW     uE[0]
+#define E_TONGUE  uE[1]
+#define E_SWAY    uE[2]
+#define E_EYE     uE[3]
+#define E_EYE3    uE[4]
+#define E_RAD     uE[5]
+#define E_SAT     uE[6]
+#define E_FOLD1   uE[7]
+#define E_FOLD2   uE[8]
+#define E_MANDALA uE[9]
+#define E_GAZE    vec2(uE[10], uE[11])
+#define E_SPIN    uE[12]
+#define E_SYM     uE[13]
+#define E_FLOW    uE[16]
+#define E_ANGER   uE[18]
+
+${Object.keys(G).map((k) => `#define G_${k} uG[${G[k]}]`).join('\n')}
+
+// A pinwheel boss: log-spiral ribs in the palette, a hub, a beaded rim.
+void wheel(vec2 v, float R, float arms, float spin, float palOff, float base) {
+  float r = length(v);
+  if (r > R * 1.35) return;
+  float ph = atan(v.y, v.x) / TAU * arms + log(max(r / R, 1e-3)) * arms * G_TWIST + spin;
+  float fr = fract(ph);
+  float c = putLift(r - R, R * 0.55, base, candy(floor(ph) + palOff), 0.75);
+  if (c > 0.0) ribs(c, fr, R * 0.14);
+  putOrn(r - R * 0.24, R * 0.24, candy(palOff + 7.0), 0.95);
+  float idx;
+  float sb = beadRing(v, R * 1.10, 14.0, R * 0.105, -spin * 2.0, idx);
+  putOrn(sb, R * 0.105, candy(idx + palOff + 2.0), 0.9);
+}
+
+// ── tongue ──────────────────────────────────────────────────────────────────
+vec2 mouthCentre() { return vec2(0.0, -0.47 - 0.07 * E_JAW); }
+vec2 mouthRadii()  { return vec2(0.31 * G_MOUTHW, 0.085 + 0.20 * E_JAW); }
+float sdTongue(vec2 f, out float t, out float rT) {
+  vec2 Mc = mouthCentre(), Mr = mouthRadii();
+  float tl = E_TONGUE;
+  vec2 A = vec2(0.0, Mc.y - 0.62 * Mr.y - 0.05 * (1.0 - tl));
+  float len = 0.06 + 0.60 * tl;
+  vec2 C = A + vec2(E_SWAY * 0.30 * tl, -len);
+  vec2 Bz = A + vec2(E_SWAY * (0.05 - 0.20 * tl), -len * 0.55);
+  float d = sdBezier(f, A, Bz, C, t);
+  rT = mix(0.120, 0.082, t) * G_MOUTHW * (0.55 + 0.45 * ss(0.0, 0.35, tl)) * ss(0.004, 0.06, tl);
+  return d - rT;
+}
+
+// ── background ──────────────────────────────────────────────────────────────
+const float HZ = -0.60;
+// q: the point; fx: its x after the head-split fold (whatever must split with
+// the heads uses fx and is built mirror-symmetric).
+vec3 background(vec2 q, float fx, vec3 skyTop, vec3 skyLow, vec2 sun) {
+  float t = clamp((q.y - HZ) / 2.0, 0.0, 1.0);
+  vec3 col = mix(skyLow, skyTop, pow(t, 0.65));
+  // radiance: beams from behind the third eye, in the palette
+  vec2 v = vec2(fx, q.y) - sun;
+  float r = length(v);
+  if (E_RAD > 0.003) {
+    float a = abs(atan(v.x, v.y)) / TAU;
+    float n = 18.0;
+    float ph = a * n + uTime * 0.03;
+    float beam = pow(abs(cos(PI * ph)), 5.0);
+    vec3 bc = candy(floor(ph + 0.5) * 3.0);
+    float fall = exp(-r * 0.55);
+    col = mix(col, bc * 1.25 + 0.15, beam * fall * E_RAD * 0.85);
+    // a star of light, counter-turning
+    float st = abs(fract(a * 6.0 - uTime * 0.02) - 0.5) * 2.0;
+    float ring = abs(r - (0.95 + 0.55 * st)) - 0.012;
+    col += candy(4.0) * ss(0.03, 0.0, ring) * E_RAD * 1.3;
+    col += GLOW * exp(-r * r * 1.6) * E_RAD * 0.75;
+  }
+  // stars, when the sky is dark enough to carry them
+  float dark = ss(0.55, 0.15, dot(skyTop, vec3(0.33)));
+  if (dark > 0.01 && q.y > HZ) {
+    vec2 g = q * 9.0, c = floor(g);
+    float h = hash21(c + G_SEED);
+    vec2 o = vec2(hash21(c + 3.1), hash21(c + 7.7)) - 0.5;
+    float d = length(fract(g) - 0.5 - o * 0.7);
+    float tw = 0.5 + 0.5 * sin(uTime * (1.0 + 4.0 * h) + h * 40.0);
+    col += vec3(1.0, 0.92, 0.80) * ss(0.07, 0.0, d) * step(0.72, h) * tw * dark;
+  }
+  // far hills
+  float m = HZ + 0.035 + 0.075 * noise2(vec2(q.x * 1.9 + G_SEED * 7.0, 1.0)) + 0.025 * noise2(vec2(q.x * 6.3, 3.0));
+  col = mix(col, mix(skyLow, skyTop * 0.8 + vec3(0.10, 0.06, 0.16) * (1.0 - 0.85 * uVoid), 0.62), ss(gPx, -gPx, q.y - m));
+  // the plain
+  if (q.y < HZ) {
+    float d = HZ - q.y;
+    float zd = 0.32 / (d + 0.015);
+    vec2 gp = vec2(q.x * zd * 2.4, zd);
+    vec3 sand = mix(vec3(0.86, 0.60, 0.33), vec3(0.60, 0.38, 0.24), noise2(gp * vec2(2.5, 0.7) + G_SEED));
+    sand = mix(sand, candy(0.0) * 0.85, 0.22 * G_WARM);
+    sand *= mix(vec3(1.0), skyLow * 1.15, 0.35) * (1.0 - 0.95 * uVoid);
+    sand = mix(sand, skyLow, exp(-d * 10.0) * 0.7);
+    col = sand;
+    if (E_MANDALA > 0.003) {
+      // a mandala drawn in light on the ground under the figure
+      vec2 mp = vec2(fx * zd * 2.4, zd - 0.95);
+      float mr = length(mp);
+      float ma = abs(atan(mp.x, mp.y)) / TAU;
+      float aa = zd * zd * gPx * 7.0;                               // footprint of a pixel out there
+      float k = mr * 5.0 - uTime * 0.20;
+      float ln = ss(0.16 + aa * 5.0, 0.05, abs(fract(k) - 0.5));
+      vec3 mc = candy(floor(k) + 1.0);
+      float zig = abs(fract(ma * 16.0 + 0.5 * floor(mr * 2.5)) - 0.5) * 2.0;
+      float web = ss(0.10 + aa * 4.0, 0.03, abs(fract(mr * 2.5) - 0.25 - 0.5 * zig));
+      float fade = exp(-mr * 0.30) * ss(0.0, 0.04, d);
+      col = mix(col, mc * 1.5 + 0.1, ln * fade * E_MANDALA * 0.9);
+      col = mix(col, candy(floor(ma * 16.0) + 4.0) * 1.6, web * fade * E_MANDALA * 0.8);
+    }
+  }
+  return col;
+}
+
+// Where the big features sit: shared by the features themselves and by the
+// skin's beads, which shrink away from them instead of being cut by them.
+vec2  gDc, gMc, gMr, gEc, gW1, gW2;
+float gDr, gRm, gR1, gR2, gNw;
+
+float sdNose(vec2 c, out float t) {
+  return sdFang(c, vec2(0.0, 0.16), vec2(0.0, -0.205), 0.036, 0.086 * gNw, t);
+}
+// The head: an egg whose lower half a face can draw to a point or square off.
+float sdHead(vec2 v, vec2 r, out float k) {
+  return sdSuper(v, r, 2.0 * exp(G_CHIN * (G_CHIN > 0.0 ? 0.50 : 0.36) * ss(0.0, -0.30, v.y)), k);
+}
+float clearance(vec2 c) {
+  c.x = abs(c.x);
+  float k, t;
+  float d = length(c - gEc) - gRm * 1.14;
+  d = min(d, length(c - gDc) - gDr);
+  d = min(d, sdSuper(c - gMc, gMr, 2.6, k) - 0.10);
+  d = min(d, sdNose(c, t));
+  d = min(d, length(c - vec2(0.074 * gNw, -0.222)) - 0.066 * gNw);
+  d = min(d, length(c - gW1) - gR1 * 1.22);
+  d = min(d, length(c - gW2) - gR2 * 1.22);
+  return d;
+}
+
+vec3 world(vec2 q) {
+  float tm = uTime;
+  vec3 skyTop, skyLow;
+  skyCols(mix(G_SKY, 3.0, uVoid), skyTop, skyLow);
+
+  // folds. The reflection first: a mirror line rising from below.
+  float refl = 0.0;
+  if (E_FOLD2 > 0.0005) {
+    float yL = mix(-3.3, -1.04, E_FOLD2);
+    if (q.y < yL) {
+      refl = 1.0;
+      q.y = 2.0 * yL - q.y;
+      q.x += 0.010 * sin(q.y * 46.0 + tm * 1.7) * ss(0.0, 0.5, q.y - yL);
+    }
+  }
+  // …then the split: the face is bilaterally symmetric, so |x| - s parts it
+  // into two with no seam.
+  float s1 = E_FOLD1 * 0.84;
+  vec2 f = q;
+  if (s1 > 0.0) f.x = abs(q.x) - s1;
+  vec2 fa = vec2(abs(f.x), f.y);
+
+  gDc = vec2(0.0, 0.60); gDr = 0.27 * G_DOME;
+  gMc = mouthCentre(); gMr = mouthRadii();
+  float eyeA = 0.165 * G_EYE;
+  float Rb = 0.36 + eyeA * (1.52 - 0.50 * G_ROUND);                       // the brow's arc: lower over a round eye
+  gEc = vec2(0.275 * G_HEADW, 0.07); gRm = eyeA * 1.36;
+  gW1 = vec2(0.52 * G_HEADW, 0.47);  gR1 = 0.125 * G_TEMPLE;
+  gW2 = vec2(0.50 * G_HEADW, -0.20); gR2 = 0.090 * G_TEMPLE;
+  gNw = G_NOSE;
+  vec2 Dc = gDc, Mc = gMc, Mr = gMr;
+  float Dr = gDr;
+
+  vec3 bg = background(q, f.x, skyTop, skyLow, Dc);
+
+  kitReset();
+  float bass = uAudio.x, beat = uAudio.w;
+
+  // ── crown: two rows of cones round the dome; their reach is the spectrum ──
+  {
+    vec2 v = fa - Dc;
+    float rr = length(v);
+    if (rr < Dr + G_SPIKEL * 2.4 + 0.1) {
+      for (int k = 0; k < 2; k++) {
+        float fk = float(k);
+        // How many is a real number: a row is laid out from the mirror axis and
+        // creeps in units of one cone, so a changing count fans it in or out.
+        float n = max(G_SPIKEN * (k == 0 ? 0.55 : 1.0), 3.0);
+        float sec = TAU / n;
+        float ro = (E_SPIN * (k == 0 ? -0.5 : 1.3) + fk * 0.5) * sec;
+        float idx;
+        vec2 sl = polarRep(v, n, ro, idx);
+        float ang = idx * sec - ro;                                   // this cone's own bearing
+        float win = ss(G_FAN + 0.35, G_FAN - 0.35, abs(ang));         // a crest, or a fan most of the way round
+        float sp = spec(abs(ang) / PI * 0.9);
+        float L = G_SPIKEL * (k == 0 ? 1.55 : 1.0) * (0.62 + 0.50 * rnd(idx * 1.7 + fk * 9.1))
+                * win * (0.72 + 0.85 * sp + 0.12 * beat);
+        float r0 = Dr * (0.80 + 0.10 * fk);
+        float wid = 0.40 * sec * (r0 + 0.06) * (k == 0 ? 1.0 : 0.9);
+        if (L > 0.01) {
+          float t;
+          float sd = sdFang(sl, vec2(0.0, r0), vec2(0.0, r0 + L), wid, 0.004, t);
+          vec3 c = mix(candy(6.0), candy(0.0), ss(0.0, 0.75, t) * (k == 0 ? 0.9 : 0.55));
+          c = mix(c, vec3(1.0, 0.95, 0.80), ss(0.70, 1.0, t) * 0.55);
+          if (k == 0) c *= 0.82;
+          float cv = putForm(sd, mix(wid, 0.004, t), c, 0.80);
+          if (cv > 0.0) ribs(cv, fract(t * L / 0.045), wid * 0.10 * (1.0 - t));
+        }
+      }
+    }
+  }
+
+  // ── horns: out of the temple pinwheels, up, and in at the tips ──
+  if (G_HORN > 0.001) {
+    float R0 = 0.25 * G_HORN;
+    float a0 = 0.45 - 0.5 * PI;
+    vec2 hc = gW1 - R0 * vec2(cos(a0), sin(a0));
+    float w0 = 0.078 * G_HORN * ss(0.0, 0.3, G_HORN);
+    if (length(fa - hc) < R0 + w0 + 0.05) {
+      float t;
+      float sd = sdArc(fa, hc, a0, 2.25, R0, R0 * 0.70, w0, 0.005, t);
+      vec3 c = mix(vec3(1.0, 0.94, 0.82), vec3(0.98, 0.78, 0.50), ss(0.0, 0.6, t));
+      c = mix(c, candy(1.0) * 0.85, ss(0.60, 1.0, t));
+      float cv = putLift(sd, mix(w0, 0.005, t), 0.14, c, 0.9);
+      if (cv > 0.0) ribs(cv, fract(t * 11.0 * G_HORN), w0 * 0.30 * (1.0 - t));
+    }
+  }
+
+  // ── collar: ribbed coils round the jaw ──
+  {
+    vec2 v = fa - vec2(0.0, -0.26);
+    float r = length(v);
+    float a = atan(v.x, -v.y);                                        // 0 straight down
+    if (r > 0.58 && r < 1.02) {
+      for (int k = 2; k >= 0; k--) {
+        float fk = float(k);
+        float R = 0.685 + 0.092 * fk;
+        float span = 2.05 - 0.36 * fk;
+        float wT = 0.046 * (1.0 - 0.80 * ss(span - 0.7, span, a));
+        float sd = max(abs(r - R) - wT, (a - span) * R);
+        float s = a * R / 0.040 + tm * 0.20 * (mod(fk, 2.0) < 0.5 ? 1.0 : -1.0);
+        float seg = floor(s);
+        vec3 c = mix(candy(fk * 3.0 + 1.0), candy(fk * 3.0 + 4.0), step(0.5, fract(seg * 0.5)));
+        c = mix(c, candy(7.0), step(0.86, hash11(seg + fk * 17.0)));
+        float cv = putForm(sd, wT, c, 0.7);
+        if (cv > 0.0) ribs(cv, fract(s), wT * 0.34);
+      }
+    }
+  }
+
+  // ── ears ──
+  {
+    vec2 v = rot(fa - vec2(0.58 * G_HEADW + 0.09, 0.04), 0.22);
+    vec2 er = vec2(0.15, 0.31) * G_EAR;
+    if (length(v / er) < 1.5) {
+      for (int k = 0; k < 3; k++) {
+        float fk = float(k);
+        float sc = 1.0 - 0.27 * fk;
+        vec2 o = vec2(-0.028, -0.035) * fk * G_EAR;
+        float kk;
+        float sd = sdEll(v - o, er * sc, kk);
+        float cv = putForm(sd, 0.046 * G_EAR, candy(2.0 + fk * 2.0) * (k == 2 ? 0.75 : 1.0), 0.6);
+        if (cv > 0.0 && k < 2) ribs(cv, fract(atan(v.y - o.y, v.x - o.x) / TAU * (26.0 - 8.0 * fk)), 0.012 * G_EAR);
+      }
+    }
+  }
+
+  // ── head: a dome, skinned in creeping rows of beads ──
+  vec2 Hc = vec2(0.0, -0.08);
+  vec2 Hr = vec2(0.62 * G_HEADW, 0.74);
+  if (length((fa - Hc) / Hr) < 1.6) {
+    float hk;
+    float sdH = sdHead(fa - Hc, Hr, hk);
+    if (sdH < 0.25) {
+      vec3 skin = mix(candy(3.0), candy(2.0), 0.5 + 0.5 * sin(fa.y * 5.0 + tm * 0.2)) * 0.40;
+      putDome(sdH, hk, -1.0, 0.42, skin, 0.35);
+      if (sdH < 0.0) {
+        vec2 id, ctr;
+        vec2 org = vec2(0.0, -0.06), st = vec2(1.0, 0.84);
+        float bd = beadRows((fa - org) * st, G_BEAD, E_SPIN * 1.3, id, ctr);
+        vec2 c = ctr / st + org;                                          // this bead's centre on the face
+        float hkc;
+        float room = min(clearance(c), -sdHead(vec2(abs(c.x), c.y) - Hc, Hr, hkc) - G_BEAD * 0.15);
+        float rb = G_BEAD * 0.44 * ss(0.0, G_BEAD * 0.9, room);
+        if (rb > G_BEAD * 0.05) putOrn(bd - rb, rb, candy(id.y + floor(id.x * 0.34)), 0.75);
+      }
+    }
+  }
+
+  // ── brow flames: a tongue of fire standing on each brow, in the gap between
+  // the dome and the temple wheel (as thick and as tall as the gap lets it be) ──
+  if (G_BROWF > 0.001) {
+    float xi = Dr * 0.96, xo = gW1.x - gR1 * 1.12;
+    float w = min(0.066 * G_BROWF, 0.42 * (xo - xi)) * ss(0.0, 0.25, G_BROWF);
+    float H = 0.30 * G_BROWF * (1.0 + 0.20 * E_ANGER + 0.25 * beat) * ss(0.0, 0.03, w);
+    vec2 p = fa - vec2(0.5 * (xi + xo), gEc.y + Rb - 0.41);
+    if (w > 0.001 && abs(p.x) < w + 0.09 && p.y > -0.06 && p.y < H + 0.05) {
+      float h = clamp(p.y / max(H, 1e-4), 0.0, 1.0);
+      p.x -= (0.030 * sin(h * 5.0 - tm * 2.6) + 0.020) * h;                // it wavers, more toward the tip
+      float t;
+      float sd = sdFang(p, vec2(0.0, w * 0.8), vec2(0.0, H), w, 0.004, t);
+      vec3 c = mix(mix(candy(1.0), candy(0.0), ss(0.0, 0.55, t)), vec3(1.0, 0.95, 0.80), ss(0.45, 1.0, t) * 0.6);
+      float cf = putLift(sd, mix(w, 0.004, t), 0.30, c, 0.9);
+      gEm += candy(0.0) * cf * (0.20 + 0.75 * t) * (0.7 + 0.5 * E_ANGER);
+    }
+  }
+
+  // ── temples and cheeks: pinwheels (whichever of the two is nearer; they never touch) ──
+  bool up = length(fa - gW1) - gR1 < length(fa - gW2) - gR2;
+  wheel(fa - (up ? gW1 : gW2), up ? gR1 : gR2, up ? 9.0 : 7.0, E_SPIN * (up ? 0.9 : -1.2), up ? 0.0 : 3.0, up ? 0.26 : 0.30);
+
+  // ── mouth ──
+  vec2 mv = fa - Mc;
+  float mk;
+  float sdCav = sdSuper(mv, Mr, 2.6, mk);
+  float lw = 0.046;                                                       // the lips' roll
+  if (sdCav < 0.24) {
+    // lips: a ribbed roll round the opening
+    float ma = atan(mv.x, mv.y) / TAU;
+    float cv = putForm(abs(sdCav - lw) - lw, lw, mix(candy(1.0), candy(0.0), 0.25), 0.8);
+    if (cv > 0.0) ribs(cv, fract(ma * 46.0), lw * 0.30);
+    // the cavity, and down it the tunnel to the next world
+    if (sdCav < gPx) throat(f - E_THROAT, clamp(0.5 - sdCav / gPx, 0.0, 1.0), -sdCav, E_FLOW, E_SYM);
+    // Teeth: two rows that face each other, drawn as one folded about the
+    // mouth's middle. A row too is laid out from the axis, so how many it has
+    // is a real number: the last tooth at either end grows out of the corner.
+    float tp = 2.0 * Mr.x * 0.90 / max(G_TOOTHN, 6.0);
+    float open = 0.80 + 0.75 * E_JAW;
+    float top = step(0.0, mv.y);
+    float xi = floor(fa.x / tp);
+    float xc = (xi + 0.5) * tp;
+    float fade = ss(0.98, 0.86, xc / Mr.x);
+    // (the lower canine is the second from the middle; the upper is the third, and is drawn on its own below)
+    if (sdCav < 0.10 && fade > 0.0 && top * step(abs(xi - 2.0), 0.5) < 0.5) {
+      float yb = Mr.y * pow(max(1.0 - pow(xc / Mr.x, 2.6), 0.0), 1.0 / 2.6) + 0.012;
+      float L = mix(0.050, 0.070, top) + mix(0.030, 0.035, top) * rnd(xi * 3.1 + top * 40.0);
+      L += 0.050 * (0.5 + 0.5 * G_FANG) * (1.0 - top) * step(abs(xi - 1.0), 0.5);
+      L = min(L * open * fade, yb - 0.004);                                // the rows meet; they do not cross
+      float ra = tp * mix(0.43, 0.45, top) * fade, rb = tp * 0.06 * fade;
+      float t;
+      float sd = sdFang(vec2(fa.x, abs(mv.y)), vec2(xc, yb), vec2(xc * 0.985, yb - L), ra, rb, t);
+      putForm(sd, mix(ra, rb, t), mix(vec3(1.0, 0.94, 0.82), candy(0.0), ss(0.45, 1.0, t) * 0.75), 0.9);
+    }
+    // The upper canines: as long as the genome makes them and bent like sabres,
+    // hanging across their neighbours and the lower lip.
+    xc = 2.5 * tp;
+    float y0 = Mc.y + Mr.y * pow(max(1.0 - pow(xc / Mr.x, 2.6), 0.0), 1.0 / 2.6) + 0.012;
+    float L = (0.070 + 0.035 * rnd(6.2) + 0.085 * G_FANG) * open;
+    if (abs(fa.x - xc) < 0.16 && abs(fa.y - y0 + 0.5 * L) < 0.5 * L + 0.08) {
+      float hd = clamp((y0 - fa.y) / L, 0.0, 1.3);
+      float ra = tp * 0.55, rb = tp * 0.06;
+      float t;
+      float sd = sdFang(vec2(fa.x - G_FANGC * 0.20 * L * hd * hd, fa.y), vec2(xc, y0), vec2(xc * 0.985, y0 - L), ra, rb, t);
+      putForm(sd, mix(ra, rb, t), mix(vec3(1.0, 0.95, 0.84), candy(0.0), ss(0.45, 1.0, t) * 0.75), 0.9);
+    }
+  }
+  // tusks, for the faces that have them
+  if (G_TUSK > 0.001) {
+    float t;
+    float tk = ss(0.0, 0.25, G_TUSK);
+    vec2 a0 = vec2(Mr.x * 0.98, Mc.y + 0.01);
+    vec2 a1 = a0 + vec2(0.10, 0.30) * G_TUSK;
+    float ra = (0.075 * G_TUSK + 0.01) * tk;
+    float sd = sdFang(fa, a0, a1, ra, 0.012 * tk, t);
+    float cv = putLift(sd, mix(ra, 0.012 * tk, t), 0.40, mix(vec3(1.0, 0.93, 0.80), vec3(0.96, 0.76, 0.50), t), 0.85);
+    if (cv > 0.0) ribs(cv, fract(t * 7.0), 0.006 * tk);
+  }
+
+  // ── beard: strands of beads let down from under the lip, on a dark bib that
+  // keeps them apart from the collar behind ──
+  if (G_BEARD > 0.001) {
+    float d = Mc.y - Mr.y - 2.0 * lw + 0.014 - f.y;                        // how far below the lip
+    float x = abs(f.x - E_SWAY * 0.20 * d * d);
+    float grow = ss(0.0, 0.45, G_BEARD);                                   // it grows out of the middle
+    float hw = 0.36 * G_MOUTHW * grow + 1e-4;
+    float Lm = G_BEARD * (0.34 + 0.06 * bass);
+    if (d > -0.05 && d < Lm * 1.3 + 0.12 && x < hw + 0.10) {
+      float e0 = x / hw;
+      float sl = 2.3 * Lm * e0 / hw;                                        // the outline's slope there
+      putLift(max((d - Lm * 1.15 * (1.0 - e0 * e0) - 0.035 * grow) / sqrt(1.0 + sl * sl), -d - 0.01), 0.035, 0.30, candy(3.0) * 0.14, 0.25);
+      float p = 0.064, pb = 0.047;                                          // strands apart, beads apart
+      float ci = floor(x / p + 0.5);
+      float xc = ci * p;
+      float Ls = Lm * max(1.0 - xc * xc / (hw * hw), 0.0) * (0.78 + 0.44 * rnd(ci * 2.3 + 5.0));
+      if (Ls > 0.004 && d < Ls + p) {
+        // Each strand has its own colour; its beads run down it, smaller toward
+        // the end, and the last of them is a drop.
+        bool drop = d > Ls - 0.25 * p;
+        float ph = E_FLOW * 1.6 + 0.5 * mod(ci, 2.0);
+        float yc = drop ? Ls + 0.25 * p : (floor(d / pb - ph) + 0.5 + ph) * pb;
+        float rb = drop ? p * 0.50 * ss(0.0, 0.05, Ls)
+                        : pb * mix(0.50, 0.30, clamp(yc / Ls, 0.0, 1.0)) * ss(-0.5 * pb, 0.6 * pb, yc) * ss(Ls, Ls - 1.2 * pb, yc);
+        if (rb > 0.002) putOrn(length(vec2(x - xc, d - yc)) - rb, rb, candy(drop ? 1.0 : ci * 3.0 + 5.0), 0.95);
+      }
+    }
+  }
+
+  // ── nose ──
+  {
+    float nw = gNw;
+    float t;
+    float sd = sdNose(fa, t);
+    float cv = putForm(sd, mix(0.036, 0.086 * nw, t), mix(candy(6.0), candy(0.0), t), 0.8);
+    if (cv > 0.0) ribs(cv, fract(t * 9.0 - tm * 0.10), 0.012);
+    putForm(length(fa - vec2(0.074 * nw, -0.222)) - 0.066 * nw, 0.066 * nw, candy(1.0), 0.85);
+    float nk = length((fa - vec2(0.052 * nw, -0.250)) / vec2(0.026, 0.016));
+    if (nk < 1.6) {
+      float cc = clamp(0.5 - (nk - 1.0) * 0.016 / gPx, 0.0, 1.0);
+      gCol = mix(gCol, vec3(0.10, 0.01, 0.05), cc);
+      gH -= 0.014 * cc * ss(1.0, 0.3, nk);
+    }
+  }
+
+  // ── nose ring: through the septum, swinging with the tongue ──
+  if (G_RING > 0.001) {
+    float Rr = 0.066 * G_RING;
+    float tr = 0.0125 * sqrt(G_RING);
+    vec2 rv = rot(f - vec2(0.0, -0.262), 0.22 * E_SWAY) + vec2(0.0, Rr * 0.84);
+    float rl = length(rv);
+    if (rl < Rr + tr * 8.0) {
+      float sd = abs(rl - Rr) - tr;
+      // it goes into the nose: cut where the nose is
+      sd = max(sd, 0.080 * gNw - length(f - vec2(0.0, -0.205)));
+      sd = max(sd, 0.060 * gNw - length(fa - vec2(0.074 * gNw, -0.222)));
+      float cv = putLift(sd, tr, 0.60, mix(candy(6.0), vec3(1.0, 0.90, 0.55), 0.5), 1.0);
+      if (cv > 0.0) ribs(cv, fract(atan(rv.x, rv.y) / TAU * 26.0), tr * 0.22);
+      putOrn(length(rv + vec2(0.0, Rr)) - tr * 2.1, tr * 2.1, candy(1.0), 1.0);
+    }
+  }
+
+  // ── eyes ──
+  float er = length(fa - gEc);
+  if (er < gRm * 2.1) {
+    float a = eyeA, Rm = gRm;
+    vec2 e = rot(fa - gEc, -(G_EYETILT * (1.0 - 0.7 * G_ROUND) + 0.10 * E_ANGER));
+    // the mount: a boss ringed with beads
+    putForm(er - Rm, a * 0.36, candy(4.0) * 0.50, 0.5);
+    float idx;
+    float sb = beadRing(e, Rm * 0.80, 22.0, Rm * 0.105, E_SPIN * 2.0, idx);
+    putOrn(sb, Rm * 0.105, candy(idx * 0.5 + 5.0), 0.9);
+    sb = beadRing(e, Rm * 1.03, 30.0, Rm * 0.085, -E_SPIN * 2.6, idx);
+    putOrn(sb, Rm * 0.085, candy(idx + 1.0), 0.9);
+    // Almond … or round, with a smaller iris held high under the brow: a glare.
+    // Both eyes look the same way: the left lives in a mirrored frame, so its x is turned back.
+    float ae = a * (1.0 - 0.14 * G_ROUND);
+    drawEye(e, ae, ae * min(0.10 + (0.42 + 0.50 * G_ROUND) * E_EYE, 0.95), mix(0.50, 0.34, G_ROUND),
+            E_GAZE * vec2(f.x < 0.0 ? -0.20 : 0.20, 0.12) + vec2(0.0, 0.12 * G_ROUND), G_IRIS, 0.15 + 0.5 * beat, 2.0);
+    // brow: a ribbed flame over the eye, lower at the nose when angry. An almond
+    // eye never reaches it; on a round one it comes down across the lid.
+    vec2 bv = rot(e - vec2(0.0, -0.36), -0.20 * E_ANGER - 0.16 * G_ROUND);
+    float br = length(bv);
+    float ba = atan(bv.x, bv.y);
+    float span = 0.44;
+    float bw = 0.042 * G_EYE * (1.0 - 0.6 * ss(0.1, span, abs(ba)));
+    float bs = ba * 9.0 + tm * 0.3;
+    float cv = putForm(max(abs(br - Rb) - bw, (abs(ba) - span) * br), bw, mix(candy(6.0), candy(0.0), 0.5 + 0.5 * sin(bs * 2.0)), 0.75);
+    if (cv > 0.0) ribs(cv, fract(bs), bw * 0.30);
+  }
+
+  // ── tongue ──
+  if (E_TONGUE > 0.01) {
+    float t, rT;
+    float sd = sdTongue(f, t, rT);
+    if (sd < 0.1) {
+      float len = 0.06 + 0.60 * E_TONGUE;
+      float s = t * len / 0.050;
+      float cv = putLift(sd, rT, 0.46, mix(candy(2.0), candy(1.0), step(0.5, fract(s * 0.5))), 0.95);
+      if (cv > 0.0) {
+        ribs(cv, fract(s), rT * 0.16);
+        float d = sd + rT;
+        gH -= cv * rT * 0.22 * exp(-d * d / max(rT * rT * 0.03, 1e-9));      // the crease down the middle
+      }
+    }
+  }
+
+  // ── the dome and the third eye ──
+  {
+    vec2 v = fa - Dc;
+    float r = length(v);
+    if (r < Dr * 1.3) {
+      putDome(r - Dr, r / Dr, 0.34, Dr * 0.75, mix(candy(0.0), candy(2.0), 0.35) * 0.55, 0.5);
+      float idx;
+      float sb = beadRing(v, Dr * 0.87, 26.0, Dr * 0.085, E_SPIN * 2.2, idx);
+      putOrn(sb, Dr * 0.085, candy(idx + 2.0), 0.9);
+      sb = beadRing(v, Dr * 0.70, 20.0, Dr * 0.075, -E_SPIN * 2.8, idx);
+      putOrn(sb, Dr * 0.075, candy(idx * 2.0), 0.9);
+      // The third eye lies, or stands (the wisdom eye). Between the two it is
+      // both at once: two almonds crossed, each drawn where it is the nearer,
+      // a four-pointed star that is mirror-symmetric all the way through.
+      float a3 = Dr * 0.56;
+      float op = 0.08 + 0.50 * E_EYE3;
+      float aL = a3 * ss(1.0, 0.70, G_EYE3V), aS = a3 * ss(0.15, 0.40, G_EYE3V);
+      float kq = (1.0 + op * op) / (2.0 * op);                               // an almond is two arcs of radius a * kq
+      bool st = length(vec2(v.y, v.x + aS * (kq - op))) - aS * kq < length(vec2(v.x, abs(v.y) + aL * (kq - op))) - aL * kq;
+      // Lying, it sits on the axis unmirrored, so it can glance sideways with
+      // the others without splitting its pupil. Standing, its lids are the
+      // mirror pair, so it is drawn mirrored and only looks up and down (the
+      // sideways glance has gone before the standing eye begins to open).
+      float ax = st ? aS : aL;
+      vec2 gz = E_GAZE * vec2(0.14 * ss(0.15, 0.0, G_EYE3V), 0.10) * a3 / max(ax, 1e-4);
+      if (ax > 1e-4) drawEye(st ? v.yx : vec2(f.x, v.y), ax, ax * op, st ? gz.yx : gz, G_IRIS + 0.33, 0.2 + 1.6 * E_RAD + 0.4 * beat, 4.0);
+      gEm += hue(G_IRIS + 0.38) * exp(-r * r / (Dr * Dr * 0.9)) * E_RAD * 0.5 * gA;
+    }
+  }
+
+  // ── a crown of five skulls along the top of the dome ──
+  if (G_SKULL > 0.001) {
+    vec2 v = fa - Dc;
+    float r = length(v), sk = 0.070 * G_SKULL, Rk = Dr * 1.03;              // sk: a skull's radius
+    if (abs(r - Rk) < sk * 2.2) {
+      float sec = 2.30 * sk / Rk;
+      float al = atan(v.x, v.y);
+      al -= clamp(floor(al / sec + 0.5), 0.0, 2.0) * sec;                    // the middle one, and two either side
+      vec2 u = vec2(sin(al) * r, cos(al) * r - Rk) / sk;                     // the skull's own frame, in its radii
+      vec2 jb = abs(u - vec2(0.0, -0.70)) - vec2(0.34, 0.20);                // cranium and jaw, run together
+      float sd = smin(length(u - vec2(0.0, 0.12)) - 1.0, length(max(jb, 0.0)) + min(max(jb.x, jb.y), 0.0) - 0.24, 0.25) * sk;
+      float cv = putLift(sd, sk * 0.62, 0.50, vec3(1.0, 0.95, 0.84) * (0.86 + 0.14 * ss(-1.0, 0.0, u.y)), 0.9);
+      if (cv > 0.0) {
+        // sockets (lit from inside, in the third eye's colour), the nose, the teeth
+        float so = length(vec2(abs(u.x) - 0.40, u.y - 0.02)) / 0.29;
+        float no = length(vec2(u.x * 1.5, u.y + 0.40)) / 0.17;
+        float hole = max(clamp(0.5 - (so - 1.0) * 0.29 * sk / gPx, 0.0, 1.0), clamp(0.5 - (no - 1.0) * 0.17 * sk / gPx, 0.0, 1.0)) * cv;
+        gCol = mix(gCol, vec3(0.10, 0.01, 0.05), hole);
+        gH -= sk * 0.30 * hole;
+        gEm += hue(G_IRIS + 0.33) * (0.10 + 0.9 * E_RAD) * ss(0.75, 0.0, so) * cv;
+        gCol *= 1.0 - 0.55 * cv * ss(-0.62, -0.72, u.y) * ss(0.56, 0.44, abs(u.x)) * ss(0.30, 0.0, abs(fract(u.x / 0.26) - 0.5));
+      }
+    }
+  }
+
+  // ── satellites: eyes that leave the body and orbit it ──
+  if (E_SAT > 0.01) {
+    vec2 v = fa - vec2(0.0, 0.12);
+    float idx;
+    float n = max(G_SATN, 3.0);
+    vec2 sl = polarRep(v, n, tm * 0.16 * TAU / n, idx);                     // the orbit too is counted in satellites
+    float h = hash11(idx + G_SEED * 3.0);
+    float R = (0.98 + 0.10 * sin(tm * 0.7 + idx * 2.0)) * mix(0.35, 1.0, E_SAT);
+    float sz = 0.085 * E_SAT * (0.8 + 0.4 * h);
+    vec2 e = sl - vec2(0.0, R);
+    if (length(e) < sz * 3.2) {
+      // a ray outward and a shorter one inward (one shape, folded about the eye)
+      float t;
+      float wr = sz * (e.y > 0.0 ? 0.42 : 0.36);
+      float sd = sdFang(vec2(e.x, abs(e.y)), vec2(0.0, sz * 0.8), vec2(0.0, sz * (e.y > 0.0 ? 2.3 : 1.9)), wr, 0.003, t);
+      putLift(sd, mix(wr, 0.003, t), 0.70, mix(candy(6.0), candy(0.0), t), 0.8);
+      putLift(length(e) - sz * 1.18, sz * 0.5, 0.74, candy(idx * 3.0 + 1.0) * 0.7, 0.6);
+      float bi;
+      float sb = beadRing(e, sz * 1.02, 14.0, sz * 0.13, tm * 0.3, bi);
+      putOrn(sb, sz * 0.13, candy(bi + idx), 0.9);
+      drawEye(e, sz * 0.72, sz * 0.72 * (0.30 + 0.25 * sin(tm * 1.3 + idx * 1.7) + 0.2), vec2(0.0), G_IRIS + 0.17 * idx, 0.5, idx);
+    }
+  }
+
+  vec3 col = shade(bg, skyTop, skyLow);
+  if (refl > 0.5) col = col * vec3(0.80, 0.78, 0.92) + 0.03 * (1.0 - uVoid);
+  return col;
+}
+`;
+
+const mouthCentreY = (jaw) => -0.47 - 0.07 * jaw;     // must match mouthCentre() above
+
+// ── the genome ──────────────────────────────────────────────────────────────
+const wrap = (v, n) => v - n * Math.floor(v / n);
+/** The difference d on a circle of circumference n, taken the short way round. */
+const shortWay = (d, n) => wrap(d + n / 2, n) - n / 2;
+
+// What a face wears on its head comes in four looks, dealt in a round, so no
+// two faces running wear the same: horns, a crown of skulls, both, or neither
+// (and then the cones are the whole show).
+const LOOKS = [
+  { horn: [0.85, 1.25], skull: null, fan: [0.85, 1.45], reach: 1.0 },
+  { horn: null, skull: [0.85, 1.10], fan: [1.50, 2.30], reach: 1.0 },
+  { horn: [0.70, 1.00], skull: [0.75, 0.95], fan: [1.00, 1.90], reach: 0.95 },
+  { horn: null, skull: null, fan: [1.70, 2.30], reach: 1.15 },
+];
+
+/**
+ * Face j of the world `seed`: a pure function of the two. What belongs to the
+ * world rather than to a face (its place, where its colours and its traits
+ * start out) comes from the world's own draws, so every face of it shares it.
+ */
+function deal(seed, j, g) {
+  g.fill(0);
+  const w = rng(seed * 7919 + 13);
+  for (let i = 0; i < 8; i++) w();
+  g[G.SEED] = w() * 10;
+  g[G.WARM] = w();
+  const pal0 = Math.floor(w() * 8), palStep = w() < 0.5 ? 3 : 5;
+  const iris0 = w(), sky0 = w() * 5.2, start = w();
+  const order = [0, 1, 2, 3];
+  for (let i = 3; i > 0; i--) { const k = Math.floor(w() * (i + 1)), t = order[i]; order[i] = order[k]; order[k] = t; }
+
+  const r = rng(seed * 7919 + 13 + (j + 1) * 104729);
+  for (let i = 0; i < 8; i++) r();
+  const R = (lo, hi) => lo + (hi - lo) * r();
+  // A trait does not jump about its range from face to face, it walks it: on by
+  // a stride of its own each time, give or take a little (the strides are
+  // irrational, so no trait falls into a short round, and each starts where
+  // the world puts it). Two faces running are then always a good part of the
+  // range apart, which is what makes the glide between them worth watching.
+  let n = 0;
+  const at = (stride) => wrap(start * 7.31 * ++n + j * stride + R(-0.06, 0.06), 1);
+  const walk = (lo, hi, stride) => lo + (hi - lo) * at(stride);
+  // …and what a face may lack comes and goes the same way: p of the faces have it.
+  const some = (p, stride, lo, hi) => { const on = at(stride) < p, v = R(lo, hi); return on ? v : 0; };
+
+  // colour moves on by a stride too: never the same shift or the same iris twice running
+  g[G.PAL] = wrap(pal0 + palStep * j + Math.floor(R(0, 2)), 8);
+  g[G.IRIS] = wrap(iris0 + 0.382 * j + R(-0.07, 0.07), 1);
+  const sky = wrap(sky0 + 0.8 * j + R(-0.2, 0.2), 5.2);
+  g[G.SKY] = sky < 2.6 ? sky : 5.2 - sky;          // the day turns, and turns back
+  g[G.SEEDA] = g[G.SEEDB] = R(0, 10);
+
+  g[G.SPIKEN] = walk(11, 21, 0.382);
+  g[G.SPIKEL] = walk(0.32, 0.50, 0.449);
+  g[G.BEAD] = walk(0.040, 0.062, 0.414);
+  g[G.EYE] = walk(0.92, 1.18, 0.586);
+  g[G.EYETILT] = walk(0.06, 0.30, 0.618);
+  g[G.MOUTHW] = walk(0.90, 1.12, 0.464);
+  g[G.EAR] = walk(0.80, 1.25, 0.551);
+  g[G.NOSE] = walk(0.85, 1.25, 0.382);
+  g[G.TOOTHN] = walk(8, 14, 0.449);
+  g[G.DOME] = walk(0.90, 1.20, 0.414);
+  g[G.TEMPLE] = walk(0.80, 1.25, 0.586);
+  g[G.HEADW] = walk(0.92, 1.08, 0.618);
+  g[G.SATN] = walk(7, 13, 0.464);
+  g[G.FANG] = walk(0.80, 2.10, 0.551);
+  g[G.FANGC] = walk(-0.20, 1.00, 0.382);
+  g[G.TWIST] = walk(-0.95, 0.95, 0.449);
+  g[G.CHIN] = walk(-1, 1, 0.414);
+  g[G.TUSK] = some(0.50, 0.618, 0.70, 1.10);
+  g[G.RING] = some(0.40, 0.414, 0.85, 1.25);
+  // A beard is a lot of beads over the collar's: now and then, and never twice
+  // running (its share is under the shortest step its walk can take).
+  g[G.BEARD] = some(0.26, 0.382, 0.50, 0.85);
+  // round eyes stare; they only glare while the brow still comes down across them
+  g[G.ROUND] = at(0.586) < 0.40 ? R(0.40, 0.70) : R(0, 0.20);
+  g[G.EYE3V] = at(0.464) < 0.5 ? 0 : 1;
+
+  const look = LOOKS[order[wrap(j, 4)]];
+  g[G.HORN] = look.horn ? R(look.horn[0], look.horn[1]) : 0;
+  g[G.SKULL] = look.skull ? R(look.skull[0], look.skull[1]) : 0;
+  g[G.FAN] = R(look.fan[0], look.fan[1]);
+  g[G.SPIKEL] *= look.reach;
+  // Brow flames need the gap between the dome and the temple wheels, and a
+  // crown that does not reach round behind them: only a face without skulls
+  // gets them, and it gives them the room.
+  const fl = R(0.75, 1.10);
+  if (!look.skull && r() < 0.5) {
+    g[G.BROWF] = fl;
+    g[G.TEMPLE] = Math.min(g[G.TEMPLE], 0.92);
+    g[G.DOME] = Math.min(g[G.DOME], 1.02);
+    g[G.FAN] = Math.min(g[G.FAN], 1.45);
+  }
+  return g;
+}
+
+// How a morph moves between two faces: the face is held, then glides.
+const HOLD = 0.4;
+
+export default {
+  id: 'deity',
+  chunk: CHUNK,
+  /** Phase of a world's life at which the dive into its portal begins. */
+  diveAt: 0.80,
+
+  /** The face a world wakes with. */
+  genome(seed, g) {
+    return deal(seed, 0, g);
+  },
+
+  /**
+   * The face `mu` genomes on from the one the world woke with: face floor(mu),
+   * held for a while and then gliding into the next. `mem` keeps the two faces
+   * being blended (under its own key: the same object serves whatever world
+   * comes next); they are dealt again only when the seed or floor(mu) moves on.
+   */
+  morph(seed, kind, mu, g, mem) {
+    let m = mem.deity;
+    if (!m) m = mem.deity = { seed: NaN, j: -1, a: new Float32Array(NP), b: new Float32Array(NP) };
+    const j = Math.floor(mu);
+    if (m.seed !== seed || m.j !== j) {
+      if (m.seed === seed && m.j === j - 1) {
+        // the usual step: the face we were gliding toward is the one we now leave
+        const t = m.a; m.a = m.b; m.b = t;
+      } else deal(seed, j, m.a);
+      deal(seed, j + 1, m.b);
+      m.seed = seed; m.j = j;
+    }
+    const a = m.a, b = m.b;
+    const x = smooth(HOLD, 1, mu - j);
+    for (let i = 0; i < NP; i++) g[i] = a[i] + (b[i] - a[i]) * x;
+    // what is circular goes the short way round
+    g[G.PAL] = wrap(a[G.PAL] + shortWay(b[G.PAL] - a[G.PAL], 8) * x, 8);
+    g[G.IRIS] = wrap(a[G.IRIS] + shortWay(b[G.IRIS] - a[G.IRIS], 1) * x, 1);
+    // the two faces' seeds are not blended: the shader cross-fades each element's own two chances
+    g[G.SEEDA] = a[G.SEEDA]; g[G.SEEDB] = b[G.SEEDA]; g[G.SEEDM] = x;
+    return g;
+  },
+
+  /**
+   * This frame's envelopes. c: { t, u, kind, piece, bass, kick, gazeX, gazeY, wrath }
+   * — t the animation clock, u the phase of this world's life (0..1), piece how
+   * much of the set-piece may show (1, but 0 when the world is hurried to its dive).
+   */
+  events(c, e) {
+    const { t, u, bass, kick, piece } = c;
+    const kind = c.kind;
+    // a world's life: wake → set-piece → open wide → dive
+    const wide = smooth(0.72, 0.84, u);
+    const jawDrift = 0.30 + 0.16 * Math.sin(t * 0.37) + 0.10 * Math.sin(t * 0.91 + 1.0);
+    e[0] = clamp(jawDrift + 0.30 * bass + 0.22 * kick, 0, 1) * (1 - wide) + wide;               // jaw
+    const tongueOut = env(u, 0.06, 0.24, 0.66, 0.76);
+    e[1] = tongueOut * (0.62 + 0.30 * Math.sin(t * 0.23 + 2.0) + 0.10 * kick);                  // tongue
+    const fold1 = kind === 1 ? piece * env(u, 0.30, 0.44, 0.58, 0.70) : 0;
+    const fold2 = piece * (kind === 1 ? env(u, 0.36, 0.50, 0.56, 0.68) : (kind === 2 ? env(u, 0.30, 0.46, 0.56, 0.70) : 0));
+    // Everything without mirror symmetry (the tongue's sway, the tunnel's twist, a
+    // sideways glance) has to be gone before a split begins and may only return
+    // once it has closed (also when the set-piece is let go of early: not until the split is gone).
+    const sym = kind === 1 ? 1 - Math.max(env(u, 0.22, 0.29, 0.705, 0.78) * smooth(0, 0.3, piece), smooth(0, 0.03, fold1)) : 1;
+    e[2] = Math.sin(t * 0.83) * sym;                                                            // tongue sway
+    const blink = 1 - Math.pow(Math.max(0, Math.sin(t * 0.61 + 0.3)), 40);
+    e[3] = clamp(0.55 + 0.25 * Math.sin(t * 0.29) + 0.35 * kick, 0.05, 1) * blink;               // eyes
+    const sunUp = piece * (kind === 0 ? env(u, 0.16, 0.36, 0.60, 0.74) : env(u, 0.20, 0.34, 0.40, 0.56) * 0.6);
+    e[4] = clamp(0.18 + 0.30 * smooth(0.02, 0.14, u) + 0.9 * sunUp + 0.2 * kick, 0, 1);          // third eye
+    e[5] = sunUp * (0.85 + 0.25 * kick);                                                        // radiance
+    e[6] = piece * (kind === 0 ? env(u, 0.30, 0.46, 0.62, 0.76) : (kind === 2 ? env(u, 0.22, 0.34, 0.60, 0.72) * 0.8 : 0));   // satellites
+    e[7] = fold1;
+    e[8] = fold2;
+    e[9] = kind === 0 ? piece * env(u, 0.40, 0.55, 0.66, 0.78) * 0.7 : Math.max(fold1, fold2);   // mandala
+    e[10] = c.gazeX * sym;                                                                      // gaze (a sideways glance is not mirror-symmetric)
+    e[11] = c.gazeY;
+    e[12] = t * 0.11;                                                                           // ornament creep
+    e[13] = sym;
+    e[14] = 0;                                                                                  // the portal: the throat
+    e[15] = mouthCentreY(e[0]) + 0.012;
+    e[16] = t * 0.22;                                                                           // swallow
+    e[18] = clamp(0.35 + 0.4 * Math.sin(t * 0.19) + 0.5 * kick + 0.4 * (c.wrath - 1), 0, 1);     // anger
+    return e;
+  },
+
+  /** The camera that frames this world given its events: cam = [cx, cy, scale]. */
+  frame(aspect, e, cam) {
+    const fit = Math.min(0.78, aspect / 0.72);
+    const f1 = e[7], f2 = e[8];
+    const e2 = f2 * f2 * (3 - 2 * f2);
+    let scale = Math.min(fit, aspect / (0.72 + 0.84 * f1 * 1.12));      // room for two heads
+    scale += (Math.min(scale, 0.40) - scale) * e2;                      // …and for their reflection
+    cam[0] = 0;
+    cam[1] = 1.04 * scale * e2;
+    cam[2] = scale;
+    return cam;
+  },
+};

@@ -108,6 +108,7 @@ import innerSpeech    from './fx/inner-speech.js';
 import thread         from './fx/thread.js';
 import deathLogo      from './fx/death-logo.js';
 import mahakala       from './fx/mahakala.js';
+import guardian       from './fx/guardian.js';
 
 // Auto-phase: walks modes/presets WITHIN the active qfx (one quale's
 // internal phases — palettes, modes, etc.). The qfx declares the steps via
@@ -254,6 +255,7 @@ export function initQualiaPage() {
   mesh.register(thread);
   mesh.register(deathLogo);
   mesh.register(mahakala);
+  mesh.register(guardian);
 
   // ── Topbar refs ───────────────────────────────────────────────────────────
   const topbarEl   = document.getElementById('topbar');

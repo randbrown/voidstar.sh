@@ -1,0 +1,643 @@
+// Guardian — the kirtimukha, "face of glory": the lion-demon who guards the
+// temple door. The story has him eat his own body at a god's word until only
+// the face was left, and the face was set over the doorway. So this world is
+// all face: a wide grin of teeth and tusks, a broad nose with flaring
+// nostrils, a mane of ribbed flame tongues, curled horns, round staring eyes
+// under brows of flame, a moustache that ends in coils, a jewel in the
+// forehead that can open into an eye, and a beard of pearl strands. The door
+// he guards is his own gullet: the portal to the next world.
+//
+// The face never holds still: for as long as the world is on screen it drifts
+// from one dealt face to the next (see morph below). Everything is drawn in
+// the mirrored half plane and every row is laid out from the mirror axis, so
+// a count (tongues, teeth, facets) can be a real number: the row fans in and
+// out like an accordion instead of reshuffling.
+
+import { NP } from './kit.js';
+import { clamp, smooth, env, rng } from './util.js';
+
+// The mouth. The upper lip keeps its place and the jaw drops away from it, so
+// the gullet — the middle of the opening, and this world's portal — moves with
+// the jaw and with nothing else. The shader is built from these same numbers.
+const FACE_Y = -0.07;                    // the face's own frame hangs this far below the world's origin
+const LIP_Y = -0.305;                    // the upper lip's line, in the face's frame
+const GAPE = 0.045, GAPE_JAW = 0.36;     // the opening's height with the jaw shut, and what a full drop adds
+const gulletY = (jaw) => FACE_Y + LIP_Y - 0.5 * (GAPE + GAPE_JAW * jaw);
+/** A number the way GLSL wants a float written. */
+const fl = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
+
+const CHUNK = /* glsl */`
+#define KE_JAW    uE[0]
+#define KE_BEARD  uE[1]
+#define KE_SWAY   uE[2]
+#define KE_EYE    uE[3]
+#define KE_EYE3   uE[4]
+#define KE_RAD    uE[5]
+#define KE_SAT    uE[6]
+#define KE_FLARE  uE[7]
+#define KE_WHEEL  uE[8]
+#define KE_SPOTS  uE[9]
+#define KE_GAZE   vec2(uE[10], uE[11])
+#define KE_SPIN   uE[12]
+#define KE_FLOW   uE[16]
+#define KE_ANGER  uE[18]
+
+#define KG_SKY    uG[1]
+#define KG_HEADW  uG[2]
+#define KG_MANEN  uG[3]
+#define KG_MANEL  uG[4]
+#define KG_CURL   uG[5]
+#define KG_EYE    uG[6]
+#define KG_BROW   uG[7]
+#define KG_MOUTHW uG[8]
+#define KG_TUSK   uG[9]
+#define KG_EAR    uG[10]
+#define KG_NOSE   uG[11]
+#define KG_GRIN   uG[12]
+#define KG_TOOTHN uG[13]
+#define KG_JEWEL  uG[14]
+#define KG_IRIS   uG[15]
+#define KG_STACHE uG[16]
+#define KG_HORN   uG[17]
+#define KG_HORNC  uG[18]
+#define KG_SATN   uG[19]
+#define KG_SEED   uG[20]
+#define KG_SEEDA  uG[21]
+#define KG_SEEDB  uG[22]
+#define KG_SEEDM  uG[23]
+#define KG_FANG   uG[24]
+#define KG_BEARD  uG[25]
+#define KG_SKINP  uG[26]
+#define KG_FACET  uG[27]
+#define KG_TUSKC  uG[28]
+#define KG_BEARDP uG[29]
+
+const float KDY = ${fl(FACE_Y)};         // the face's own frame hangs a little below the world's origin
+const float KY0 = ${fl(LIP_Y)};          // the upper lip's line: it keeps its place, the jaw drops away from it
+float kGape() { return ${fl(GAPE)} + ${fl(GAPE_JAW)} * KE_JAW; }
+
+// ── background ──────────────────────────────────────────────────────────────
+// The face hangs in the sky with no ground under it; stars show where it is dark, and
+// the set-pieces made of light stand behind it. v: the point from the middle of the
+// mane, mirrored (so whatever is drawn here is symmetric about the face's axis).
+vec3 kBackdrop(vec2 q, vec2 v, vec3 skyTop, vec3 skyLow) {
+  float r = length(v);
+  float a = atan(v.x + 1e-7, v.y) / TAU;                                // bearing: 0 straight up … 0.5 straight down
+  vec3 col = mix(skyTop, skyLow, 0.55 * ss(0.2, -2.2, v.y));             // the deep of the sky behind the face, paler below
+  float dark = ss(0.55, 0.15, dot(skyTop, vec3(0.33)));
+  if (dark > 0.01) {
+    vec2 g = q * 9.0, c = floor(g);
+    float h = hash21(c + KG_SEED);
+    vec2 o = vec2(hash21(c + 3.1), hash21(c + 7.7)) - 0.5;
+    float tw = 0.5 + 0.5 * sin(uTime * (1.0 + 4.0 * h) + h * 40.0);
+    col += vec3(1.0, 0.92, 0.80) * ss(0.07, 0.0, length(fract(g) - 0.5 - o * 0.7)) * step(0.72, h) * tw * dark;
+  }
+  if (KE_RAD > 0.003) {
+    // radiance: beams from behind the head, in the palette
+    float ph = a * 18.0 + uTime * 0.03;
+    float beam = pow(abs(cos(PI * ph)), 5.0);
+    col = mix(col, candy(floor(ph + 0.5) * 3.0) * 1.25 + 0.15, beam * exp(-r * 0.55) * KE_RAD * 0.85);
+    col += GLOW * exp(-r * r * 1.6) * KE_RAD * 0.75;
+  }
+  if (KE_WHEEL > 0.003) {
+    // a wheel of light opening behind the head: rings of petals turning against each
+    // other, their tips sparkling, and a ripple running out through them from every kick
+    float w = r / 0.27 - 1.5;
+    float ring = floor(w), fr = w - ring;
+    float turn = (mod(ring, 2.0) < 0.5 ? 0.04 : -0.04) * uTime + 0.5 * ring;
+    float x = abs(fract(a * 2.0 * (5.0 + 3.0 * ring) + turn) - 0.5) * 2.0;   // 0 on a petal's spine … 1 between two petals
+    vec4 kd = r - 0.45 - 1.4 * uKick;
+    float wave = dot(exp(-kd * kd * 30.0), exp(-uKick * 2.0) * (1.0 - exp(-uKick * 14.0)));
+    float ln = ss(0.11 + 8.0 * gPx, 0.02, abs(fr - 0.07 - 0.84 * (1.0 - x * x))) * (0.55 + 1.2 * wave)
+             + exp(-(x * x * 6.0 + (fr - 0.91) * (fr - 0.91) * 60.0)) * (0.4 + 2.0 * uAudio.z);
+    float lit = KE_WHEEL * ss(0.50 + 1.9 * KE_WHEEL, 1.6 * KE_WHEEL, r) * (0.45 + 0.55 * ss(0.60, 1.10, r));
+    col = mix(col, candy(ring * 2.0 + 1.0) * 1.6 + 0.08, min(ln, 1.0) * lit);
+  }
+  return col;
+}
+
+// Where the big features sit: shared by the features and by the skin, whose
+// ribs run round them like the grain of a carved mask.
+vec2  kEc, kJc, kMc, kMr, kCc;
+float kEr, kJr, kCr, kNw, kGr;
+
+// The mouth's own frame: the grin bends it up at the corners.
+vec2 kMouth(vec2 c) {
+  float x = min(c.x / kMr.x, 1.35);
+  return vec2(c.x, c.y - kMc.y - kGr * x * x);
+}
+float kField(vec2 c) {
+  float t, k;
+  float d = length(c - kEc) - kEr;
+  d = smin(d, length(c - kJc) - kJr * 1.40, 0.10);
+  d = smin(d, sdFang(c, vec2(0.0, 0.20), vec2(0.0, -0.13), 0.040, 0.135 * kNw, t), 0.10);
+  d = smin(d, sdEll(kMouth(c), kMr + 0.050, k), 0.10);
+  return smin(d, length(c - kCc) - kCr * 1.10, 0.08);
+}
+
+vec3 world(vec2 q) {
+  float tm = uTime;
+  vec3 skyTop, skyLow;
+  skyCols(mix(KG_SKY, 3.0, uVoid), skyTop, skyLow);
+  vec2 f = q - vec2(0.0, KDY);                                            // the point in the face's frame
+  vec2 fa = vec2(abs(f.x), f.y);
+  float bass = uAudio.x, mids = uAudio.y, highs = uAudio.z, beat = uAudio.w;
+
+  float W = KG_HEADW, open = kGape(), lw = 0.030;                         // the face's width · the mouth's opening · the lips' roll
+  kMr = vec2(0.40 * KG_MOUTHW, 0.5 * open);
+  kMc = vec2(0.0, KY0 - kMr.y);
+  kGr = KG_GRIN;
+  kEc = vec2(0.262 * W, 0.235); kEr = 0.189 * KG_EYE;
+  kJc = vec2(0.0, 0.500);       kJr = 0.094 * KG_JEWEL * (1.0 + 0.30 * KE_EYE3);   // the jewel swells as it opens
+  kCr = 0.100 * KG_STACHE;
+  kNw = KG_NOSE;
+  vec2 Mn = vec2(0.0, 0.06);                                              // the middle of the mane
+  // the moustache: a sweep hung from high above, lying under the nose, that
+  // ends where the coil on the cheek begins
+  float Rs = 1.60;
+  vec2 sc = vec2(0.0, KY0 + 0.088 + Rs);
+  float a1 = asin(clamp(0.455 * W / Rs, 0.0, 0.9));
+  float ae = -0.5 * PI + a1;
+  kCc = sc + (Rs - kCr) * vec2(cos(ae), sin(ae));
+
+  vec3 bg = kBackdrop(q, fa - Mn, skyTop, skyLow);
+  kitReset();
+
+  // The skull, the jaw and the mouth's opening. Whatever lies behind the skull or the
+  // jaw is wiped by them, and whatever the opening covers is never seen: neither is drawn.
+  float hk, jk, mk;
+  float sdSkull = sdSuper(fa - vec2(0.0, 0.10), vec2(0.62 * W, 0.54), 2.8, hk);
+  vec2 Jr = vec2(0.54 * W, 0.34), Jc = vec2(0.0, KY0 - open - 0.165 + Jr.y);
+  float sdJ = sdEll(fa - Jc, Jr, jk);
+  vec2 mw = kMouth(fa);
+  float sdCav = sdSuper(mw, kMr, 2.3, mk);
+  bool behind = (sdSkull < -gPx && hk < 0.9) || (sdJ < -gPx && jk < 0.9);
+  bool gullet = sdCav < -gPx;
+
+  // ── mane: two rows of ribbed flame tongues; their reach is the spectrum ──
+  {
+    vec2 v = fa - Mn;
+    float rr = length(v);
+    float flare = KE_FLARE;                                               // 1: the mane stands out all the way round, an aureole
+    if (!behind && rr > 0.40 && rr < 0.66 + KG_MANEL * (2.4 + 1.3 * flare)) {
+      float ph = atan(v.x, v.y);                                          // bearing: 0 straight up
+      for (int k = 0; k < 2; k++) {
+        float fk = float(k);                                              // 0: the long row behind · 1: the row in front
+        float sec = TAU / (KG_MANEN * (0.80 + 0.20 * fk));
+        float r0 = 0.50 + 0.05 * fk;
+        // Fire climbs: the lattice is sheared round the head, more the further out, so every
+        // tongue leans toward the crown and licks from side to side, and none is cut by its
+        // neighbour's sector. (The shear dies on the axis, where the two halves of the face meet.)
+        float g = max(rr - r0, 0.0);
+        float lick = sin(g * 7.0 - tm * (1.3 + 0.4 * fk) + ph * 3.0 + fk * 2.0) * (0.45 + 0.9 * mids);
+        float creep = (KE_SPIN * (2.2 * fk - 0.9) + fk * 0.5) * sec;       // counted in tongues
+        float a = ph + (KG_CURL * (0.85 - 0.5 * flare) * g * sqrt(g) + 0.16 * lick * g) * sin(ph) + creep;
+        float idx = floor(a / sec + 0.5);
+        vec2 sl = vec2(sin(a - idx * sec), cos(a - idx * sec)) * rr;
+        float aa = abs(idx * sec - creep);                                // this tongue's own bearing, at its root
+        // tallest at the crown, shorter down the sides, parted round the ears, none under the chin — until it flares
+        float win = ss(2.72 + 1.3 * flare, 2.02 + 1.3 * flare, aa)
+                  * (1.0 - (0.36 * ss(0.5, 1.5, aa) + 0.45 * ss(0.36, 0.14, abs(aa - 1.12))) * (1.0 - flare));
+        float L = KG_MANEL * (1.50 - 0.50 * fk) * (0.66 + 0.50 * rnd(idx * 1.7 + fk * 9.1))
+                * win * (0.62 + 0.80 * spec(aa / PI * 0.9) + 0.06 * beat) * (1.0 + 0.45 * flare);
+        float wid = 0.42 * sec * (r0 + 0.08) * ss(0.0, 0.06, L) * (1.0 + 0.30 * KE_SPOTS);
+        float t;
+        float sd = sdFang(sl, vec2(0.0, r0), vec2(0.0, r0 + L), wid + 0.004, 0.004, t);
+        vec3 c = mix(candy(6.0), candy(1.0 - fk), ss(0.05, 0.70, t)) * (0.80 + 0.20 * fk);
+        float cv = putForm(sd, wid * (1.0 - t) + 0.004, mix(c, vec3(1.0, 0.95, 0.80), ss(0.72, 1.0, t) * 0.6), 0.80);
+        if (cv > 0.0) {
+          ribs(cv, fract(t * L / 0.05), wid * 0.12 * (1.0 - t));
+          // an eye opens on every tongue, like the eyes of a peacock's fan
+          float er = length(sl - vec2(0.0, r0 + 0.36 * L)) / max(0.70 * wid * KE_SPOTS, 1e-5);
+          if (er < 1.0) {
+            vec3 ic = candy(4.0 + idx);
+            float m = cv * ss(1.0, 0.92, er);
+            gCol = mix(gCol, mix(mix(vec3(0.02), ic, ss(0.30, 0.42, er)), vec3(1.0, 0.95, 0.84), ss(0.70, 0.80, er)), m);
+            gGl = mix(gGl, 1.0, m);
+            gEm += ic * ss(0.75, 0.35, er) * ss(0.28, 0.40, er) * (0.25 + 0.9 * highs) * m;
+          }
+        }
+      }
+    }
+  }
+
+  // ── horns: ribbed, out from the brow and up, the tips curling in ──
+  {
+    float R0 = 0.235 * KG_HORN, w0 = 0.100 * KG_HORN;
+    vec2 hc = vec2(0.235 * W, 0.560 + R0);
+    if (!behind && length(fa - hc) < R0 + 0.16) {
+      float t;
+      float sd = sdArc(fa, hc, -0.5 * PI, 2.05 + 1.30 * KG_HORNC, R0, R0 * (0.98 - 0.38 * KG_HORNC), w0, 0.006, t);
+      vec3 c = mix(mix(vec3(1.0, 0.94, 0.82), vec3(0.98, 0.78, 0.50), ss(0.0, 0.6, t)), candy(1.0) * 0.8, ss(0.60, 1.0, t));
+      float cv = putLift(sd, mix(w0, 0.006, t), 0.20, c, 0.9);
+      gEm *= 1.0 - cv;                                                    // (it hides whatever glows behind it)
+      if (cv > 0.0) ribs(cv, fract(t * (8.0 + 5.0 * KG_HORNC) * KG_HORN), w0 * 0.30 * (1.0 - t));
+    }
+  }
+
+  // ── ears: pricked leaves, standing out through the gap in the mane ──
+  {
+    vec2 v = rot(fa - vec2(0.585 * W, 0.30), 0.86);                       // y runs up the ear: out and up
+    float L = 0.27 * KG_EAR;
+    if (!behind && length(v) < L * 1.4) {
+      for (int k = 0; k < 2; k++) {
+        float fk = float(k);                                              // 0: the leaf · 1: its hollow
+        float l = L * (1.0 - 0.34 * fk), w = 0.105 * KG_EAR * (1.0 - 0.42 * fk);
+        float Rv = (l * l + w * w) / (2.0 * w);
+        vec2 o = v + vec2(0.0, 0.03 * KG_EAR * fk);
+        float sd = max(length(o - vec2(Rv - w, 0.0)), length(o + vec2(Rv - w, 0.0))) - Rv;
+        float cv = putForm(sd, 0.045 * KG_EAR, candy(4.0 - 2.0 * fk) * (1.0 - 0.30 * fk), 0.6);
+        gEm *= 1.0 - cv;
+        if (cv > 0.0 && k == 0) ribs(cv, fract(v.y / (0.034 * KG_EAR)), 0.010 * KG_EAR);
+      }
+    }
+  }
+
+  // ── the lower jaw: it drops with the mouth, beaded round the lip ──
+  if (sdJ < 0.25) {
+    gEm *= 1.0 - putDome(sdJ, jk, 0.0, 0.30, mix(candy(2.0), candy(3.0), 0.5) * 0.42, 0.35);
+    if (sdJ < 0.0 && sdSkull > -0.02 && !gullet) {
+      vec2 id, ctr;
+      float pitch = KG_SKINP * 1.05, k1, k2;
+      float bd = beadRows(fa - kMc, pitch, -KE_SPIN * 1.3, id, ctr);
+      vec2 c = ctr + kMc;                                                 // this bead's centre on the face
+      float room = min(sdEll(kMouth(c), kMr + 0.080, k1), -sdEll(vec2(abs(c.x), c.y) - Jc, Jr, k2) - pitch * 0.15);
+      float rb = pitch * 0.44 * ss(0.0, pitch * 0.9, room);
+      if (rb > pitch * 0.05) putOrn(bd - rb, rb, candy(id.y * 2.0 + floor(id.x * 0.34)), 0.75);
+    }
+  }
+
+  // ── the skull: a broad mask, its skin ribbed round the features ──
+  if (sdSkull < 0.25) {
+    vec3 skin = mix(candy(3.0), candy(2.0), 0.5 + 0.5 * sin(fa.y * 5.0 + tm * 0.2)) * 0.42;
+    float cv = putDome(sdSkull, hk, 0.0, 0.42, skin, 0.4);
+    gEm *= 1.0 - cv;
+    if (sdSkull < 0.0 && !gullet) {
+      float s = kField(fa) / KG_SKINP - KE_SPIN * 1.1;
+      float on = ss(0.0, 0.03, -sdSkull);
+      gCol = mix(gCol, candy(2.0 + mod(floor(s), 3.0)) * 0.66, cv * on * 0.9);
+      ribs(cv * on, fract(s), KG_SKINP * 0.40);
+    }
+  }
+
+  // ── mouth: the grin ──
+  if (sdCav < 0.30) {
+    // lips: a ribbed roll round the opening
+    float cv = putForm(abs(sdCav - lw) - lw, lw, mix(candy(1.0), candy(0.0), 0.25), 0.8);
+    if (cv > 0.0) ribs(cv, fract(atan(mw.x, mw.y * 2.0 + 1e-7) / TAU * 54.0), lw * 0.30);
+    // the cavity, and down it the tunnel to the next world
+    if (sdCav < gPx) throat(q - E_THROAT, clamp(0.5 - sdCav / gPx, 0.0, 1.0), -sdCav, KE_FLOW, 1.0);
+    // teeth: two rows that mesh — blunt in front, then the fangs, then points
+    float tp = 2.0 * kMr.x * 0.93 / KG_TOOTHN;
+    for (int k = 0; k < 2; k++) {
+      float fk = float(k), up = 1.0 - 2.0 * fk;                           // 0: the upper row · 1: the lower, half a tooth along
+      float xi = floor(fa.x / tp + 0.5 * fk);
+      float xc = (xi + 0.5 - 0.5 * fk) * tp;
+      float e = xc / kMr.x;
+      float fade = ss(0.95, 0.78, e);                                     // the row ends by shrinking, not by a cut
+      if (fade > 0.0) {
+        float yb = kMr.y * pow(max(1.0 - pow(e, 2.3), 0.0), 1.0 / 2.3);
+        float can = 1.0 - min(abs(xi - 2.0), 1.0);                        // the fang
+        float blunt = ss(1.9, 1.4, xi + 0.5 - 0.5 * fk);                  // the front teeth
+        float L = (0.056 - 0.012 * fk + 0.022 * rnd(xi * 3.1 + fk * 7.0) + (0.125 - 0.045 * fk) * can * KG_FANG - 0.012 * blunt)
+                * (0.72 + 0.60 * KE_JAW) * fade;
+        float ra = tp * (0.46 + 0.10 * can) * fade, rb = tp * mix(0.07, 0.30, blunt) * fade;
+        float t;
+        float sd = sdFang(mw, vec2(xc, up * (yb + 0.012)), vec2(xc * (1.0 + 0.03 * can), up * (yb - L)), ra, rb, t);
+        putForm(sd, mix(ra, rb, t), mix(vec3(1.0, 0.95, 0.84), candy(0.0), ss(0.45, 1.0, t) * (0.25 + 0.5 * (1.0 - blunt))), 0.9);
+      }
+    }
+  }
+
+  // ── moustache: a ribbed sweep under the nose, ending in a coil on the cheek ──
+  if (fa.y < kCc.y + kCr + 0.06 && fa.y > KY0 - 0.02 && fa.x < kCc.x + kCr + 0.06) {
+    float t;
+    float sd = sdArc(fa, sc, -0.5 * PI + 0.012, a1 - 0.012, Rs, Rs, 0.024, 0.038, t);
+    float s = t * a1 * Rs / 0.030;
+    float cv = putForm(sd, mix(0.024, 0.038, t), mix(candy(5.0), candy(6.0), step(0.5, fract(s * 0.5))), 0.8);
+    if (cv > 0.0) ribs(cv, fract(s), 0.011);
+    // the coil takes over where the sweep ends, and winds in
+    sd = sdArc(fa, kCc, ae, 5.3, kCr, kCr * 0.26, 0.038, 0.011, t);
+    s = t * 5.3 * kCr * 0.63 / 0.027;
+    cv = putForm(sd, mix(0.038, 0.011, t), mix(candy(6.0), candy(5.0), step(0.5, fract(s * 0.5))), 0.8);
+    if (cv > 0.0) ribs(cv, fract(s), 0.010 * (1.0 - 0.6 * t));
+    putOrn(length(fa - kCc) - kCr * 0.21, kCr * 0.21, candy(7.0), 1.0);
+  }
+
+  // ── tusks: from the corners of the grin, out round the coils and up ──
+  {
+    vec2 rv = vec2(0.92 * kMr.x, KY0 + 0.846 * kGr - 0.28 * open + 0.012) - kCc;
+    float R = length(rv), w0 = 0.034 + 0.028 * KG_TUSK;
+    if (length(fa - kCc) < R + 0.12) {
+      float t;
+      float sd = sdArc(fa, kCc, atan(rv.y, rv.x), 1.85 + 0.95 * KG_TUSK, R, R * (0.94 - 0.30 * KG_TUSKC), w0, 0.006, t);
+      float cv = putLift(sd, mix(w0, 0.006, t), 0.46, mix(vec3(1.0, 0.94, 0.82), vec3(0.97, 0.74, 0.46), ss(0.3, 1.0, t)), 0.9);
+      if (cv > 0.0) ribs(cv, fract(t * 9.0 * KG_TUSK), 0.006 * (1.0 - t));
+    }
+  }
+
+  // ── nose: broad, the nostrils flaring with anger and with the bass ──
+  {
+    float t;
+    float sd = sdFang(fa, vec2(0.0, 0.215), vec2(0.0, -0.07), 0.032, 0.070 * kNw, t);
+    float cv = putForm(sd, mix(0.032, 0.070 * kNw, t), mix(candy(6.0), candy(0.0), t), 0.8);
+    if (cv > 0.0) ribs(cv, fract(t * 7.0 - tm * 0.10), 0.013);
+    float snort = clamp(0.20 + 0.60 * KE_ANGER + 0.55 * bass, 0.0, 1.3);
+    float fl = 1.0 + 0.20 * snort;
+    vec2 wc = vec2(0.088 * kNw * fl, -0.150);
+    float wr = 0.064 * kNw * (0.92 + 0.16 * snort);
+    putForm(length(fa - wc) - wr, wr, candy(1.0) * 0.86, 0.85);
+    putForm(length(fa - vec2(0.0, -0.122)) - 0.078 * kNw, 0.078 * kNw, candy(1.0), 0.9);
+    float nk = length(rot(fa - wc - vec2(-0.012, -0.018) * kNw, 0.45) / (vec2(0.036, 0.022) * kNw * fl));
+    if (nk < 1.6) {
+      float cc = clamp(0.5 - (nk - 1.0) * 0.022 * kNw / gPx, 0.0, 1.0);
+      gCol = mix(gCol, vec3(0.10, 0.01, 0.05), cc);
+      gH -= 0.018 * cc * ss(1.0, 0.3, nk);
+    }
+  }
+
+  // ── eyes: round and staring, under brows of flame ──
+  {
+    float a = 0.128 * KG_EYE;
+    vec2 e = fa - kEc;
+    float er = length(e);
+    if (er < kEr * 1.8) {
+      // the socket: a boss ringed with beads
+      putForm(er - kEr, a * 0.40, candy(4.0) * 0.50, 0.5);
+      float idx;
+      float sb = beadRing(e, kEr * 0.985, 24.0, kEr * 0.105, KE_SPIN * 2.0, idx);
+      putOrn(sb, kEr * 0.105, candy(idx * 0.5 + 5.0), 0.9);
+      // both eyes look the same way: the left one lives in a mirrored frame, so its x is turned back
+      drawEye(rot(e, -(0.06 + 0.10 * KE_ANGER)), a, a * min(0.09 + 1.08 * KE_EYE, 0.85),
+              KE_GAZE * vec2(f.x < 0.0 ? -0.22 : 0.22, 0.16), KG_IRIS, 0.15 + 0.5 * beat, 2.0);
+    }
+    if (er < kEr * 4.2) {
+      // The brow: a heavy ribbed ridge, low at the nose and high at the temple, that cuts across the
+      // top of the eye (the glare), with flames standing on it, taller toward the temple and swept back.
+      float ag = KE_ANGER;
+      vec2 Pi = a * vec2(-1.32, 0.70 - 0.36 * ag), ch = a * vec2(1.58, 1.10 + 0.14 * ag) - Pi;   // its inner end, and the chord to its outer end
+      float hl = 0.5 * length(ch), sag = 0.30 * a, Rb = (hl * hl + sag * sag) / (2.0 * sag);
+      vec2 bq = e - Pi - 0.5 * ch + vec2(-ch.y, ch.x) / (2.0 * hl) * (Rb - sag);                 // the point from the centre of its arc
+      float sw = -2.0 * asin(clamp(hl / Rb, 0.0, 1.0)), a0 = atan(ch.x, -ch.y) - 0.5 * sw;
+      float sPar = (mod(atan(bq.y, bq.x + 1e-7) - a0 + PI, TAU) - PI) / sw;  // 0 at the nose … 1 at the temple
+      float len = -sw * Rb, v = length(bq) - Rb, bw = 0.048 * KG_EYE;
+      if (sPar > -0.6 && sPar < 1.9 && v > -bw * 2.0) {
+        // flames first, so the ridge covers their roots
+        float cell = len / 4.0, vv = max(v, 0.0);
+        float sp = sPar * len - 0.62 * vv - 0.012 * sin(vv * 34.0 - tm * 2.6);
+        float fi = clamp(floor(sp / cell), 0.0, 3.0);
+        float hgt = KG_BROW * a * (0.80 + 0.46 * fi) * (1.0 + 0.35 * ag + 0.15 * beat);
+        float t = clamp(v / hgt, 0.0, 1.0);
+        float fw = 0.50 * cell * (1.0 - t * t) + 0.003;                   // a flame: full, then drawn to a point
+        float cv = putForm(length(vec2(sp - (fi + 0.5) * cell, v - hgt * t)) - fw, fw, mix(candy(6.0), candy(1.0), ss(0.10, 0.85, t)), 0.8);
+        if (cv > 0.0) ribs(cv, fract(t * hgt / 0.026), fw * 0.16);
+        float tc = clamp(sPar, 0.0, 1.0);
+        float wr = bw * mix(1.0, 0.62, tc), bs = tc * len / 0.024 + tm * 0.3;
+        cv = putLift(length(bq - Rb * vec2(cos(a0 + sw * tc), sin(a0 + sw * tc))) - wr, wr, 0.52, mix(candy(6.0), candy(0.0), 0.5 + 0.5 * sin(bs * 1.5)), 0.8);
+        if (cv > 0.0) ribs(cv, fract(bs), wr * 0.30);
+      }
+    }
+  }
+
+  // ── the jewel: a faceted stone in the forehead, which opens into an eye ──
+  {
+    vec2 v = fa - kJc + vec2(1e-7, 0.0);
+    float r = length(v), R = kJr;
+    if (r < R * 1.8) {
+      putDome(r - R * 1.34, r / (R * 1.34), 0.40, R * 0.55, mix(candy(6.0), candy(0.0), 0.3) * 0.62, 0.6);
+      float idx;
+      float sb = beadRing(v, R * 1.17, 18.0, R * 0.115, KE_SPIN * 2.0, idx);
+      putOrn(sb, R * 0.115, candy(idx + 1.0), 0.9);
+      vec3 jc = candy(4.0);
+      float shut = 1.0 - ss(0.0, 0.6, KE_EYE3);                           // 1: a stone … 0: an open eye
+      float blaze = KE_RAD + 0.8 * KE_WHEEL;
+      if (r < R + gPx) {
+        // the stone: a table and two tiers of facets, turning slowly
+        float cv = clamp(0.5 - (r - R) / gPx, 0.0, 1.0);
+        float i1, i2, n = KG_FACET, cs = cos(PI / n);
+        vec2 s1 = polarRep(v, n, KE_SPIN * 0.6 * TAU / n, i1);
+        vec2 s2 = polarRep(v, n, (KE_SPIN * 0.6 + 0.5) * TAU / n, i2);
+        float hgt = clamp(min(1.55 - 1.30 * s1.y / (R * cs), 1.95 - 1.80 * s2.y / (R * cs)), 0.0, 1.0);
+        float tw = pow(0.5 + 0.5 * cos(i1 * 2.4 + i2 * 1.3 + tm * 1.9), 10.0) * (0.25 + 1.3 * highs);
+        gCol = mix(gCol, jc * (0.50 + 0.40 * hgt), cv);
+        gB = mix(gB, 0.44 + R * 0.60 * hgt, cv);
+        gH = mix(gH, gB, cv);
+        gGl = mix(gGl, 1.0, cv);
+        gA = max(gA, cv);
+        gEm += (jc * (0.16 + 0.75 * blaze + 0.20 * beat) * hgt + vec3(1.0, 0.95, 0.85) * tw) * cv * (0.12 + 0.88 * shut);
+        // …and the eye inside it (on the axis: drawn unmirrored, or a sideways glance would split its pupil)
+        if (KE_EYE3 > 0.01) {
+          float a3 = R * 0.86 * (1.0 - shut);
+          drawEye(vec2(f.x, v.y), a3, a3 * (0.14 + 0.48 * KE_EYE3), KE_GAZE * vec2(0.14, 0.10), KG_IRIS + 0.33, 0.15 + 0.35 * KE_RAD + 0.25 * beat, 4.0);
+        }
+      }
+      // the blaze: over the whole stone, or round the eye once it has opened
+      gEm += jc * ss(1.75 * R, 0.90 * R, r) * mix(ss(0.60 * R, 1.30 * R, r), 1.0, shut) * blaze * 0.40 * gA;
+    }
+  }
+
+  // ── beard: strands of pearls let down from under the lip ──
+  {
+    float d = KY0 - open - 2.0 * lw - 0.012 - f.y;                        // depth below the lip
+    if (d > -0.04 && d < 1.35) {
+      float p = KG_BEARDP;
+      float x = abs(f.x - KE_SWAY * 0.22 * d * d);
+      float ci = floor(x / p + 0.5);
+      float xc = ci * p, e = xc / (0.37 * W);
+      float Ls = KG_BEARD * (0.30 + 0.50 * KE_BEARD + 0.06 * bass) * max(1.0 - e * e, 0.0) * (0.80 + 0.40 * rnd(ci * 2.3 + 5.0));
+      if (Ls > 0.004 && d < Ls + p) {
+        float pb = p * 0.74;
+        float ph = KE_FLOW * 1.6 + 0.5 * mod(ci, 2.0);                    // the pearls run down the strand
+        float bi = floor(d / pb - ph);
+        float yc = (bi + 0.5 + ph) * pb;                                  // this pearl's depth
+        float rb = pb * 0.47 * ss(-0.5 * pb, 0.6 * pb, yc) * ss(Ls, Ls - 1.2 * pb, yc);
+        if (rb > pb * 0.04) putOrn(length(vec2(x - xc, d - yc)) - rb, rb, candy(bi + ci * 3.0), 0.9);
+        // the drop at the end
+        float rd = p * 0.46 * ss(0.0, 0.05, Ls);
+        putOrn(length(vec2(x - xc, d - Ls - rd * 0.5)) - rd, rd, candy(7.0), 1.0);
+      }
+    }
+  }
+
+  // ── satellites: eyes that leave the face and circle it, a flame above and below each ──
+  if (KE_SAT > 0.01) {
+    float idx, bi, t;
+    vec2 sl = polarRep(fa - vec2(-1e-7, 0.10), KG_SATN, tm * 0.16 * TAU / KG_SATN, idx);  // the orbit, counted in satellites
+    float sz = 0.105 * KE_SAT * (0.8 + 0.4 * rnd(idx + 31.0));
+    vec2 e = sl - vec2(0.0, mix(0.66, 0.98 + 0.10 * sin(tm * 0.7 + idx * 2.0), KE_SAT));
+    if (length(e) < sz * 3.2) {
+      float sd = sdFang(vec2(e.x, abs(e.y)), vec2(0.0, sz * 0.8), vec2(0.0, sz * 2.1), sz * 0.40, 0.003, t);
+      putLift(sd, mix(sz * 0.40, 0.003, t), 0.70, mix(candy(6.0), candy(0.0), t), 0.8);
+      putLift(length(e) - sz * 1.18, sz * 0.5, 0.74, candy(idx * 3.0 + 1.0) * 0.7, 0.6);
+      float sb = beadRing(e, sz * 1.02, 14.0, sz * 0.13, tm * 0.3, bi);
+      putOrn(sb, sz * 0.13, candy(bi + idx), 0.9);
+      drawEye(e, sz * 0.72, sz * 0.72 * (0.50 + 0.25 * sin(tm * 1.3 + idx * 1.7)), vec2(0.0), KG_IRIS + 0.17 * idx, 0.5, idx);
+    }
+  }
+
+  return shade(bg, skyTop, skyLow);
+}
+`;
+
+// ── the faces ───────────────────────────────────────────────────────────────
+// A face is a row of traits; a world is dealt an endless chain of them (face 0
+// is the one it wakes with) and drifts along it. Slots with a meaning of their
+// own:
+const PAL = 0;                           // the palette shift candy() adds (0..8, and round again)
+const SKY = 1;                           // day → sunset → dusk
+const IRIS = 15;                         // iris hue (0..1, and round again)
+const SEED = 20;                         // the world's own seed (its stars): the same for every face it wears
+const SEEDA = 21, SEEDB = 22, SEEDM = 23;// two faces' seeds for per-element chance, and how far from the first to the second
+// The plain ones: slot, least, most. Counts are real numbers on purpose.
+const TRAITS = [
+  2, 0.92, 1.08,       // face width
+  3, 13, 22,           // mane tongues
+  4, 0.26, 0.46,       // mane length
+  5, 0.0, 1.0,         // how far the flames lean toward the crown
+  6, 0.86, 1.16,       // eye size
+  7, 0.55, 1.35,       // brow flames
+  8, 0.90, 1.08,       // grin width
+  9, 0.55, 1.30,       // tusks
+  10, 0.85, 1.20,      // ears
+  11, 0.88, 1.22,      // nose width
+  12, 0.05, 0.14,      // how far the corners of the mouth turn up
+  13, 9, 15,           // teeth
+  14, 0.85, 1.25,      // forehead jewel
+  16, 0.75, 1.25,      // moustache coils
+  17, 0.75, 1.30,      // horns
+  18, 0.0, 1.0,        // horn curl
+  19, 7, 13,           // satellites
+  24, 0.80, 1.50,      // fang length
+  25, 0.55, 1.20,      // beard length
+  26, 0.034, 0.056,    // pitch of the skin's ribs
+  27, 5, 9,            // jewel facets
+  28, 0.0, 1.0,        // tusk curl
+  29, 0.050, 0.075,    // beard strand pitch
+];
+
+const frac = (x) => x - Math.floor(x);
+// The seed face j lends to per-element chance, and the world's own.
+const faceSeed = (seed, j) => 10 * frac(seed * 0.754877666 + j * 0.569840291 + 0.31);
+const worldSeed = (seed) => 10 * frac(seed * 0.618033989 + 0.17);
+/** The short way round from one value to another on a circle of length n. */
+const turn = (d, n) => ((d % n) + 1.5 * n) % n - 0.5 * n;
+
+/** Face j of the chain a world drifts along. */
+function deal(seed, j, g) {
+  const r = rng(seed * 6151 + 977 + j * 104729);
+  for (let i = 0; i < 8; i++) r();
+  g.fill(0);
+  g[PAL] = Math.floor(r() * 8);
+  g[SKY] = r() * 2.6;
+  g[IRIS] = r();
+  for (let i = 0; i < TRAITS.length; i += 3) g[TRAITS[i]] = TRAITS[i + 1] + (TRAITS[i + 2] - TRAITS[i + 1]) * r();
+  g[SEED] = worldSeed(seed);
+  return g;
+}
+
+/**
+ * The traits f of the way from face j (a) to face j + 1 (b). Circular traits
+ * go the short way round. Per-element chance is not blended here: both faces'
+ * seeds are handed over with the mix, and the shader cross-fades each
+ * element's own two numbers. Which of the two slots a face's seed sits in
+ * alternates with j, so a seed is only ever replaced while it has no weight.
+ */
+function blend(seed, j, a, b, f, g) {
+  for (let i = 0; i < NP; i++) g[i] = a[i] + (b[i] - a[i]) * f;
+  g[PAL] = (a[PAL] + turn(b[PAL] - a[PAL], 8) * f + 8) % 8;
+  g[IRIS] = (a[IRIS] + turn(b[IRIS] - a[IRIS], 1) * f + 1) % 1;
+  const even = j % 2 === 0;
+  g[SEEDA] = faceSeed(seed, even ? j : j + 1);
+  g[SEEDB] = faceSeed(seed, even ? j + 1 : j);
+  g[SEEDM] = even ? f : 1 - f;
+  return g;
+}
+
+export default {
+  id: 'kirtimukha',
+  chunk: CHUNK,
+  /** Phase of a world's life at which the dive into its gullet begins. */
+  diveAt: 0.80,
+  lifeSec: 22,
+  /** Three set-pieces: the glory, the wheel, the peacock's fan (see events). */
+  kinds: 3,
+
+  /** The face a world wakes with. */
+  genome(seed, g) {
+    deal(seed, 0, g);
+    g[SEEDA] = faceSeed(seed, 0);
+    g[SEEDB] = faceSeed(seed, 1);
+    return g;
+  },
+
+  /**
+   * The face after drifting mu faces on from the one the world woke with: an
+   * eased glide from face floor(mu) to the next. mem keeps the two faces being
+   * blended, so a step deals nothing until floor(mu) moves on.
+   */
+  morph(seed, kind, mu, g, mem) {
+    const m = mem.kirtimukha || (mem.kirtimukha = { seed: NaN, j: -1, a: new Float32Array(NP), b: new Float32Array(NP) });
+    const j = Math.floor(Math.max(0, mu));
+    if (m.seed !== seed || m.j !== j) {
+      if (m.seed === seed && m.j === j - 1) {
+        // one face on: the far face becomes the near one
+        const near = m.b; m.b = m.a; m.a = near;
+      } else deal(seed, j, m.a);
+      deal(seed, j + 1, m.b);
+      m.seed = seed; m.j = j;
+    }
+    return blend(seed, j, m.a, m.b, smooth(0, 1, mu - j), g);
+  },
+
+  /**
+   * This frame's envelopes. c: { t, u, kind, piece, bass, kick, gazeX, gazeY, wrath }
+   * — t the animation clock, u the phase of this world's life (0..1), piece how
+   * much of the set-piece may show (1, but 0 when the world is hurried to its dive).
+   */
+  events(c, e) {
+    const { t, u, bass, kick, piece } = c;
+    const kind = c.kind;
+    e.fill(0);
+    // a world's life: wake → set-piece → open wide → dive
+    const wide = smooth(0.72, 0.84, u);
+    // (the jaw never quite shuts: the star in the gullet is always to be seen between the teeth)
+    const jawDrift = 0.36 + 0.14 * Math.sin(t * 0.37) + 0.08 * Math.sin(t * 0.91 + 1.0);
+    e[0] = clamp(jawDrift + 0.22 * bass + 0.10 * kick, 0, 1) * (1 - wide) + wide;               // jaw
+    e[1] = env(u, 0.06, 0.24, 0.66, 0.76) * (0.62 + 0.30 * Math.sin(t * 0.23 + 2.0) + 0.08 * kick);   // the beard is let down
+    e[2] = Math.sin(t * 0.83);                                                                  // …and sways
+    const blink = 1 - Math.pow(Math.max(0, Math.sin(t * 0.61 + 0.3)), 40);
+    e[3] = clamp(0.55 + 0.25 * Math.sin(t * 0.29) + 0.20 * kick, 0.05, 1) * blink;               // eyes
+    // The set-pieces, one per kind:
+    //   0 the glory: the jewel opens into an eye and blazes, beams stand behind the head, the mane flares into a full aureole
+    //   1 the wheel: a wheel of light opens behind the head and eyes leave the face to circle it; the jewel burns as a stone
+    //   2 the fan: the mane spreads like a peacock's tail and an eye opens on every tongue, the jewel's among them
+    const glory = kind === 0 ? piece * env(u, 0.16, 0.36, 0.60, 0.74) : 0;
+    const wheel = kind === 1 ? piece * env(u, 0.16, 0.38, 0.60, 0.74) : 0;
+    const fan = kind === 2 ? piece * env(u, 0.16, 0.36, 0.60, 0.74) : 0;
+    e[4] = glory + fan;                                                                         // the jewel: 0 a stone … 1 an open eye
+    e[5] = (glory + 0.30 * fan) * (0.90 + 0.10 * kick);                                         // radiance
+    e[6] = kind === 1 ? piece * env(u, 0.24, 0.42, 0.62, 0.76) : 0;                             // satellites
+    e[7] = kind === 0 ? piece * env(u, 0.22, 0.42, 0.60, 0.74) : 0.6 * fan;                     // the mane's flare
+    e[8] = wheel;
+    e[9] = kind === 2 ? piece * env(u, 0.24, 0.42, 0.58, 0.72) : 0;                             // eyes on the mane
+    e[10] = c.gazeX;
+    e[11] = c.gazeY;
+    e[12] = t * 0.11;                                                                           // ornament creep
+    e[14] = 0;                                                                                  // the portal: the gullet
+    e[15] = gulletY(e[0]);
+    e[16] = t * 0.22;                                                                           // swallow
+    e[18] = clamp(0.35 + 0.4 * Math.sin(t * 0.19) + 0.25 * kick + 0.4 * (c.wrath - 1), 0, 1);    // anger
+    return e;
+  },
+
+  /** The camera that frames this world given its events: cam = [cx, cy, scale]. */
+  frame(aspect, e, cam) {
+    // how far the set-piece reaches beyond the face (the aureole, the circling eyes, the wheel)
+    const out = 1 - (1 - e[7]) * (1 - e[6]) * (1 - 0.5 * e[8]);
+    cam[0] = 0;
+    cam[1] = 0;
+    // the mane and the ears stand wider than the head: a narrow frame sits the face a little smaller
+    cam[2] = Math.min(0.78 - 0.08 * out, aspect / (0.86 + 0.22 * out));
+    return cam;
+  },
+};

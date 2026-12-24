@@ -1,0 +1,485 @@
+// Guardian — an endlessly morphing protector deity, built from candy beads,
+// ribbed coils, fangs and eyes, that never cuts: every change of face, colour
+// or kind of world arrives by diving through a portal (a throat, a pupil) into
+// the next world nested inside it.
+//
+// How it is drawn (see ./guardian/kit.js): "pillow relief" — 2D signed-distance
+// primitives inflated into height, lit from the height field's screen
+// derivative. No raymarch, no mesh; a world is one fragment pass.
+//
+// The frame:
+//   1. the world we are in            → scene target (half-float where possible)
+//      + during a dive, the next world, as a disc drawn nearer than the frame,
+//        so the depth test spares the outer world what the window covers
+//   2. trails    (optional)           → the last frame, warped and fading, under the new one
+//   3. bloom     (optional)           → dual-filter chain; light above paper white glows
+//   4. grade                          → canvas, alpha 1
+//
+// The pieces:
+//   ./guardian/kit.js          shared GLSL (pillow kit, primitives, eye, throat, light)
+//   ./guardian/world-*.js      one file per kind of world: GLSL chunk + genome + events + framing
+//   ./guardian/director.js     the journey: life phases, the dive camera, palettes (pure)
+//   ./guardian/brain.js        ears: kick edges, envelopes, spectrum (pure)
+//   ./guardian/engine.js       shader builds that do not stall the page; render targets
+//   ./guardian/post.js         trails, bloom, grade
+//
+// Shaders build without holding the main thread (see ./guardian/engine.js),
+// so create() returns at once and the music's scheduler is never held up.
+// Until the worlds are ready a small sigil is on screen — an eye opening in
+// the void — and the first world arrives the way every world does: through
+// the portal. The sigil waits until every world is built and has had its
+// first draw, so nothing is left to hitch once the journey is under way.
+
+import { scaleAudio } from '../field.js';
+import { makeFullscreenTri } from '../webgl.js';
+import { HEAD, KIT, MAIN, WORLD_VERT, DISC_VERTS } from './guardian/kit.js';
+import { makeBuilder, makeTargets, makeImages } from './guardian/engine.js';
+import { makePost } from './guardian/post.js';
+import { makeDirector, PALETTE_IDS } from './guardian/director.js';
+import { makeBrain } from './guardian/brain.js';
+import { clamp, ease, makeGovernor } from './guardian/util.js';
+import { WORLDS as TYPES } from './guardian/worlds.js';
+// The Mahākāla mask art (see src/assets/qualia/mahakala/README.md), shared with the mahakala quale.
+import mahakalaColorUrl  from '../../../assets/qualia/mahakala/home-color.webp?url';
+import mahakalaReliefUrl from '../../../assets/qualia/mahakala/home-relief.png?url';
+
+// Images a world may ask for by name (worlds stay free of asset imports, so they load anywhere).
+const ASSETS = {
+  'mahakala-color': mahakalaColorUrl,
+  'mahakala-relief': mahakalaReliefUrl,
+};
+
+const MODES = ['journey', ...Object.keys(TYPES).filter((id) => id !== 'sigil')];
+
+// Where the journey stands. Module-level so that coming back to this quale
+// carries on to the next world instead of starting over.
+const memory = { seed: 1, index: 0, seedParam: -1 };
+
+// Internal resolution: the longest side the worlds are rendered at.
+const DETAIL = { auto: 1920, full: 1920, balanced: 1440, light: 1024 };
+
+/** A journey seed for "tonight": the same worlds all night (it turns over at noon, not at midnight), new ones tomorrow. */
+function tonightSeed() {
+  const d = new Date(Date.now() - 12 * 3600e3);
+  return 1 + ((d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate()) % 9973);
+}
+
+/** @type {import('../types.js').QFXModule} */
+export default {
+  id: 'guardian',
+  name: 'Guardian',
+  contextType: 'webgl2',
+  maxDpr: 1.0,
+
+  params: [
+    // what kind of world to travel through: any change arrives by a dive
+    { id: 'mode',     label: 'world',    type: 'select', options: MODES, default: 'journey' },
+    { id: 'palette',  label: 'colour',   type: 'select', options: ['drift', ...PALETTE_IDS], default: 'drift' },
+    { id: 'backdrop', label: 'backdrop', type: 'select', options: ['void', 'sky'], default: 'void' },
+    // a momentary key: on = dive now (it puts itself back)
+    { id: 'dive',     label: 'dive now', type: 'toggle', default: false },
+    { id: 'auto',     label: 'auto dive', type: 'toggle', default: true },
+    { id: 'pace',     label: 'pace',     type: 'range', min: 0.2, max: 4, step: 0.05, default: 1.0,
+      modulators: [
+        { source: 'audio.total', mode: 'mul', amount: 0.60 },
+        { source: 'pose.motion', mode: 'mul', amount: 0.50 },
+      ] },
+    { id: 'wrath',    label: 'wrath',    type: 'range', min: 0, max: 2, step: 0.02, default: 1.0,
+      modulators: [
+        { source: 'audio.rms',    mode: 'mul', amount: 0.50 },
+        { source: 'crowd.energy', mode: 'add', amount: 0.40 },
+      ] },
+    { id: 'glow',     label: 'glow',     type: 'range', min: 0, max: 2, step: 0.02, default: 1.0,
+      modulators: [{ source: 'audio.beatPulse', mode: 'add', amount: 0.25 }] },
+    { id: 'trails',   label: 'trails',   type: 'range', min: 0, max: 1, step: 0.01, default: 0.30 },
+    { id: 'seed',     label: 'journey (0 = tonight\'s)', type: 'range', min: 0, max: 999, step: 1, default: 0 },
+    // auto: full detail, giving up resolution only if the GPU cannot hold the frame rate
+    { id: 'detail',   label: 'detail',   type: 'select', options: ['auto', 'full', 'balanced', 'light'], default: 'auto' },
+    { id: 'reactivity',     label: 'reactivity', type: 'range', min: 0, max: 2, step: 0.05, default: 1.0 },
+    { id: 'poseReactivity', label: 'pose react', type: 'range', min: 0, max: 2, step: 0.05, default: 1.0 },
+  ],
+
+  // The phase key walks the kinds of world and their colours; each step that
+  // changes the kind of world is answered with a dive, never a cut.
+  autoPhase: {
+    steps: [
+      { mode: 'journey', palette: 'drift' },
+      { mode: 'deity',   palette: 'candy' },
+      { mode: 'deity',   palette: 'voidstar' },
+      { mode: 'deity',   palette: 'ember' },
+      { mode: 'deity',   palette: 'acid' },
+      { mode: 'deity',   palette: 'dusk' },
+      { mode: 'deity',   palette: 'mahakala' },
+    ],
+  },
+
+  presets: {
+    default: { mode: 'journey', palette: 'drift', backdrop: 'void', dive: false, auto: true, pace: 1.0, wrath: 1.0, glow: 1.0, trails: 0.30, seed: 0, detail: 'auto', reactivity: 1.0, poseReactivity: 1.0 },
+    // the look of the reel that started this: bright sky, rainbow candy
+    daylight: { mode: 'journey', palette: 'candy', backdrop: 'sky', glow: 0.6, trails: 0.0 },
+    still:    { auto: false, pace: 0.5, wrath: 0.5, glow: 0.8, trails: 0.15 },
+    rush:     { auto: true, pace: 2.2, wrath: 1.5, glow: 1.4, trails: 0.55 },
+  },
+
+  create(canvas, { gl }) {
+    let disposed = false;
+    let W = canvas.width || 1, H = canvas.height || 1;     // canvas, device px
+    let rw = 0, rh = 0;                                    // internal resolution
+    let detail = 'auto';
+
+    // The browser's own frame rate, watched on the side: it is what tells a
+    // struggling GPU from a frame cap (see makeGovernor).
+    const governor = makeGovernor();
+    let govScale = 1, govClock = 0, rafId = 0, rafLast = 0;
+    const onFrame = (now) => {
+      if (disposed) return;
+      if (rafLast && !document.hidden) governor.frame(now - rafLast);
+      rafLast = now;
+      rafId = requestAnimationFrame(onFrame);
+    };
+    rafId = requestAnimationFrame(onFrame);
+
+    const builder = makeBuilder(gl);
+    const targets = makeTargets(gl);
+    const images = makeImages(gl);
+    const post = makePost(gl, builder, targets);
+    const vao = makeFullscreenTri(gl);
+
+    // Build order = what the screen needs first. Each world's program and
+    // images are looked up once, here: the frame only ever follows these.
+    const worldIds = Object.keys(TYPES);
+    const parts = {};                                      // by world id: { entry, tex: [{ uniform, image }] }
+    const program = (id) => builder.add('w:' + id, WORLD_VERT, HEAD + (TYPES[id].bare ? '' : KIT) + TYPES[id].chunk + MAIN);
+    post.addPrograms('first');
+    parts.sigil = { entry: program('sigil'), tex: [] };
+    let small = false;
+    for (const id of worldIds) {
+      if (id !== 'sigil') parts[id] = { entry: program(id), tex: [] };
+      if (!small) { small = true; post.addPrograms('rest'); }      // (behind the first big one, so it starts at once)
+      // a world may bring images: [{ uniform, asset, mips?, wrap? }]
+      for (const x of TYPES[id].textures || []) parts[id].tex.push({ uniform: x.uniform, image: images.load(id + ':' + x.uniform, ASSETS[x.asset], x) });
+    }
+    const imagesIn = (part) => {
+      for (let i = 0; i < part.tex.length; i++) if (part.tex[i].image.state !== 'ready') return false;
+      return true;
+    };
+    // A world can be drawn once its shader is built and has had its first
+    // draw, and its images are in; it is out of the journey for good if its
+    // shader or an image failed.
+    const drawable = (type) => { const part = parts[type]; return part.entry.state === 'ready' && part.entry.warm === 2 && imagesIn(part); };
+    const usable = (type) => {
+      const part = parts[type];
+      if (part.entry.state === 'failed') return false;
+      for (let i = 0; i < part.tex.length; i++) if (part.tex[i].image.state === 'failed') return false;
+      return true;
+    };
+    // The opening waits for the worlds: all of them, unless one is taking far
+    // longer than the rest (it then joins the journey when it is done).
+    let booted = false, bootWait = 0;
+    const ready = (type) => drawable(type) && (booted || S.cur.type !== 'sigil');
+
+    const scene = targets.make({ depth: true });
+
+    const brain = makeBrain();
+    const director = makeDirector(TYPES, memory);
+    const S = director.S;
+
+    // Everything render() needs, stashed by update(); nothing is allocated per frame.
+    const inp = {
+      aspect: 1, height: 1, pace: 1, auto: true, mode: 'journey', palette: 'drift',
+      o: brain.o, gazeX: 0, gazeY: 0, wrath: 1, ready, usable,
+    };
+    const audio4 = new Float32Array(4);
+    const spec = new Float32Array(brain.o.spec.length);    // the spectrum as the shaders get it: with a little mass
+    const fx4 = new Float32Array(4);
+    let voidAmt = 1, flow = 0, clock = 0, reseed = false;
+    let diveSeen = null, diveRelease = 0, presence = 0, lookX = 0, lookY = 0;
+    let frames = 0;
+    // The sliders as the picture follows them: eased, so neither a modulator's edge
+    // (a kick on `glow`) nor a jump from code or a controller ever lands as a step.
+    let paceS = -1, wrathS = 1, glowS = 1, trailS = 0;
+
+    function sizeTargets() {
+      const cap = DETAIL[detail] || DETAIL.full;
+      const k = Math.min(1, cap / Math.max(W, H)) * (detail === 'auto' ? govScale : 1);
+      const w = Math.max(2, Math.round(W * k)), h = Math.max(2, Math.round(H * k));
+      if (w === rw && h === rh && scene.ok) return;
+      rw = w; rh = h;
+      targets.size(scene, rw, rh);
+      post.resize(rw, rh);
+    }
+
+    // A world's images, on units 2 and up.
+    function bindImages(part) {
+      const tex = part.tex;
+      if (!tex.length) return;
+      for (let i = 0; i < tex.length; i++) {
+        gl.activeTexture(gl.TEXTURE2 + i);
+        gl.bindTexture(gl.TEXTURE_2D, tex[i].image.tex);
+        gl.uniform1i(part.entry.U(tex[i].uniform), 2 + i);
+      }
+      gl.activeTexture(gl.TEXTURE0);
+    }
+
+    function drawWorld(part, role, world, E, cam, disc) {
+      const entry = part.entry, U = entry.U;
+      gl.useProgram(entry.prog);
+      gl.uniform2f(U('uRes'), rw, rh);
+      gl.uniform1f(U('uTime'), S.t - world.t0);
+      gl.uniform3fv(U('uCam'), cam);
+      gl.uniform1f(U('uRole'), role);
+      gl.uniform4fv(U('uWin'), S.win);
+      gl.uniform1f(U('uRing'), role ? 1 : S.ring);
+      gl.uniform1f(U('uDisc'), disc);
+      gl.uniform1fv(U('uE[0]'), E);
+      gl.uniform1fv(U('uG[0]'), world.G);
+      gl.uniform3fv(U('uPal[0]'), world.pal);
+      gl.uniform1f(U('uFlow'), flow);
+      gl.uniform1fv(U('uSpec[0]'), spec);
+      gl.uniform4fv(U('uAudio'), audio4);
+      gl.uniform1f(U('uVoid'), voidAmt);
+      gl.uniform4fv(U('uFx'), fx4);
+      gl.uniform4fv(U('uKick'), brain.o.kicks);
+      gl.uniform4f(U('uGeom'), S.win[0], S.win[1], role ? S.win[2] : 0, rw / rh);
+      bindImages(part);
+      gl.drawArrays(gl.TRIANGLES, 0, role ? DISC_VERTS : 3);
+    }
+
+    // A program's first draw can cost a moment of its own (several backends
+    // finish their work only then, for the exact state it is drawn in). Spend
+    // it early, on a single pixel, in the state every world draw uses; the
+    // builder reports when it is over. One program at a time.
+    let warmPart = null, allWarm = false;
+    const warmDraw = (e) => {
+      gl.viewport(0, 0, 1, 1);
+      gl.useProgram(e.prog);
+      bindImages(warmPart);
+      gl.uniform4f(e.U('uGeom'), 0, 0, 1, 1);
+      gl.drawArrays(gl.TRIANGLES, 0, DISC_VERTS);
+      gl.viewport(0, 0, rw, rh);
+    };
+    /** Call inside the scene pass (target bound, the worlds' draw state set). True if it drew. */
+    function warmOne() {
+      if (allWarm) return false;
+      let left = false;
+      for (let i = -1; i < worldIds.length; i++) {
+        // the world we are about to dive into first
+        const part = parts[i < 0 ? S.nxt.type : worldIds[i]];
+        if (part.entry.warm === 2 || !usable(i < 0 ? S.nxt.type : worldIds[i])) continue;       // done, or never to be drawn
+        left = true;
+        warmPart = part;
+        if (imagesIn(part) && builder.warm(part.entry, warmDraw)) return true;
+      }
+      allWarm = !left;
+      return false;
+    }
+
+    function toVoid() {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, W, H);
+      gl.clearColor(0.004, 0.004, 0.016, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+
+    function tidy() {
+      gl.disable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ZERO);
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.depthFunc(gl.LESS);
+      gl.bindVertexArray(null);
+      for (let i = 3; i > 0; i--) {
+        gl.activeTexture(gl.TEXTURE0 + i);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.useProgram(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, W, H);
+    }
+
+    return {
+      /** True while shaders are still building (for tooling; the quale itself never waits). */
+      get busy() {
+        if (builder.busy() || images.busy()) return true;
+        for (const id of worldIds) if (usable(id) && !drawable(id)) return true;
+        return false;
+      },
+      debug() {
+        const b = {};
+        for (const k of [...post.keys, ...worldIds.map((id) => 'w:' + id)]) {
+          const e = builder.get(k);
+          if (e) b[k] = e.state === 'ready' ? Math.round(e.ms) + (e.warm === 2 ? '+' + Math.round(e.warmMs) : '') : e.state;
+        }
+        return { buildMs: b, parallel: builder.parallel, hdr: targets.isHdr(), res: [rw, rh], world: S.cur.type, next: S.nxt.type, index: memory.index, u: +S.u.toFixed(3), w: +S.w.toFixed(3), x: [+(S.win[2] * rh * 0.5).toFixed(1), brain.o.kick ? 1 : 0, +brain.o.kickEnv.toFixed(2), +brain.o.on.toFixed(2), S.drawInner ? 1 : 0] };
+      },
+
+      resize(w, h /*, dpr */) {
+        W = Math.max(1, w | 0); H = Math.max(1, h | 0);
+        if (disposed || gl.isContextLost()) return;
+        sizeTargets();
+      },
+
+      update(field) {
+        const p = field.params;
+        const dt = clamp(field.dt, 1 / 240, 0.1);
+        clock += dt;
+        const audio = scaleAudio(field.audio, p.reactivity);
+        const o = brain.step(audio, dt, clock);
+
+        // the journey's seed: a fixed number, or tonight's
+        const seedParam = Math.round(clamp(+p.seed || 0, 0, 999));
+        if (seedParam !== memory.seedParam) {
+          memory.seedParam = seedParam;
+          memory.seed = seedParam || tonightSeed();
+          reseed = true;       // another journey starts at its beginning: the worlds ahead are dealt again (never the one on screen)
+        }
+
+        // "dive now" is a momentary key: switching it on dives, and it is put back
+        // a moment later so it can be pressed again (from the panel, from code, or
+        // by a pattern). A stored "on" is not a press.
+        const diveOn = !!p.dive;
+        if (diveSeen === null) { diveSeen = diveOn; if (diveOn) diveRelease = 0.25; }
+        else if (diveOn !== diveSeen) {
+          diveSeen = diveOn;
+          if (diveOn) { director.dive(); diveRelease = 0.25; }
+        }
+        if (diveRelease > 0 && (diveRelease -= dt) <= 0) {
+          try { globalThis.qualia?.setParam?.('guardian', 'dive', false); } catch { /* no panel to put back */ }
+        }
+
+        // the gaze: a slow wander, and the performer when the camera sees one
+        const ch = field.channels;
+        const pg = p.poseReactivity == null ? 1 : p.poseReactivity;
+        const person = field.pose && field.pose.people && field.pose.people[0];
+        presence += ((person && person.confidence > 0.25 ? 1 : 0) - presence) * ease(dt, 1.5);
+        const px = ch ? (ch['pose.rel.head.x'] || 0) * pg : 0;
+        const py = ch ? (ch['pose.rel.head.y'] || 0) * pg : 0;
+        const wander = 1 - 0.7 * presence;
+        const gx = clamp((0.7 * Math.sin(S.t * 0.47) + 0.3 * Math.sin(S.t * 1.3)) * wander + px * 1.6 * presence, -1, 1);
+        const gy = clamp(0.6 * Math.sin(S.t * 0.39 + 1.0) * wander - py * 1.2 * presence, -1, 1);
+        const kg = ease(dt, 5);
+        lookX += (gx - lookX) * kg;
+        lookY += (gy - lookY) * kg;
+
+        govClock += dt;
+        if (govClock >= 0.5) {
+          const sc = governor.step(govClock);
+          govClock = 0;
+          if (sc !== govScale) {
+            // never in the middle of a dive: the change waits for it to land
+            if (S.diving) governor.settle();
+            else { govScale = sc; if (detail === 'auto' && !gl.isContextLost()) sizeTargets(); }
+          }
+        }
+        if (detail !== p.detail && DETAIL[p.detail]) { detail = p.detail; if (!gl.isContextLost()) sizeTargets(); }
+        inp.aspect = (rw || W) / (rh || H);
+        inp.height = rh || H;
+        if (paceS < 0) { paceS = p.pace; wrathS = p.wrath; glowS = p.glow; trailS = p.trails; }
+        const ks = ease(dt, 12);
+        paceS += (p.pace - paceS) * ks;
+        wrathS += (p.wrath - wrathS) * ks;
+        glowS += (p.glow - glowS) * ks;
+        trailS += (p.trails - trailS) * ease(dt, 3);
+        inp.pace = paceS;
+        inp.auto = !!p.auto;
+        inp.mode = p.mode;
+        inp.palette = p.palette;
+        inp.gazeX = lookX; inp.gazeY = lookY;
+        inp.wrath = clamp(wrathS, 0, 2);
+        if (reseed) { reseed = false; director.redeal(); }
+        if (!booted) {
+          let pending = false, some = false;
+          for (const id of worldIds) {
+            if (id === 'sigil' || !usable(id)) continue;
+            if (drawable(id)) some = true; else pending = true;
+          }
+          if (some && pending) bootWait += dt;
+          // (without off-thread compiles a build freezes the picture: never let one fall inside the journey)
+          booted = !pending || (builder.parallel && bootWait > 4);
+        }
+        director.step(dt, inp);
+
+        voidAmt += ((p.backdrop === 'sky' ? 0 : 1) - voidAmt) * ease(dt, 1.4);
+        flow = (flow + dt * (0.05 + 0.25 * o.mids)) % 8;        // (the palette has eight colours: a whole turn is no change)
+        audio4[0] = S.bass; audio4[1] = S.mids; audio4[2] = S.highs; audio4[3] = S.kick;
+        const ku = ease(dt, 28), kd = ease(dt, 40);
+        for (let i = 0; i < spec.length; i++) { const v = o.spec[i]; spec[i] += (v - spec[i]) * (v > spec[i] ? ku : kd); }
+
+        const c = post.controls;
+        c.dt = dt;
+        c.time = S.t;
+        c.trails = clamp(trailS, 0, 1);
+        c.glow = clamp(glowS, 0, 2.5);
+        c.kick = S.kick;
+        c.lift = 0.05 * Math.min(1, c.glow);
+        c.reOut.set(S.reOut);
+        c.reIn.set(S.reIn);
+        c.win[0] = S.win[0]; c.win[1] = S.win[1]; c.win[2] = S.drawInner ? S.win[2] : 0;
+      },
+
+      render() {
+        if (disposed || gl.isContextLost() || !W || !H) return;
+        // Where a build holds the driver up, frames drawn now would only queue
+        // behind it: leave the last one standing.
+        if (frames > 0 && builder.stalling()) { builder.pump(); return; }
+
+        // The context is shared with whichever webgl2 fx ran before: set what we depend on.
+        gl.disable(gl.SCISSOR_TEST);
+        gl.disable(gl.CULL_FACE);
+        gl.disable(gl.STENCIL_TEST);
+        gl.disable(gl.BLEND);
+        gl.disable(gl.DEPTH_TEST);
+        gl.colorMask(true, true, true, true);
+        gl.blendEquation(gl.FUNC_ADD);
+        gl.depthMask(true);
+        gl.depthFunc(gl.LESS);
+        gl.bindVertexArray(vao);
+        gl.activeTexture(gl.TEXTURE0);
+
+        // (a world whose shader failed is not waited for: the frame goes on without it,
+        // so the others still get their first draws and the journey can leave it)
+        const outer = parts[S.cur.type], gone = outer.entry.state === 'failed';
+        if (!post.ready() || !(gone || outer.entry.state === 'ready') || !scene.ok) toVoid();
+        else {
+          // ── the worlds ──
+          // Both are drawn in one and the same state (depth-tested and
+          // depth-written), so each program is only ever one pipeline.
+          gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
+          gl.viewport(0, 0, rw, rh);
+          gl.clearColor(0, 0, 0, 1);
+          gl.clearDepth(1);
+          gl.enable(gl.DEPTH_TEST);
+          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          if (warmOne()) gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          // the next world first, as a disc nearer than the frame: the depth test
+          // then spares the outer world every pixel the window covers
+          if (S.drawInner && ready(S.nxt.type)) drawWorld(parts[S.nxt.type], 1, S.nxt, S.R, S.camIn, S.discIn);
+          if (!gone) drawWorld(outer, 0, S.cur, S.E, S.camOut, S.discOut);
+          gl.disable(gl.DEPTH_TEST);
+
+          // ── trails, bloom, grade → canvas ──
+          post.render(scene, W, H);
+        }
+        tidy();
+        // One piece of background work a frame, after the frame's own draws (the
+        // first frame goes out before any build is submitted): a shader's
+        // status, or one image upload.
+        if (frames++ > 0 && !builder.pump()) images.pump();
+      },
+
+      dispose() {
+        disposed = true;
+        cancelAnimationFrame(rafId);
+        if (gl.isContextLost()) return;
+        tidy();
+        post.dispose();
+        builder.dispose();
+        images.dispose();
+        targets.free(scene);
+        gl.deleteVertexArray(vao);
+      },
+    };
+  },
+};

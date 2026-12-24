@@ -1,0 +1,290 @@
+// Guardian — GL plumbing: programs that build without stalling the page, the
+// render targets the frame is assembled in, and images that load on the side.
+//
+// Why a builder of its own: the world shaders are large, and asking a program
+// for its link status before the driver is done blocks the main thread — the
+// same thread that schedules the music. So a program is submitted and left
+// alone until the driver says it is finished:
+//   · with KHR_parallel_shader_compile the driver compiles off-thread and
+//     answers "done yet?" without waiting; several programs build at once.
+//   · without it (Firefox), a fence placed right behind the link tells when
+//     the driver has got past it; programs then build one at a time.
+// And "linked" is still not "can be drawn without a hitch": several backends
+// finish their work only at a program's first draw. warm() spends that on a
+// single pixel and reports back, again through a fence, when it is over.
+
+import { makeUniformGetter } from '../../webgl.js';
+
+export function makeBuilder(gl) {
+  // (asked for before the first shader is submitted: it is also what switches the off-thread compile on)
+  const ext = gl.getExtension('KHR_parallel_shader_compile');
+  const DONE = ext ? ext.COMPLETION_STATUS_KHR : 0;
+  const LIMIT = ext ? 4 : 1;
+  const all = new Map();
+  const queue = [];
+  const active = [];
+  const verts = new Map();       // vertex shaders are shared: source → shader
+  let warming = null;
+
+  function add(key, vertSrc, fragSrc) {
+    const e = { key, vertSrc, fragSrc, state: 'queued', prog: null, fs: null, fence: null, U: null, t0: 0, ms: 0, warm: 0, warmMs: 0 };
+    all.set(key, e);
+    queue.push(e);
+    return e;
+  }
+
+  function start(e) {
+    let vs = verts.get(e.vertSrc);
+    if (!vs) {
+      vs = gl.createShader(gl.VERTEX_SHADER);
+      gl.shaderSource(vs, e.vertSrc);
+      gl.compileShader(vs);
+      verts.set(e.vertSrc, vs);
+    }
+    e.fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(e.fs, e.fragSrc);
+    gl.compileShader(e.fs);
+    e.prog = gl.createProgram();
+    gl.attachShader(e.prog, vs);
+    gl.attachShader(e.prog, e.fs);
+    gl.linkProgram(e.prog);
+    // No status query here: asking is what blocks.
+    e.fence = ext ? null : gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();                  // or the link may sit in the page's command buffer until the frame ends
+    e.state = 'building';
+    e.t0 = performance.now();
+  }
+
+  const passed = (fence, t0) => !fence || gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED || performance.now() - t0 > 20000;
+
+  function settle(e) {
+    const ok = gl.getProgramParameter(e.prog, gl.LINK_STATUS);
+    if (!ok && gl.isContextLost()) return false;         // a lost context answers nothing; that is not a failed shader
+    if (e.fence) { gl.deleteSync(e.fence); e.fence = null; }
+    if (ok) {
+      e.U = makeUniformGetter(gl, e.prog);
+      e.state = 'ready';
+    } else {
+      const log = (gl.getShaderInfoLog(e.fs) || '') + (gl.getProgramInfoLog(e.prog) || '');
+      console.warn(`[guardian] the "${e.key}" shader did not build; carrying on without it.\n${log.slice(0, 1200)}`);
+      gl.deleteProgram(e.prog);
+      e.prog = null;
+      e.state = 'failed';
+    }
+    if (e.prog) gl.detachShader(e.prog, e.fs);
+    gl.deleteShader(e.fs);
+    e.fs = null;
+    e.ms = performance.now() - e.t0;
+    return true;
+  }
+
+  /** Advance the queue; call once a frame. True while anything is still building. */
+  function pump() {
+    let settled = false;
+    for (let i = active.length - 1; i >= 0; i--) {
+      const e = active[i];
+      if (ext ? !gl.getProgramParameter(e.prog, DONE) : !passed(e.fence, e.t0)) continue;
+      if (settle(e)) { active.splice(i, 1); settled = true; }
+    }
+    // (where a build holds the driver up, leave a frame's room between two of them, so the picture can move)
+    while ((ext || !settled) && active.length < LIMIT && queue.length) {
+      const e = queue.shift();
+      start(e);
+      active.push(e);
+    }
+    if (warming && passed(warming.fence, warming.t0)) {
+      if (warming.fence) gl.deleteSync(warming.fence);
+      warming.fence = null;
+      warming.warm = 2;
+      warming.warmMs = performance.now() - warming.t0;
+      warming = null;
+    }
+    return active.length > 0;
+  }
+
+  /**
+   * A built program's first draw, spent early. Call with the program's real
+   * draw state set and its textures bound, in the target it will be used with;
+   * `draw` issues the (one-pixel) draw. False if another warm-up is under way.
+   */
+  function warm(e, draw) {
+    if (warming || !e || e.state !== 'ready' || e.warm) return false;
+    e.warm = 1;
+    e.t0 = performance.now();
+    draw(e);
+    e.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    warming = e;
+    return true;
+  }
+
+  function dispose() {
+    for (const e of all.values()) {
+      if (e.fence) gl.deleteSync(e.fence);
+      if (e.fs) gl.deleteShader(e.fs);
+      if (e.prog) gl.deleteProgram(e.prog);
+      e.fence = e.fs = e.prog = null;
+      e.state = 'failed';
+    }
+    for (const vs of verts.values()) gl.deleteShader(vs);
+    verts.clear();
+    all.clear();
+    queue.length = 0;
+    active.length = 0;
+    warming = null;
+  }
+
+  return {
+    add, pump, warm, dispose,
+    get: (key) => all.get(key) || null,
+    /** Linked (it may still hitch on its first draw). */
+    ready: (key) => { const e = all.get(key); return !!e && e.state === 'ready'; },
+    /** Linked and past its first draw. */
+    warmed: (key) => { const e = all.get(key); return !!e && e.state === 'ready' && e.warm === 2; },
+    failed: (key) => { const e = all.get(key); return !e || e.state === 'failed'; },
+    /** Anything still to build or warm? */
+    busy: () => active.length > 0 || queue.length > 0 || !!warming,
+    /** True while a build holds the driver up (no off-thread compile): frames drawn now only queue behind it. */
+    stalling: () => !ext && active.length > 0,
+    parallel: !!ext,
+  };
+}
+
+/**
+ * Render targets. Half-float where the context can render to it (so glints
+ * and portal light can exceed 1 and bloom), 8-bit otherwise.
+ */
+export function makeTargets(gl) {
+  let hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+
+  function alloc(t, w, h) {
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    if (hdr) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, t.wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, t.wrap);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+    if (t.rbo) {
+      gl.bindRenderbuffer(gl.RENDERBUFFER, t.rbo);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.rbo);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    }
+    return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  }
+
+  /** (Re)size a target in place; clears it. */
+  function size(t, w, h) {
+    w = Math.max(1, w | 0); h = Math.max(1, h | 0);
+    if (t.w === w && t.h === h && t.ok && t.hdr === hdr) return t;
+    let ok = alloc(t, w, h);
+    if (!ok && hdr && !gl.isContextLost()) { hdr = false; ok = alloc(t, w, h); }       // a context that refuses float targets after all
+    t.w = w; t.h = h; t.ok = ok; t.hdr = hdr;
+    if (ok) {
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return t;
+  }
+
+  function make({ depth = false, wrap = gl.CLAMP_TO_EDGE } = {}) {
+    return { tex: gl.createTexture(), fbo: gl.createFramebuffer(), rbo: depth ? gl.createRenderbuffer() : null, wrap, w: 0, h: 0, ok: false, hdr: false };
+  }
+
+  function free(t) {
+    if (!t) return;
+    gl.deleteFramebuffer(t.fbo);
+    gl.deleteTexture(t.tex);
+    if (t.rbo) gl.deleteRenderbuffer(t.rbo);
+    t.ok = false; t.w = t.h = 0;
+  }
+
+  return { make, size, free, isHdr: () => hdr };
+}
+
+/**
+ * Images a world needs as textures (the Mahākāla mask, say). Nothing here
+ * waits: load() returns at once, the decode happens off the main thread, and
+ * pump() uploads at most one finished image per frame.
+ */
+export function makeImages(gl) {
+  const all = new Map();
+  let gone = false;
+
+  /**
+   * opts: { mips = true, wrap = CLAMP_TO_EDGE }. Returns the image's record
+   * ({ state: 'loading' | 'decoded' | 'ready' | 'failed', tex, w, h }), which is filled in as it arrives.
+   */
+  function load(key, url, opts = {}) {
+    if (all.has(key)) return all.get(key);
+    const it = { key, state: 'loading', tex: null, bitmap: null, w: 0, h: 0, mips: opts.mips !== false, wrap: opts.wrap || gl.CLAMP_TO_EDGE };
+    all.set(key, it);
+    fetch(url)
+      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+      // straight alpha, untouched colour: the art carries data in its channels
+      .then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
+      .then((bm) => {
+        if (gone) { bm.close(); return; }
+        it.bitmap = bm;
+        it.state = 'decoded';
+      })
+      .catch((err) => {
+        it.state = 'failed';
+        if (!gone) console.warn(`[guardian] the image "${key}" did not load; carrying on without it.`, err);
+      });
+    return it;
+  }
+
+  /** Upload one decoded image, if there is one; call once a frame. Leaves TEXTURE_2D unbound. */
+  function pump() {
+    for (const it of all.values()) {
+      if (it.state !== 'decoded') continue;
+      const bm = it.bitmap;
+      it.tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, it.tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bm);
+      it.w = bm.width; it.h = bm.height;
+      if (it.mips) gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, it.mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, it.wrap);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, it.wrap);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);     // back as other fx expect it
+      bm.close();
+      it.bitmap = null;
+      it.state = 'ready';
+      return true;
+    }
+    return false;
+  }
+
+  function dispose() {
+    gone = true;
+    for (const it of all.values()) {
+      if (it.tex) gl.deleteTexture(it.tex);
+      if (it.bitmap) it.bitmap.close();
+      it.tex = it.bitmap = null;
+      it.state = 'failed';
+    }
+    all.clear();
+  }
+
+  return {
+    load, pump, dispose,
+    get: (key) => all.get(key) || null,
+    ready: (key) => { const it = all.get(key); return !!it && it.state === 'ready'; },
+    failed: (key) => { const it = all.get(key); return !it || it.state === 'failed'; },
+    busy: () => { for (const it of all.values()) if (it.state === 'loading' || it.state === 'decoded') return true; return false; },
+  };
+}

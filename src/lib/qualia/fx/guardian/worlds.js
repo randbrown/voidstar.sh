@@ -1,0 +1,36 @@
+// Guardian — every kind of world the journey can pass through, by id.
+//
+// A world is a plain descriptor (no GL, no DOM, no asset imports, so the whole
+// set can be checked in node):
+//
+//   id        its key here, and what `mode` selects
+//   chunk     GLSL defining `vec3 world(vec2 q)` (linear light; may exceed 1)
+//   bare      true: the chunk does without the pillow kit (HEAD + chunk + MAIN)
+//   diveAt    phase of its life (0..1) at which the dive into its portal begins
+//   lifeSec   seconds from waking to the dive at pace 1 (default 22)
+//   diveSec   seconds the dive takes at pace 1 (default 5)
+//   weight    how often the journey picks it (default 1)
+//   single    true: it has one face only, so it never follows itself
+//   textures  [{ uniform, asset }] images it samples; the quale supplies the urls
+//   kinds     how many set-pieces it knows (default 3); the journey deals them in turn
+//   genome(seed, g, kind)   fill g (Float32Array(NP)) with its traits → uG[]. g[0] is the
+//                           palette shift (a real number: candy() cross-fades between
+//                           shifts); g[21..23] are for the kit's rnd(), if the world uses it
+//   morph(seed, kind, mu, g, mem)   optional: a world whose face keeps changing. Fill g with
+//                           its traits after morphing mu genomes on from the one it woke with
+//                           (mu >= 0, real; continuous to the eye in mu; mu = 0 is how it
+//                           wakes). mem is a plain object that stays with the world, for
+//                           whatever the function wants to keep between calls.
+//   morphRate genomes per second of the animation clock (default 0.1)
+//   events(c, e)            fill e (Float32Array(NP)) with this frame's envelopes → uE[];
+//                           e[14], e[15] must be the portal's position in the world
+//   frame(aspect, e, cam)   the camera that frames it: cam = [cx, cy, scale]
+//
+// The sigil is the odd one out: it is only ever the first world, on screen
+// while the others' shaders build.
+
+import sigil from './world-sigil.js';
+import deity from './world-deity.js';
+import kirtimukha from './world-kirtimukha.js';
+
+export const WORLDS = { sigil, deity, kirtimukha };
