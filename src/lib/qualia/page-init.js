@@ -10035,6 +10035,8 @@ export function initQualiaPage() {
       getCamDualState: () => dualCam.getState(),
       setCamDualPip: (c) => dualCam.setPipCorner(String(c)),
       setCamDualRotate: (cam, deg) => dualCam.setRotation((+cam === 2) ? 1 : 0, +deg),
+      setCamDualSwap: (on) => dualCam.setSwap(!!on),
+      setCamDualPose: (on) => dualCam.setPose2(!!on),
       getActiveCam: () => {
         const id = pose.getActiveDeviceId?.() || null;
         return id ? { id, label: pose.getActiveLabel?.() || '' } : null;
