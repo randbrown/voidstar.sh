@@ -313,6 +313,8 @@ const wheel = (a, b) => { const d = Math.abs(a - b) % 8; return Math.min(d, 8 - 
   says(/uniform1f\(U\('uFlow'\), \(now\.flow \+ world\.chase\) % 8\);/, '…and a palette stepped on by its own kicks');
   says(/c\.glow = Math\.min\(now\.glow \* \(1 \+ \(S\.bloom - 1\) \* now\.dark\), 2\.5\);/, 'a look’s wish for more bloom or less counts as far as the void is dark, and never past what is still a picture');
   says(/c\.echo = Math\.max\(now\.echo, S\.echo \* now\.dark\);/, '…and so does its wish for echoes, which never takes away the performer’s own');
+  says(/\{ id: 'dive',[^\n]*\bmomentary: true\b/, '"dive now" is declared as a key: phones draw a button for it');
+  says(/setParam\?\.\('guardian', 'dive', false\)\) diveSeen = false;/, '…it is put back, and counts as off from that moment on');
   // a preset or a phase step only overwrites what it names: one that named no look would wear whatever the last one left
   const look = (row) => (/\blook:\s*'(\w+)'/.exec(row) || [])[1], known = (id) => id === 'drift' || Object.hasOwn(LOOKS, id);
   const presets = [.../\bpresets:\s*\{([\s\S]*?)\n {2}\},/.exec(src)[1].matchAll(/^ {4}(\w+):\s*(\{.*\})/gm)], steps = [.../\bsteps:\s*\[([\s\S]*?)\]/.exec(src)[1].matchAll(/\{.*\}/g)];

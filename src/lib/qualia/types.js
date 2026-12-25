@@ -107,6 +107,9 @@
  * @property {string} label
  * @property {'toggle'} type
  * @property {boolean} default
+ * @property {boolean} [momentary]  A key rather than a state: `true` does
+ *                              something once and the quale puts it back to
+ *                              `false`. Audience phones show it as a button.
  */
 /**
  * @typedef {Object} ParamSelect

@@ -98,7 +98,7 @@ export default {
     // what stands behind the figure: a lotus mandala in the world's colours, the bare void, or a day sky
     { id: 'backdrop', label: 'backdrop', type: 'select', options: BACKDROPS, default: 'mandala' },
     // a momentary key: on = dive now (it puts itself back)
-    { id: 'dive',     label: 'dive now', type: 'toggle', default: false },
+    { id: 'dive',     label: 'dive now', type: 'toggle', momentary: true, default: false },
     { id: 'auto',     label: 'auto dive', type: 'toggle', default: true },
     { id: 'pace',     label: 'pace',     type: 'range', min: 0.2, max: 4, step: 0.05, default: 1.0,
       modulators: [
@@ -433,7 +433,8 @@ export default {
           diveSeen = p.dive;
         }
         if (now.release > 0 && (now.release -= dt) <= 0) {
-          try { globalThis.qualia?.setParam?.('guardian', 'dive', false); } catch { /* no panel to put back */ }
+          // (seen as off from here on: a press before the next frame is a new one)
+          try { if (globalThis.qualia?.setParam?.('guardian', 'dive', false)) diveSeen = false; } catch { /* no panel to put back */ }
         }
 
         // the gaze: a slow wander, and the performer when the camera sees one

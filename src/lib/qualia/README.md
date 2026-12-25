@@ -166,6 +166,11 @@ five.
 { id: 'audioBindBass', label: 'bass→pulse', type: 'toggle',
   default: true }
 
+// … or, with `momentary`, a key: `true` does something once and the quale puts
+// it back to `false` itself (`qualia.setParam`). Audience phones show a button.
+{ id: 'dive', label: 'dive now', type: 'toggle',
+  momentary: true, default: false }
+
 // select — dropdown
 { id: 'palette', label: 'palette', type: 'select',
   options: ['violet', 'cyan', 'magenta', 'amber'], default: 'violet' }

@@ -129,6 +129,7 @@ export function createEntangle({ core, mesh, actions = {} }) {
   // Diffs the active fx's whitelisted base values against what we last sent and
   // broadcasts only the deltas. Cheap (a handful of numbers at VALUE_SYNC_MS).
   function pushValueSync() {
+    takeLateParams();
     if (!transport || !modes.param) return;
     const base = core.getBaseParams();
     let delta = null;
@@ -145,7 +146,7 @@ export function createEntangle({ core, mesh, actions = {} }) {
     let p = peers.get(peerId);
     if (!p) {
       if (peers.size >= MAX_PEERS) return null;
-      p = { id: peerId, name: '', feat: null, motion: 0, vote: null, lastSeen: 0, tParam: 0, tVote: 0, tPhase: 0, phaseAt: 0, skel: null, skelAt: 0 };
+      p = { id: peerId, name: '', feat: null, motion: 0, vote: null, lastSeen: 0, tParam: 0, late: new Map(), tVote: 0, tPhase: 0, phaseAt: 0, skel: null, skelAt: 0 };
       peers.set(peerId, p);
       fire('peers', peers.size);
     }
@@ -188,15 +189,35 @@ export function createEntangle({ core, mesh, actions = {} }) {
   function onParam(data, peerId) {
     if (!modes.param || !data) return;
     const p = touch(peerId);
-    if (!p) return;
-    const now = performance.now();
-    if (now - p.tParam < PARAM_MIN_MS) return;   // per-peer throttle
-    p.tParam = now;
     if (!whitelist.has(data.id)) return;          // not exposed → ignore
-    const spec = activeSpecs().find(s => s.id === data.id);
-    const v = clampToSpec(spec, data.value);      // clamp at ingress
+    // The next value-sync sends this param again whatever becomes of the change:
+    // the sender already shows their own value, and it may be clamped or refused
+    // below, or be put back by the quale before the sync.
+    delete lastSentValues[data.id];
+    if (!p) return;                               // no place left for this phone
+    const now = performance.now();
+    // Per-peer throttle. The newest value waits for the next value-sync: it is
+    // where a finger left the slider.
+    if (now - p.tParam < PARAM_MIN_MS) { p.late.set(data.id, data.value); return; }
+    p.tParam = now;
+    p.late.delete(data.id);
+    takeParam(data.id, data.value);
+  }
+  function takeParam(id, value) {
+    const spec = activeSpecs().find(s => s.id === id);
+    const v = clampToSpec(spec, value);           // clamp at ingress
     if (v === undefined) return;
-    core.setParam(activeFx(), data.id, v);
+    core.setParam(activeFx(), id, v);
+  }
+  function takeLateParams() {
+    for (const p of peers.values()) {
+      for (const [id, value] of p.late) {
+        p.late.delete(id);
+        if (!modes.param || !whitelist.has(id)) continue;
+        // (a malformed one must not cost the others this value-sync)
+        try { takeParam(id, value); } catch (e) { console.error(e); }
+      }
+    }
   }
 
   function onVote(data, peerId) {
