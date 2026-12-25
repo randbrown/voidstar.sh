@@ -625,7 +625,7 @@ vec3 world(vec2 q) {
       float cg = inlaid(tagBead(putOrn(length(v) - rg, rg, candy(i * 3.0 + 1.0, 0.0), 1.0), i + 90.0, rg), v, rg, mod(i, 2.0) < 0.5 ? 118.0 : 116.0);
       lamp(cg, candy(i * 3.0 + 1.0, 0.0), length(v) / rg, rg, 0.25 + 0.7 * X_BEAT);
       v = vec2(x - (floor(x / P) + 0.5) * P, abs(y) - 0.026);
-      inlaid(tagBead(putOrn(length(v) - 0.0145, 0.0145, candy(7.0, 0.0), 1.0), i + 97.0, 0.0145), v, 0.0145, 103.0);
+      inlaid(tagBead(putOrn(length(v) - 0.0145, 0.0145, candy(7.0, 0.0), 1.0), floor(x / P) + 97.0, 0.0145), v, 0.0145, 103.0);
       for (int k = 0; k < 2; k++) {
         float o = y - (k == 0 ? -0.080 : 0.078), w = k == 0 ? 0.0245 : 0.020;
         float cv = putLift(length(vec2(max(end, 0.0), o)) - w, w, 0.44, k == 0 ? GOLD : candy(1.0, 0.0), 0.9);

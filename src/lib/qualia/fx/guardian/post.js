@@ -264,8 +264,9 @@ void main() {
                                            : texelFetch(uScene, ivec2(vUv * vec2(textureSize(uScene, 0))), 0);
 
   // The mirrors. The wedge left untouched points up from where they meet;
-  // every other wedge shows that one, mirrored from its neighbour.
-  if (uFold.z > 0.0) {
+  // every other wedge shows that one, mirrored from its neighbour. (Here as below: where the figure covers all of the
+  // pixel, nothing behind it is looked for.)
+  if (uFold.z > 0.0 && s.a < 1.0) {
     vec2 w = p + off - uFold.xy;
     if (dot(w, w) > 1e-10) {
       float b = uFold.z;
@@ -289,7 +290,7 @@ void main() {
   vec3 col = s.rgb;
   float cov = clamp(s.a, 0.0, 1.0);
   float own = 1.0;                                    // how much of this pixel's light is the scene's own
-  if (uEcho.x > 0.0) {
+  if (uEcho.x > 0.0 && cov < 1.0) {
     // The last frame, one size larger, behind the figure: its silhouette again,
     // and (the last frame held its own echoes) again beyond that, without end.
     vec4 e = last(uCtr + v * uEcho.y);
@@ -297,7 +298,7 @@ void main() {
     col = mix(col, hueTurn(e.rgb, uEcho.zw) * ${ECHO_GAIN.toFixed(3)}, solid);
     cov += solid;
   }
-  if (uTrail.x > 0.0) {
+  if (uTrail.x > 0.0 && cov < 1.0) {
     // Trails: max(now, then, faded) — what stands still keeps its own
     // brightness at any frame rate; only what moves, or flows, leaves light
     // behind. Two taps: where the light was a frame ago, and half a frame ago

@@ -184,7 +184,6 @@ vec4  gWork;               // the place on it (xy, as its craft counts), how lon
 float gCell;               // how long a cord's cell is, in half widths (an iris: how far it glows; a skin: how much of it keeps its own paint)
 vec3  gRib;                // the ribs across it: where across one this is (0 … 1), how deep the groove between two is, and how long one is in the world (0: not said)
 float gDim;                // how dark its paint lies: the pillow's own shading, and every shadow that has fallen on it since
-float gVeil = 0.0;         // how far what a world paints behind its figure hides the mandala there (0: it lies on it as light … 1: whole)
 
 const float BACK = -0.75;  // how high whatever lies behind it all stands: the empty ground, and the mandala on it
 
@@ -1260,7 +1259,7 @@ void main() {
   // The mandala, under the figure: what the figure left here is put by, the mandala is laid in its place, and the
   // figure goes back over it as far as it covers the pixel. Whatever light is behind the figure falls on it, and is
   // seen by that.
-  float ground = uGround.x * (1.0 - gVeil);
+  float ground = uGround.x;
   if (ground > 0.0 && seen < 1.0) {
     vec3 col1 = gCol; vec4 tag1 = gTag;
     float h1 = gH, gl1 = gGl, edge1 = gEdge, metal1 = gMetal, c = seen;

@@ -366,6 +366,7 @@ export default {
     }
 
     function tidy() {
+      gl.enable(gl.DITHER);
       gl.disable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ZERO);
       gl.disable(gl.DEPTH_TEST);
@@ -540,6 +541,7 @@ export default {
         gl.disable(gl.SCISSOR_TEST);
         gl.disable(gl.CULL_FACE);
         gl.disable(gl.STENCIL_TEST);
+        gl.disable(gl.DITHER);                                       // (heights go into bytes: they are to be the ones written)
         gl.disable(gl.BLEND);
         gl.disable(gl.DEPTH_TEST);
         gl.colorMask(true, true, true, true);

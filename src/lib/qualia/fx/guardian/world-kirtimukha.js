@@ -90,7 +90,6 @@ ${SUN}
 // mane, mirrored (so whatever is drawn here is symmetric about the face's axis).
 vec3 kBackdrop(vec2 q, vec2 v, vec3 skyTop, vec3 skyLow) {
   float r = length(v);
-  float a = atan(v.x + 1e-7, v.y) / TAU;                                // bearing: 0 straight up … 0.5 straight down
   vec3 col = mix(skyTop, skyLow, 0.55 * ss(0.2, -2.2, v.y));             // the deep of the sky behind the face, paler below
   float dark = ss(0.55, 0.15, dot(skyTop, vec3(0.33)));
   if (dark > 0.01) {
@@ -100,44 +99,46 @@ vec3 kBackdrop(vec2 q, vec2 v, vec3 skyTop, vec3 skyLow) {
     float tw = 0.5 + 0.5 * sin(uTime * (1.0 + 4.0 * h) + h * 40.0);
     col += vec3(1.0, 0.92, 0.80) * ss(0.07, 0.0, length(fract(g) - 0.5 - o * 0.7)) * step(0.72, h) * tw * dark;
   }
-  float wave = KE_RAD + KE_WHEEL > 0.003 ? glassWave(r) : 0.0;
-  if (KE_RAD > 0.003) col = sunburst(col, v, KE_RAD, wave);
-  if (KE_WHEEL > 0.003) {
-    // A wheel of light opening behind the head like a flower: spirals wound one way and the other, and in every mesh between
-    // them a petal of coloured glass with a lamp behind it, eyed like a peacock's feather. They leave the head small, travel
-    // outward and turn as they go, and close again at the rim; a ripple runs out through them from every kick.
-    const float N = 26.0;                                                // meshes round it (each as deep as it is wide)
-    float l = log(max(r, 1e-3)) * N / TAU, on = uTime * 0.16;
-    vec2 m = vec2(a * N + l, a * N - l) + vec2(-1.3, 0.7) * on, id = floor(m), c = m - id - 0.5;
-    float ring = id.x - id.y, rc = exp((0.5 * ring + on) * TAU / N);      // (how far out this petal's middle is)
-    float rim = 0.10 + 1.65 * KE_WHEEL, open = max(ss(rim, 1.22 * KE_WHEEL, rc), 1e-3);
-    vec2 k = vec2(abs(c.x + c.y), c.x - c.y) / open;                      // the place in it: from its midrib … outward
-    float px = 2.0 * gPx * N / (TAU * r * open);                         // a pixel, in petals
-    vec2 m1 = vec2(k.x * 1.12, abs(k.y + 0.24 * k.x - 0.02));
-    float f = dot(m1, sqrt(m1));                                         // (0 in its middle, round at the root, pointed at the tip)
-    vec3 pane = vivid(candy(ring), GOLD), eye = candy(ring + 3.0), thread = GOLD * 0.75;
-    // the barbs fan out from the root (gone before they are finer than the pixels)
-    float barb = 0.5 + 0.5 * cos(TAU * 11.0 * k.x / (k.y + 1.75));
-    float lamp = 0.08 + 0.60 * exp(-f * 2.4) + 0.42 * ss(-0.6, 0.9, k.y);
-    vec3 light = pane * pane * lamp * mix(1.0, 0.45 + 0.85 * barb, ss(0.055, 0.025, px));
-    float soft = 1.7 * px;
-    light = mix(light, eye * eye * 0.10, within(f - 0.30, soft));
-    float g = exp(-dot(k, k) * 12.0), g3 = g * g * g;
-    light = mix(light, eye * eye * (0.30 + 0.70 * g), within(f - 0.17, soft));
-    light += thread * (stroke(f - 0.30, 0.030, soft) * 0.8 + stroke(f - 0.70, 0.040, soft) * 0.8);
-    light += vec3(1.0, 0.93, 0.80) * g3 * g3 * g3 * (0.35 + 1.6 * uAudio.z);
-    float glass = within(f - 0.75, soft);
-    light *= glass * (0.75 + 1.1 * wave) * (0.45 + 0.55 * ss(0.55, 1.0, r));
-    // (the lead between them is dark; toward the rim it is gone, and what lies behind shows between the last petals)
-    gVeil = KE_WHEEL * max(glass, ss(0.10 + 1.35 * KE_WHEEL, 1.05 * KE_WHEEL, r));      // (and it hides the mandala so)
-    col = mix(col, light, gVeil);
-  }
-  return col;
+  // (the sun's own light in the sky round it)
+  return col + GLOW * exp(-r * r * 3.0) * ss(0.0, 0.50, KE_RAD) * 0.55;
 }
 // (it is worked out last, and only where the face leaves it to be seen)
 vec3 kBehind(vec2 q, vec2 v, vec3 skyTop, vec3 skyLow) {
   if (gA >= 1.0) return vec3(0.0);
   return kBackdrop(q, v, skyTop, skyLow);
+}
+
+// A wheel opening behind the head like a flower: spirals wound one way and the other, and in every mesh between them a petal of
+// glass with a lamp behind it, eyed like a peacock's feather. They leave the head small, travel outward and turn as they go,
+// and close again at the rim; a ripple runs out through them from every kick. v: the point from the middle of the mane, mirrored.
+void kWheel(vec2 v) {
+  const float N = 26.0;                                                  // meshes round it (each as deep as it is wide)
+  float r = length(v), l = log(max(r, 1e-3)) * N / TAU, a = atan(v.x + 1e-7, v.y) / TAU * N, on = uTime * 0.16;
+  vec2 m = vec2(a + l, a - l) + vec2(-1.3, 0.7) * on, id = floor(m), c = m - id - 0.5;
+  float ring = id.x - id.y, open = ss(0.10 + 1.65 * KE_WHEEL, 1.22 * KE_WHEEL, exp((0.5 * ring + on) * TAU / N));   // (by how far out this petal's middle is)
+  // they lie on a dark ground, that ends before they do
+  float bed = ss(0.10 + 1.35 * KE_WHEEL, 1.05 * KE_WHEEL, r);
+  lay(vec3(0.030, 0.015, 0.050), 1.0, bed);
+  gA = bed; gH = -0.62;
+  if (open < 0.02) return;
+  float u = 0.5 * TAU / N * r * open;                                    // half a mesh, in the world
+  vec2 k = vec2(abs(c.x + c.y), c.x - c.y) / open;                       // the place in it: from its midrib … outward
+  vec2 m1 = vec2(k.x * 1.12, abs(k.y + 0.24 * k.x - 0.02));
+  float f = pow(dot(m1, sqrt(m1)), 0.6667), d = length(k), lamp = (0.75 + 1.1 * glassWave(r)) * (1.0 - 0.6 * L_NEON);   // (f: 0 in its middle, round at the root, pointed at the tip)
+  vec3 pane = vivid(candy(ring, 0.0), GOLD), eye = candy(ring + 3.0, 0.0);
+  pane *= pane;
+  float cv = putFloat((f - 0.83) * u + gPx * ss(4.0 * gPx, gPx, u), 0.42 * u, -0.60, pane * 0.8, 0.95);   // (one too small to be seen backs away into nothing)
+  if (cv <= 0.0) return;
+  gEo += pane * lamp * (0.10 + 0.45 * ss(-0.6, 0.9, k.y)) * cv;
+  // barbs fan out from its root; and in its heart, in a dark hollow between two wires, a drop of the light behind
+  float barb = 11.0 * k.x / (k.y + 1.75);
+  ribs(cv, fract(barb), 0.05 * u);
+  gRib.z = (k.y + 1.75) / 11.0 * u;
+  float hollow = within((f - 0.47) * u, gPx) * cv;
+  lay(eye * eye * 0.10, 1.0, hollow);
+  gild(max(stroke((f - 0.47) * u, 0.030 * u, gPx), stroke((f - 0.74) * u, 0.024 * u, gPx)) * cv, 0.03 * u);
+  cv = putFloat((d - 0.31) * u, 0.31 * u, -0.60 + 0.20 * u, eye, 1.0);
+  gEo += eye * eye * lamp * cv * (0.25 + 0.55 * ss(0.31, 0.0, d));
 }
 
 // Where the big features sit: shared by the features and by the skin, whose
@@ -252,6 +253,12 @@ vec3 world(vec2 q) {
   bool behind = (sdSkull < -gPx && hk < 0.9) || (sdJ < -gPx && jk < 0.9) || edge < -gPx;
   bool gullet = sdCav < -gPx;
 
+  // ── the wheel or the sun, behind everything ──
+  if (!behind && !gullet) {
+    if (KE_WHEEL > 0.003) kWheel(sky);
+    if (KE_RAD > 0.003) sunburst(sky, KE_RAD);
+  }
+
   // ── mane: two rows of ribbed flame tongues; their reach is the spectrum ──
   // (it lies behind the head, as the ears do and the horns' roots: lower than the skull's edge)
   gB = -0.22;
@@ -286,8 +293,8 @@ vec3 world(vec2 q) {
         float sd = sdFang(sl, vec2(0.0, r0), vec2(0.0, r0 + L), wid + 0.004, 0.004, t);
         // (flow: bands of colour climb each tongue, and chase round the mane from its crown)
         float flow = -L_FLOW * (2.4 * t + 1.2 * aa);
-        vec3 c = mix(candy(6.0, flow), candy(1.0 - fk, flow), ss(0.05, 0.70, t)) * (0.80 + 0.20 * fk);
-        float cv = putForm(sd, wid * (1.0 - t) + 0.004, mix(c, vec3(1.0, 0.95, 0.80), ss(0.72, 1.0, t) * 0.6), 0.80);
+        vec3 c = through(6.0, 3.0 - fk, ss(0.05, 0.85, t), flow) * (0.80 + 0.20 * fk);
+        float cv = putForm(sd, wid * (1.0 - t) + 0.004, mix(c, vec3(1.0, 0.95, 0.80), ss(0.75, 1.0, t) * 0.35), 0.80);
         if (cv > 0.0) {
           float wt = wid * (1.0 - t) + 0.004;
           ribs(cv, fract(t * L / 0.05), wid * 0.12 * (1.0 - t));
@@ -297,7 +304,8 @@ vec3 world(vec2 q) {
         if (KE_SPOTS > 0.0) {
           // an eye opens on every tongue, like the eyes of a peacock's fan (level, at a height of its own: it is wider than its tongue)
           vec2 o = sl - vec2(0.0, r0 + 0.36 * L);
-          float own = idx * 7.3 + fk * 50.0 + 1300.0, wake = ss(0.0, 0.65, KE_SPOTS - 0.35 * hash11(own)), r = 0.80 * wid * ss(0.0, 0.5, wake) * step(0.02, L);
+          // (near the axis, where the two halves of the face meet, none is open)
+          float own = idx * 7.3 + fk * 50.0 + 1300.0, wake = ss(0.0, 0.65, KE_SPOTS - 0.35 * hash11(own)) * ss(0.8, 1.4, aa * (r0 + 0.36 * L) / (0.80 * wid + 1e-4)), r = 0.80 * wid * ss(0.0, 0.5, wake) * step(0.02, L);
           if (length(o) < r) gB = max(gB, -0.16 + 0.03 * fk);
           if (r > 0.0) waking(o, r, wake, own, candy(4.0 + idx, 0.0), vec2(0.62, 0.40));
         }
@@ -348,7 +356,8 @@ vec3 world(vec2 q) {
   // ── the lower jaw: it drops with the mouth, beaded round the lip ──
   if (sdJ < 0.25 * gWide) {
     gB = -0.10;
-    gEm *= 1.0 - skinned(putDome(sdJ, jk, -1.0, 0.36, mix(candy(2.0, 0.0), candy(3.0, 0.0), 0.5) * 0.42, 0.35), sdCav - tm * 0.004, 0.020, 4.0);
+    gEm *= 1.0 - skinned(putDome(sdJ, jk, -1.0, 0.36, deep(2.0, 0.5) * 0.42, 0.35), sdCav - tm * 0.004, 0.020, 4.0);
+    if (sdJ < 0.0) gCell = 0.5;
     if (sdJ < 0.0 && sdSkull > -0.02 && !gullet) {
       vec2 id, ctr;
       float pitch = KG_SKINP * 1.05, k1, k2;
@@ -381,7 +390,7 @@ vec3 world(vec2 q) {
   }
   throwShadow(sdSkull, 0.10, 0.50);                                       // (the skull's, on the mane, the ears and the jaw)
   if (sdSkull < 0.25 * gWide) {
-    vec3 skin = mix(candy(3.0, 0.0), candy(2.0, 0.0), 0.5 + 0.5 * sin(fa.y * 5.0 + tm * 0.2)) * 0.42;
+    vec3 skin = mix(deep(3.0, 0.0), deep(2.0, 0.0), 0.5 + 0.5 * sin(fa.y * 5.0 + tm * 0.2)) * 0.42;
     float cv = putDome(sdSkull, hk, 0.0, 0.42, skin, 0.4);
     gEm *= 1.0 - cv;
     if (sdSkull < 0.0 && !gullet) {
@@ -394,10 +403,10 @@ vec3 world(vec2 q) {
       float s = d / KG_SKINP - KE_SPIN * 1.1 - 4.0 * KE_RUN;
       float on = ss(0.0, 0.03, -sdSkull);
       // (flow: rib after rib a little further on, so a rainbow lies over the skin round every feature)
-      gCol = mix(gCol, candy(2.0 + mod(floor(s), 3.0), -L_FLOW * 0.30 * floor(s)) * 0.66, cv * on * 0.9);
+      gCol = mix(gCol, deep(2.0 + mod(floor(s), 3.0), -L_FLOW * 0.30 * floor(s)) * 0.66, cv * on * 0.9);
       ribs(cv * on, fract(s), KG_SKINP * 0.40);
       skinned(cv * on, s * KG_SKINP, KG_SKINP / 3.0, 0.0);                 // (each rib wound with lines of yarn)
-      gWork.z *= wide;
+      gWork.z *= wide; gCell = 0.5;
     }
   }
   if (KE_EYES > 0.0 && !gullet && min(sdSkull, sdJ) < 0.0) {
@@ -407,7 +416,7 @@ vec3 world(vec2 q) {
     if (wake > 0.0) {
       float in_ = 0.54 * (1.0 - pow(dot(o * o, o), 1.0 / 3.0));             // (very nearly: how far inside the skull's edge)
       if (in_ < 0.0) in_ = min(-in_, -sdEll(nest - Jc, Jr, k));             // (…on the jaw, below that edge)
-      float r = min(0.040 + 0.014 * h, min(in_ - 0.008, room + 0.026)) * ss(0.0, 0.5, wake);
+      float r = min(0.046 + 0.011 * h, min(in_ - 0.006, room + 0.034)) * ss(0.0, 0.5, wake);
       if (r > 0.004) waking(fa - nest, r, wake, own, candy(n.x + 2.0 * n.y + 16.0, 0.0), vec2(0.62 * step(0.01, nest.x), 0.40));
     }
   }
@@ -504,7 +513,7 @@ vec3 world(vec2 q) {
   {
     float t;
     float sd = sdFang(fa, vec2(0.0, 0.215), vec2(0.0, -0.07), 0.032, 0.070 * kNw, t);
-    float cv = putForm(sd, mix(0.032, 0.070 * kNw, t), mix(candy(6.0, 0.0), candy(0.0, 0.0), t), 0.8);
+    float cv = putForm(sd, mix(0.032, 0.070 * kNw, t), through(6.0, 2.0, t, 0.0), 0.8);
     if (cv > 0.0) {
       float wt = mix(0.032, 0.070 * kNw, t);
       ribs(cv, fract(t * 7.0 - tm * 0.10), 0.013);
@@ -543,7 +552,8 @@ vec3 world(vec2 q) {
     bool set = r < R * 1.34;                                              // (inside the jewel's setting: a dome of its own, ringed as the socket is)
     if (r < R * 1.8) skinned(putDome(r - R * 1.34, r / (R * 1.34), 0.40, R * 0.55, mix(rich(6.0, 0.0), candy(0.0, 0.0), 0.3) * 0.62, 0.6), R * 1.34 - r, 0.010, 5.0);
     if (set || er < kEr * 1.8) {
-      float creep = (KE_SPIN + 2.5 * KE_RUN) * 2.0;
+      float creep = (KE_SPIN + 2.5 * KE_RUN) * 2.0, ground = gB;
+      if (!set) gB = max(gB, 0.385 + 0.36 * a - 0.25 * e.x);               // (the socket's ring lies across its edge, on a ground of its own: it would show the edge through itself)
       putBeads(set ? v : e, set ? R * 1.17 : kEr * 0.985, set ? 18.0 : 24.0, set ? R * 0.115 : kEr * 0.105, set ? KE_SPIN * 2.0 : creep, set ? 1.0 : 0.5, set ? 1.0 : 5.0,
                0.30 + 0.90 * X_BEAT + (set ? 0.8 * blaze : 0.0));
       if (KE_EYES > 0.0 && !set) {
@@ -551,6 +561,7 @@ vec3 world(vec2 q) {
         float own = ringBead(e, kEr * 0.985, 24.0, creep, c), h = hash11(own * 1.9 + 4.0), wake = woken(kEc + c, h, kEr * 0.235);
         if (wake > 0.0) waking(e - c, kEr * mix(0.105, 0.20 + 0.035 * h, ss(0.0, 0.5, wake)), wake, own + 155.0, candy(own * 0.5 + 5.0, 0.0), vec2(0.62, 0.40));
       }
+      gB = ground;
       if (stone) {
         // the stone: a table and two tiers of facets, turning slowly
         float cv = clamp(0.5 - (r - R) / gPx, 0.0, 1.0);
@@ -606,7 +617,7 @@ vec3 world(vec2 q) {
         float fw = 0.50 * cell * (1.0 - t * t) + 0.003;                   // a flame: full, then drawn to a point
         float flow = -L_FLOW * (1.6 * t + 0.7 * fi);                      // (flow: colour climbs them, flame after flame)
         // (they stand across the skull's rim, before the mane and the horns: at a height of their own)
-        float cv = putLift(max(length(vec2(sp - (fi + 0.5) * cell, up - hgt * t)) - fw, in_), fw, 0.44, mix(candy(6.0, flow), candy(1.0, flow), ss(0.10, 0.85, t)), 0.8);
+        float cv = putLift(max(length(vec2(sp - (fi + 0.5) * cell, up - hgt * t)) - fw, in_), fw, 0.44, through(6.0, 3.0, ss(0.10, 0.85, t), flow), 0.8);
         if (cv > 0.0) {
           ribs(cv, fract(t * hgt / 0.026), fw * 0.16);
           corded(cv, t * hgt / 0.026, (sp - (fi + 0.5) * cell) / fw, fw, 0.026 / fw, fi + 6.0);
@@ -615,7 +626,7 @@ vec3 world(vec2 q) {
         float tc = clamp(sPar, 0.0, 1.0);
         float wr = bw * mix(1.0, 0.62, tc), bs = clamp(sPar, -0.3, 1.3) * len / 0.024 + tm * 0.3;   // (its ribs go on to the very ends)
         flow = -L_FLOW * 2.8 * tc;                                        // (…and runs out along the ridge)
-        cv = putLift(max(length(bq - Rb * vec2(cos(a0 + sw * tc), sin(a0 + sw * tc))) - wr, in_), wr, 0.52, mix(candy(6.0, flow), candy(0.0, flow), 0.5 + 0.5 * sin(bs * 1.5)), 0.8);
+        cv = putLift(max(length(bq - Rb * vec2(cos(a0 + sw * tc), sin(a0 + sw * tc))) - wr, in_), wr, 0.52, through(6.0, 2.0, 0.5 + 0.5 * sin(bs * 1.5), flow), 0.8);
         if (cv > 0.0) {
           ribs(cv, fract(bs), wr * 0.30);
           corded(cv, bs + 640.0, up / wr, wr, 0.024 / wr, 12.0);
@@ -720,6 +731,7 @@ vec3 world(vec2 q) {
   }
 
   openEye();
+  deepen();
   return shade(kBehind(q, sky, skyTop, skyLow));
 }
 `;
