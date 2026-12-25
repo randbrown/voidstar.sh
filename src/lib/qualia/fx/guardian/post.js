@@ -10,8 +10,8 @@
 //          trails. The figure itself is never folded or painted over, so the
 //          face stays whole in the middle of whatever is made of it.
 // bloom    only light above paper white, gathered over four widths.
-// grade    colour fringing toward the corners, the bloom, saturation, a
-//          shoulder, a vignette, gamma, dither. Alpha is always 1.
+// grade    edges made clean, colour fringing toward the corners, the bloom,
+//          saturation, a shoulder, a vignette, gamma, dither. Alpha is always 1.
 //
 // Every pass is a fullscreen triangle with FULLSCREEN_VERT (vUv), and every
 // pass but the last can be done without: a frame is drawn with whichever
@@ -35,6 +35,7 @@ const TRAIL_HUE = 0.40;        // …and through the hues (turns a second)
 const FEED_FIGURE = 0.8;       // how brightly a trail starts, against the figure that leaves it…
 const FEED_GROUND = 0.08;      // …against the background (low, or every star draws a streak across the void)…
 const FEED_MOST = 0.9;         // …and at most, however hot its source
+const RIM = 80;                // beyond the last frame's edge old light falls to 1/e over 1/80 of the frame
 
 // ── echoes ──
 const ECHO_GROWTH = Math.pow(2, 0.2);   // each echo is this much larger than the one before…
@@ -97,10 +98,13 @@ vec3 hueTurn(vec3 c, vec2 cs) {
 }
 // The last frame at the point x of this one.
 // (read through safe(): a bad texel heals in one frame instead of spreading)
+// Where the camera has pulled back, that lies beyond the last frame's edge: no old light comes from there. It ends
+// softly, by the distance and not by the frame, or what stood at the rim would be drawn out into streaks.
 vec4 last(vec2 x) {
   vec3 re = length(x - uWin.xy) < uWin.z ? uReIn : uReOut;
-  vec4 t = textureLod(uPrev, toUv(re.xy + re.z * x), 0.0);
-  return vec4(max(safe(t.rgb) - uFeed.w, 0.0), t.a);
+  vec2 uv = toUv(re.xy + re.z * x), beyond = abs(uv - 0.5) - 0.5;
+  vec4 t = textureLod(uPrev, uv, 0.0);
+  return vec4(max(safe(t.rgb) - uFeed.w, 0.0), t.a) * clamp(1.0 - ${RIM.toFixed(1)} * max(beyond.x, beyond.y), 0.0, 1.0);
 }
 // The old light that drifts to this pixel from x. It is dimmed once, where it
 // leaves what made it, and from then on only fades: so a trail starts at the
@@ -238,8 +242,8 @@ void main() {
 }
 `;
 
-// To the canvas: colour fringing toward the corners, the bloom, the grade, a
-// vignette, and a dither against banding. Alpha is always 1.
+// To the canvas: clean edges, colour fringing toward the corners, the bloom, the
+// grade, a vignette, and a dither against banding. Alpha is always 1.
 const FINAL_FRAG = HEAD + /* glsl */`
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
@@ -250,16 +254,38 @@ uniform float uAspect;
 vec3 shoulder(vec3 x) {
   return min(x, vec3(0.8)) + 0.2 * (1.0 - exp(-5.0 * max(x - 0.8, 0.0)));
 }
+// Light brought into 0..1, so that in an average one blazing texel does not drown the others.
+vec3 soft(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+vec3 tap(vec2 uv) { return soft(textureLod(uScene, uv, 0.0).rgb); }
+// The worlds take the slope of their relief over blocks of four pixels, which
+// leaves steps and dots along every rim. So the picture is averaged, a pixel or
+// so each way, along whatever edge runs through it and never across: the rims
+// come out clean and nothing goes soft. (As far in every direction: the usual
+// filters reach further along the axes, and draw a cross on every small highlight.)
+vec3 clean(vec3 here, vec2 px) {
+  const vec3 k = vec3(0.30, 0.59, 0.11);
+  float a = dot(tap(vUv + px * vec2(-1.0, 1.0)), k), b = dot(tap(vUv + px), k);
+  float d = dot(tap(vUv - px), k), e = dot(tap(vUv + px * vec2(1.0, -1.0)), k);
+  vec2 along = vec2(a + b - d - e, a + d - b - e);    // the slope of the light, a quarter turn round
+  float steep = length(along);
+  if (steep < 0.02) return here;                      // no edge here
+  along *= 1.4 * px / steep;
+  vec3 m = soft(here);
+  m = mix(m, 0.34 * m + 0.33 * (tap(vUv + along) + tap(vUv - along)), smoothstep(0.02, 0.10, steep));
+  return m / (1.0 - max(m.r, max(m.g, m.b)));
+}
 void main() {
-  vec2 c = vUv - 0.5;
-  vec3 col = texture(uScene, vUv).rgb;
+  vec2 c = vUv - 0.5, size = vec2(textureSize(uScene, 0));
+  vec3 here = texture(uScene, vUv).rgb;
+  vec3 col = clean(here, 1.0 / size);
   if (uPost.y > 0.0) {
     // nothing at the centre and next to nothing over the figure: it grows with
     // the cube of the distance, alike in every direction
     vec2 pc = c * vec2(2.0 * uAspect, 2.0);
     vec2 f = c * (uPost.y * dot(pc, pc) / (1.0 + uAspect * uAspect));
-    col.r = textureLod(uScene, vUv + f, 0.0).r;
-    col.b = textureLod(uScene, vUv - f, 0.0).b;
+    vec3 mend = (col - here) / (1.0 + dot(f * size, f * size));     // (a pixel away the edges are others)
+    col.r = textureLod(uScene, vUv + f, 0.0).r + mend.r;
+    col.b = textureLod(uScene, vUv - f, 0.0).b + mend.b;
   }
   if (uPost.x > 0.0) col += textureLod(uBloom, vUv, 0.0).rgb * uPost.x;
   col *= 1.0 + uPost.w;
