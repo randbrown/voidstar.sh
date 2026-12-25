@@ -1,12 +1,13 @@
 // Guardian — what everything round the figure is driven by: the kaleidoscope
-// opening and closing, the rings a kick sends out, the lens that breathes
-// (./post.js draws those), and the mandala's own slow life (each world draws
-// its own: see ./kit.js). This is the part that remembers and eases; the
-// shaders only draw what they are handed. Pure (no GL, no DOM) and
+// opening and closing, the relief turning in depth, the rings a kick sends out,
+// the lens that breathes (./post.js draws those), the mandala's own slow life,
+// and the way the whole picture gives, as if it lay under water (each world
+// draws those two itself: see ./kit.js). This is the part that remembers and
+// eases; the shaders only draw what they are handed. Pure (no GL, no DOM) and
 // allocation-free per step, so it can be checked in node.
 
 import { PETALS, PETAL_RINGS } from './kit.js';
-import { clamp, smooth, rng } from './util.js';
+import { clamp, ease, smooth, rng } from './util.js';
 
 const TAU = Math.PI * 2;
 // A level, 0..1 (anything that is no number: 0).
@@ -49,9 +50,22 @@ const GROUND_DRIFT = 0.12;     // the mandala's rings travel outward: rings a se
 const GROUND_SURGE = 3.0;      // …and this many times faster on full bass
 const GROUND_TURN = 0.3;       // …and the whole turns: petals a second
 
+const MELT = 0.034;            // how far the worlds give at trip 1, world units…
+const MELT_BASS = 0.5;         // …how much further on full bass (a fraction of that)…
+const MELT_BUILD = 0.8;        // …and at the top of a build
+const MELT_RATE = 0.45;        // their waves run this fast, radians a second, in a quiet passage…
+const MELT_SURGE = 2.6;        // …and this many times faster on full bass
+
+const TURN = 0.085;            // how far the relief turns at trip 1: the screen units aside that a thing one unit high is seen
+const LEAN = 3.2;              // …and how far the lights move over against it (their direction's sideways part, for each unit of that)
+const TURN_SEEN = 0.6;         // how much of that turning is the performer's, while they are seen
+const POP = 0.03, POP_BASS = 0.05, POP_KICK = 0.08;     // …and how far it comes out toward us: always, on full bass, on a kick
+const TURN_BACK = 0.8;         // after a dive it takes this up again (1 / seconds)
+
 const LENS = 0.10;             // the lens at trip 1: how much it swells and pinches the figure's middle as it breathes…
 const LENS_BASS = 0.12;        // …and how much the bass leans on it
-const FRINGE = 0.015;          // colour fringing at trip 1: how far apart red and blue are pulled at the frame's corners (uv)…
+const FRINGE = 0.012;          // colour fringing at trip 1: how far apart red and blue are pulled at the frame's corners (uv)…
+                               // (it goes with the square of trip: a little of it already costs the corners their fine work)
 const FRINGE_KICK = 0.5;       // …and how much further on a kick (a fraction of that)
 const FRINGE_FOLDED = 0.55;    // …and how much of it is left with the kaleidoscope open (the copies out in the
                                // corners are small: pulled far apart they turn to noise)
@@ -93,6 +107,10 @@ export function makePostDrive() {
     lens: 0,                                 // + swells the figure's middle, - pinches it (a fraction)
     fringe: 0,                               // colour fringing: how far apart red and blue are pulled at the corners (uv)
     waves: new Float32Array(RINGS * 3),      // the same rings as light: strength 0..1, whether or not they move anything
+    melt: new Float32Array(2),               // how far the worlds give (world units), and where the waves of it stand (radians, 0..TAU)
+    turn: new Float32Array(3),               // how the relief is turned: how far a thing one unit high is seen aside (screen units), and
+                                             // how much further out from the anchor (a fraction)
+    lean: new Float32Array(2),               // …and the lights with it (what is added to their direction, sideways)
     ground: new Float32Array(2),             // the mandala: how far its rings have travelled outward (in rings, 0..PETAL_RINGS)
                                              // and turned (in petals, 0..PETALS)
   };
@@ -107,6 +125,9 @@ export function makePostDrive() {
   let seed = null, rand = rng(1), turn = 0;
   let tide = 0;                              // the tide's clock, 0..1 of TIDE_SEC
   let breathA = 0, breathB = 0;              // the lens's two breaths, as phases
+  let give = 0;                              // how far the worlds give, on its way there
+  let swayA = 0, swayB = 0, leanX = 0, leanY = 0, pop = 0;       // the relief's own turning, as phases; the performer's; how far it comes out
+  let stands = 0;                            // 1 at rest, 0 in a dive: there the relief lies flat
 
   const between = (range) => range[0] + Math.floor(rand() * (range[1] - range[0] + 1));
   // (never the count it had last time)
@@ -159,6 +180,7 @@ export function makePostDrive() {
    * inp: { mirrors (the count asked for, or AUTO; 0 or anything else: none), trip 0..1,
    *        kicks (seconds since each of the last four), on 0..1 (music is playing),
    *        bass 0..1, kick 0..1 (the last kick's envelope), reach (the figure's radius on screen),
+   *        dive 0..1 (how far into a dive), leanX, leanY -1..1 (where the performer has moved to, y up; 0 while none is seen),
    *        and for AUTO: phrase (the ears' count of phrases), drops (their count of drops),
    *        build 0..1, seed (its order of counts and rests is drawn from it) }
    * Whatever is handed in, what comes out are numbers, and nothing kept from
@@ -211,12 +233,36 @@ export function makePostDrive() {
     g[0] = (g[0] + GROUND_DRIFT * (1 + (GROUND_SURGE - 1) * bass) * dt) % PETAL_RINGS;
     g[1] = (g[1] + GROUND_TURN * dt) % PETALS;
 
+    // ── the worlds give ──
+    // They swim and swell in slow waves, further and faster on the bass and as
+    // a build climbs. (Eased, whatever the music does: matter has inertia.)
+    give += (trip * MELT * (1 + MELT_BASS * bass + MELT_BUILD * unit(inp.build)) - give) * ease(dt, 2);
+    o.melt[0] = give > 1e-4 ? give : 0;
+    o.melt[1] = (o.melt[1] + MELT_RATE * (1 + (MELT_SURGE - 1) * bass) * dt) % TAU;
+
+    // ── the relief turns ──
+    // Slowly, on a path of its own, and with the performer; and it comes out
+    // toward us on the beat. A dive falls through flat worlds, straight down.
+    swayA = (swayA + dt / 13.7) % 1;
+    swayB = (swayB + dt / 9.1) % 1;
+    const lean = (v) => (v > -1 ? (v < 1 ? v : 1) : v <= -1 ? -1 : 0);
+    const lx = lean(inp.leanX), ly = lean(inp.leanY), kl = ease(dt, 3);
+    leanX += (lx - leanX) * kl; leanY += (ly - leanY) * kl;
+    pop += (POP + POP_BASS * bass + POP_KICK * unit(inp.kick) - pop) * ease(dt, 14);
+    const flat = 1 - smooth(0, 0.25, unit(inp.dive));
+    stands = Math.min(flat, stands + (1 - stands) * ease(dt, TURN_BACK));
+    const by = trip * stands, seen = Math.min(1, Math.hypot(leanX, leanY) * 2);
+    o.turn[0] = by * TURN * ((1 - TURN_SEEN * seen) * (0.75 * Math.sin(TAU * swayA) + 0.25 * Math.sin(TAU * swayB)) + leanX);
+    o.turn[1] = by * TURN * ((1 - TURN_SEEN * seen) * (0.55 * Math.cos(TAU * swayB) + 0.25 * Math.sin(TAU * swayA + 1.0)) + leanY);
+    o.turn[2] = by * pop;
+    o.lean[0] = LEAN * o.turn[0]; o.lean[1] = LEAN * o.turn[1];
+
     // ── the lens, the fringing ──
     breathA = (breathA + dt / 7.3) % 1;
     breathB = (breathB + dt / 11.9) % 1;
     const breath = 0.6 * Math.sin(TAU * breathA) + 0.4 * Math.sin(TAU * breathB + 1.3);
     o.lens = trip * (LENS * breath + LENS_BASS * (bass - 0.3));
-    o.fringe = FRINGE * trip * (1 + FRINGE_KICK * unit(inp.kick)) * (1 - (1 - FRINGE_FOLDED) * o.mirrors);
+    o.fringe = FRINGE * trip * trip * (1 + FRINGE_KICK * unit(inp.kick)) * (1 - (1 - FRINGE_FOLDED) * o.mirrors);
     return o;
   }
 

@@ -35,6 +35,8 @@
 //             post chain centres its mirrors, its echoes and its rings on
 //   reach     the figure's radius about that point, in world units (default 1)
 //   ground    false: it stands on the bare void: no mandala is laid in behind it
+//   sky       which of its traits (an index into g) is the hour of its sky, 0 day … 2.4 dusk:
+//             under a bright sky the light on the figure takes a little of its colour
 //
 // The sigil is the odd one out: it is only ever the first world, on screen
 // while the others' shaders build.

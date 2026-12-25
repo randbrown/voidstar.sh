@@ -5,11 +5,10 @@
 // the picture the next world starts on, and nothing laid over it jumps either.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { inflateSync } from 'node:zlib';
-import { NP, NSPEC, ZOOM, PETALS, PETAL_RINGS, mandala } from '../src/lib/qualia/fx/guardian/kit.js';
+import { NP, NSPEC, ZOOM, PETALS, PETAL_RINGS, FLOWS, FLOW_REST, mandala } from '../src/lib/qualia/fx/guardian/kit.js';
 import { WORLDS } from '../src/lib/qualia/fx/guardian/worlds.js';
 import { G as DEITY, SP as DEITY_SET } from '../src/lib/qualia/fx/guardian/world-deity.js';
-import { ART as MASK_ART, JAW as MASK_JAW } from '../src/lib/qualia/fx/guardian/world-mahakala.js';
+import { ART as MASK_ART } from '../src/lib/qualia/fx/guardian/world-mahakala.js';
 import { makeDirector, PALETTES, PALETTE_IDS } from '../src/lib/qualia/fx/guardian/director.js';
 import { LOOK_IDS } from '../src/lib/qualia/fx/guardian/material.js';
 import { makeBrain } from '../src/lib/qualia/fx/guardian/brain.js';
@@ -65,7 +64,10 @@ const inputs = (over = {}) => ({
         assert.ok(m.includes(`q - vec2(${f(an[0])}, ${f(an[1])})`), `${id}: its mandala is centred on its anchor`);
         assert.ok(m.includes(`r * ${f(1 / (w.reach || 1))};`), `${id}: its mandala keeps clear of the figure's reach`);
         assert.ok(!/undefined|NaN|Infinity|null/.test(m) && !/[^\x09\x0a\x0d\x20-\x7e]/.test(m.replace(/\/\/[^\n]*/g, '')), `${id}: its mandala is plain GLSL`);
-        for (const name of ['mandala', 'uGround', 'uWave', 'uWaveAt', 'MANDALA']) assert.ok(!new RegExp(`\\b${name}\\b`).test(w.chunk.replace(/\/\/[^\n]*/g, '')), `${id}: leaves the name ${name} to the kit`);
+        assert.ok(!/\bdFd[xy]\b|\bfwidth\b|pow\(\s*0\.5\s*[+-]\s*0\.5\s*\*/.test(m), `${id}: its mandala asks no neighbouring pixel, and sharpens a wave by glint()`);
+        // four rings a wheel, and four wheels the whole: PETAL_RINGS rings on it is what it was; and what comes by turns round a ring comes out even
+        assert.ok(m.includes('floor(ring * 0.25)') && m.includes('wheel = mod(wheel, 4.0);') && PETAL_RINGS === 4 * 4 && PETALS % 4 === 0, `${id}: its mandala closes, outward and round`);
+        for (const name of ['mandala', 'uGround', 'uWave', 'uWaveAt', 'MANDALA', 'lotusPetal', 'C_GOLD', 'C_GEM']) assert.ok(!new RegExp(`\\b${name}\\b`).test(w.chunk.replace(/\/\/[^\n]*/g, '')), `${id}: leaves the name ${name} to the kit`);
       }
     }
     // a sine may pass 1 by a hair on some GPUs, and a power of less than nothing is no number: glint() minds that
@@ -435,58 +437,31 @@ const inputs = (over = {}) => ({
   }
 }
 
-// ── the mahakala: the mask's anchors, its baked jaw, and a throat that rides the jaw ──
-/** The pixels of an 8-bit RGBA PNG (as much of the format as a baked data strip needs). */
-function readPng(url) {
-  const b = readFileSync(url);
-  assert.equal(b.toString('latin1', 1, 4), 'PNG', `${url}: a PNG`);
-  let width = 0, height = 0;
-  const data = [];
-  for (let p = 8; p < b.length;) {
-    const n = b.readUInt32BE(p), type = b.toString('latin1', p + 4, p + 8);
-    if (type === 'IHDR') {
-      width = b.readUInt32BE(p + 8); height = b.readUInt32BE(p + 12);
-      assert.deepEqual([b[p + 16], b[p + 17], b[p + 20]], [8, 6, 0], `${url}: 8-bit RGBA, not interlaced`);
-    }
-    if (type === 'IDAT') data.push(b.subarray(p + 8, p + 8 + n));
-    p += n + 12;
-  }
-  const raw = inflateSync(Buffer.concat(data)), row = width * 4, px = new Uint8Array(row * height);
-  for (let y = 0; y < height; y++) {
-    const f = raw[y * (row + 1)];                        // the row's filter
-    for (let i = 0; i < row; i++) {
-      const a = i >= 4 ? px[y * row + i - 4] : 0, up = y ? px[(y - 1) * row + i] : 0, ul = y && i >= 4 ? px[(y - 1) * row + i - 4] : 0;
-      const pa = Math.abs(up - ul), pb = Math.abs(a - ul), pc = Math.abs(a + up - 2 * ul);
-      const pred = f === 1 ? a : f === 2 ? up : f === 3 ? (a + up) >> 1 : f === 4 ? (pa <= pb && pa <= pc ? a : pb <= pc ? up : ul) : 0;
-      px[y * row + i] = raw[y * (row + 1) + 1 + i] + pred;
-    }
-  }
-  return { width, height, px };
-}
+// ── the mahakala: the mask's anchors, its shape and nothing else of it, and a throat that rides the jaw ──
 {
   const w = WORLDS.mahakala;
   const art = new URL('../src/assets/qualia/mahakala/', import.meta.url);
   const c = { t: 0, u: 0, kind: 0, piece: 1, bass: 0.3, mids: 0.3, highs: 0.2, kick: 0, swell: 0.3, gazeX: 0, gazeY: 0, wrath: 1, build: 0, drop: 0 };
   const e = new Float32Array(NP), cam = new Float32Array(3);
 
-  // The world carries a copy of the anchors it draws from. It has to be the
-  // file's: an eye moved in home.json and not here is an iris beside its socket.
+  // The world carries a copy of the anchors it is laid out by. It has to be the
+  // file's: an eye moved in home.json and not here is an eye beside its socket.
   const home = JSON.parse(readFileSync(new URL('home.json', art), 'utf8'));
   const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
   assert.deepEqual(MASK_ART, {
     aspect: home.aspect,
     eyes: { left: pick(home.eyes.left, ['at', 'r']), third: pick(home.eyes.third, ['at', 'r']), right: pick(home.eyes.right, ['at', 'r']) },
-    skulls: home.skulls.map((s) => pick(s, ['at', 'top', 'r', 'lean'])),
+    skulls: home.skulls.map((s) => pick(s, ['at', 'r', 'lean'])),
     mouth: pick(home.mouth, ['at', 'r']),
-    jaw: pick(home.jaw, ['fadeFrom', 'fadeTo']),
   }, 'mahakala: the anchors are home.json\'s (after a re-bake, copy them into ART)');
 
-  // …and the shader's constants are those anchors in figure units: the mask
-  // spans x ±aspect, y ±1, y up.
+  // …and the shader's constants are those anchors in figure units (y up, the
+  // mask 2 high), folded about the middle of the face: a pair is the mean of its two.
   const A = home.aspect, fx = (u) => (u - 0.5) * 2 * A, fy = (v) => (0.5 - v) * 2;
-  const num = (re) => { const m = w.chunk.match(re); assert.ok(m, `mahakala: the shader states ${re}`); return m.slice(1).map(Number); };
+  const code = w.chunk.replace(/\/\/.*$/gm, '');
+  const num = (re) => { const m = code.match(re); assert.ok(m, `mahakala: the shader states ${re}`); return m.slice(1).map(Number); };
   const vecs = (name) => {
-    const m = w.chunk.match(new RegExp(`const \\w+\\s+${name}(?:\\[\\d\\])? = (.+);`));
+    const m = code.match(new RegExp(`const \\w+\\s+${name}(?:\\[\\d\\])? = ([^;]+);`));
     assert.ok(m, `mahakala: the shader states ${name}`);
     return [...m[1].matchAll(/vec\d\(([^()]*)\)/g)].map((v) => v[1].split(',').map(Number));
   };
@@ -494,74 +469,89 @@ function readPng(url) {
     assert.equal(got.length, want.length, `mahakala: ${what}`);
     want.forEach((x, i) => assert.ok(Math.abs(got[i] - x) < 2e-5, `mahakala: ${what} (${got} for ${want})`));
   };
-  near(num(/const float M_ASPECT = ([\d.]+);/), [A], 'the figure has the art\'s aspect');
-  for (const [name, eye] of [['M_EYE_L', home.eyes.left], ['M_EYE_3', home.eyes.third], ['M_EYE_R', home.eyes.right]]) {
-    near(vecs(name)[0], [fx(eye.at[0]), fy(eye.at[1]), eye.r * 2 * A], `${name} is where the art has that eye`);
-  }
-  near(vecs('M_MOUTH')[0], [fx(home.mouth.at[0]), fy(home.mouth.at[1]), home.mouth.r[0] * 2 * A, home.mouth.r[1] * 2], 'M_MOUTH is the art\'s mouth');
-  const skulls = vecs('M_SKULL'), crowns = vecs('M_CROWN');
-  assert.equal(skulls.length, 5, 'mahakala: five skulls');
-  home.skulls.forEach((s, i) => {
-    const lean = s.lean * Math.PI / 180;
-    near(skulls[i].slice(0, 3), [fx(s.at[0]), fy(s.at[1]), s.r * 2 * A], `skull ${i} is where the art has it`);
-    near(crowns[i], [fx(s.top[0]), fy(s.top[1]), Math.sin(lean), Math.cos(lean)], `flame ${i} stands on its skull's crown, along its lean`);
+  const mid = 0.5 * (fx(home.eyes.third.at[0]) + fx(home.mouth.at[0])), rad = Math.PI / 180;
+  const both = (l, r) => [0.5 * (Math.abs(fx(l.at[0]) - mid) + Math.abs(fx(r.at[0]) - mid)), 0.5 * (fy(l.at[1]) + fy(r.at[1])), (l.r + r.r) * A];
+  near(vecs('M_EYE')[0], both(home.eyes.left, home.eyes.right), 'M_EYE is where the art has its two eyes');
+  near(vecs('M_EYE3')[0], [0, fy(home.eyes.third.at[1]), home.eyes.third.r * 2 * A], 'M_EYE3 is where the art has the third');
+  const skulls = vecs('M_SKULL'), S5 = home.skulls;
+  assert.equal(skulls.length, 3, 'mahakala: five skulls, the middle one and two pairs');
+  near(skulls[0], [0, fy(S5[2].at[1]), S5[2].r * 2 * A, S5[2].lean * rad], 'the middle skull is where the art has it');
+  [[S5[1], S5[3]], [S5[0], S5[4]]].forEach(([l, r], i) => {
+    near(skulls[i + 1], [...both(l, r), 0.5 * (Math.abs(l.lean) + Math.abs(r.lean)) * rad], `skull pair ${i} is where the art has it, and leans as it does`);
   });
   const [ox, oy] = vecs('M_ORIGIN')[0], [mx, my, mrx, mry] = vecs('M_MOUTH')[0];
-  near([ox], [-fx(home.eyes.third.at[0])], 'the third eye is on the world\'s axis');
+  near([ox, mx], [0, 0], 'the face is folded about the world\'s axis');
+  const [amx, amy, arx, ary] = [fx(home.mouth.at[0]) - mid, fy(home.mouth.at[1]), home.mouth.r[0] * 2 * A, home.mouth.r[1] * 2];
+  assert.ok(Math.abs(mx - amx) < 0.05 * arx && Math.abs(my - amy) < 0.2 * ary && Math.abs(mrx - arx) < 0.1 * arx && Math.abs(mry - ary) < 0.1 * ary, 'mahakala: the mouth is the art\'s');
 
-  // The jaw's cut is baked into a strip (scripts/bake-guardian-jaw.mjs), and the
-  // numbers that bake printed are in the world. One re-baked without the other
-  // opens the mouth somewhere else.
-  const strip = readPng(new URL('home-jaw.png', art));
-  assert.deepEqual([strip.width, strip.height], [512, 1], 'mahakala: the jaw strip is 512 by 1');
-  const [u0, u1, v0, v1] = MASK_JAW.strip, [hx, hy, hw, hh] = MASK_JAW.hole, [gapTop, cut] = MASK_JAW.gap;
-  near(vecs('M_STRIP')[0], MASK_JAW.strip, 'the shader reads the strip where it was baked');
-  near(vecs('M_HOLE')[0], MASK_JAW.hole, 'the shader has the mouth hole as it was measured');
-  assert.ok(0 < u0 && u0 < u1 && u1 < 1 && 0 < v0 && v0 < v1 && v1 < 1, 'mahakala: the strip lies inside the art');
-  const column = (x) => Math.floor(((x / (2 * A) + 0.5 - u0) / (u1 - u0)) * 512);          // figure x → the strip's column
-  const xOf = (i) => fx(u0 + (u1 - u0) * i / 512);                                           // …and a column's left edge back
-  const cutAt = (i) => fy(v0 + (v1 - v0) * strip.px[4 * i] / 255);                           // a column's cut, figure y
-  let gap = 0, first = -1, last = -1;
-  for (let i = 0; i < 512; i++) {
-    assert.equal(strip.px[4 * i + 3], 255, 'mahakala: the strip is opaque (so no decoder premultiplies it away)');
-    if (strip.px[4 * i + 2] > 127) { gap++; if (first < 0) first = i; last = i; }
-  }
-  assert.ok(first > 8 && last < 503 && last - first > 128, `mahakala: the gap lies well inside the strip (columns ${first}..${last})`);
-  assert.ok(gap > 0.8 * (last - first + 1), `mahakala: tooth tips close the gap here and there, no more (${gap} of ${last - first + 1} columns are open)`);
-  for (let i = first; i <= last; i++) assert.equal(strip.px[4 * i + 1], 255, 'mahakala: across the gap the jaw moves as a block');
-  assert.ok(strip.px[1] === 0 && strip.px[4 * 511 + 1] === 0, 'mahakala: by the strip\'s ends nothing moves as a block (lips and cheeks stretch)');
-  assert.ok(Math.abs(xOf(first) - (hx - hw)) < 0.004 && Math.abs(xOf(last + 1) - (hx + hw)) < 0.004, 'mahakala: the gap spans the mouth hole the world states');
-  assert.ok(Math.abs(hx - mx) < 0.25 * mrx && Math.abs(hy - my) < mry && hw > 0.5 * mrx && hw < 1.5 * mrx && hh > 0.5 * mry && hh < 1.5 * mry, 'mahakala: the hole is the mouth the anchors place');
-  assert.ok(strip.px[4 * column(mx) + 2] > 127, 'mahakala: the portal\'s column has a gap to open');
-  assert.ok(Math.abs(cutAt(column(mx)) - cut) < 0.003, `mahakala: the cut the world states is the strip's at the mouth's centre (${cutAt(column(mx)).toFixed(4)} for ${cut})`);
-  assert.ok(gapTop >= cut && gapTop - cut < 0.08, 'mahakala: at rest the tooth rows all but meet');
-  assert.ok(cut > hy - hh - 0.01 && gapTop < hy + hh + 0.01, 'mahakala: the gap is inside the hole');
+  // Its shape is all this world has of the mask: the relief's height, and no
+  // photograph. What he is made of is the kit's.
+  assert.equal(w.single, true, 'mahakala: it has one face, so it never follows itself');
+  const quale = readFileSync(new URL('../src/lib/qualia/fx/guardian.js', import.meta.url), 'utf8');
+  assert.deepEqual(w.textures.map((x) => x.asset), ['mahakala-relief'], 'mahakala: the relief is the only image it asks for');
+  assert.deepEqual([...code.matchAll(/uniform\s+sampler2D\s+(\w+)/g)].map((m) => m[1]), ['uMaskRelief'], 'mahakala: …and the only one its shader knows');
+  assert.equal(w.textures[0].uniform, 'uMaskRelief', 'mahakala: the relief goes where the shader reads it');
+  const reads = [...code.matchAll(/textureLod\(uMaskRelief,[^;]*?, 2\.0\)(\.\w+)/g)].map((m) => m[1]);
+  assert.ok(reads.length === 4 && reads.every((r) => r === '.r') && !/texture\(/.test(code), 'mahakala: of the relief it reads the height, and nothing else');
+  assert.ok(quale.includes("'mahakala-relief':"), 'mahakala: guardian.js has an image called mahakala-relief');
+  const images = [...quale.matchAll(/^import\s+\w+\s+from\s+'([^']+\?url)';/gm)].map((m) => m[1].split('/').pop());
+  assert.deepEqual(images, ['home-relief.png?url'], 'no world of this quale is given a photograph');
+  // (the face's half, folded, lies inside the picture)
+  const [umid, uspan] = num(/vec2 uv = vec2\(0\.5 \+ \(([\d.]+) - a\.x\) \/ ([\d.]+), 0\.5 - a\.y \* 0\.5\);/);
+  const [fcy, frx, fry] = [vecs('M_FACE')[0][1], ...vecs('M_FACER')[0]];
+  assert.ok(Math.abs(umid - mid) < 2e-5 && Math.abs(uspan - 2 * A) < 2e-5, 'mahakala: the relief is laid on by the same measure as the anchors');
+  assert.ok(0.5 + (umid - frx) / uspan > 0.01 && 0.5 + umid / uspan < 0.99 && fcy + fry < 0.99 && fcy - fry > -0.99, 'mahakala: the face lies inside the relief');
 
-  // The throat is the middle of the gap the jaw has opened at the mouth's centre
-  // column, by the same travel the shader moves the art by: whatever the music does.
+  // The jaw. The shader slides the skin down by mDown and asks by mUp where the skin at a pixel belongs: each has
+  // to undo the other at every jaw, or his beads leave the skin they are sewn to.
+  const [lip, slack, taken] = num(/const float M_LIP = (-?[\d.]+), M_SLACK = ([\d.]+), M_TAKEN = ([\d.]+);/);
   const [jawRest, jawDrop] = num(/const float M_JAW_REST = ([\d.]+), M_JAW_DROP = ([\d.]+);/);
-  assert.ok(jawRest > 0 && jawDrop > 3 * jawRest, 'mahakala: the gap is open at rest, and a roar opens it wide');
+  const js = (name) => {
+    const m = code.match(new RegExp(`float ${name}\\(float y, float j\\) \\{([\\s\\S]*?)\\}\\n`));
+    assert.ok(m, `mahakala: the shader has ${name}`);
+    const body = m[1].replace(/\bfloat\b/g, 'let').replace(/\b(max|min|sqrt)\(/g, 'Math.$1(');
+    return new Function('y', 'j', 'M_LIP', 'M_SLACK', body);
+  };
+  const down = js('mDown'), up = js('mUp');
+  for (let j = 0; j <= jawRest + jawDrop + 1e-9; j += 0.01) {
+    let was = Infinity;
+    for (let y = 1; y > -1.2; y -= 0.004) {
+      const to = down(y, j, lip, slack), back = up(to, j, lip, slack);
+      assert.ok(Math.abs(back - y) < 1e-6, `mahakala: the skin at ${y.toFixed(3)} comes back to where it was (${back}, jaw ${j.toFixed(2)})`);
+      assert.ok(to < was && to <= y + 1e-9 && y - to <= j + 1e-9, 'mahakala: the skin never folds over itself, and never drops further than the jaw');
+      if (y >= lip) assert.equal(to, y, 'mahakala: above the upper lip nothing moves');
+      was = to;
+    }
+  }
+  assert.ok(Math.abs(lip - (my + mry)) < 2e-5 && Math.abs(taken - 2 * mry / (2 * mry + slack)) < 2e-5, 'mahakala: the lower lip takes the share of the drop that the skin beneath it does');
+  assert.ok(jawRest > 0 && jawDrop > 3 * jawRest, 'mahakala: a roar opens the mouth wide');
+
+  // The throat is the middle of the opened mouth: whatever the music does.
+  assert.ok(/float drop = M_TAKEN \* \(M_JAW_REST \+ M_JAW_DROP \* ME_JAW\);\s*vec2 Mr = vec2\([^;]*M_MOUTH\.w \+ 0\.5 \* drop\), mv = f - vec2\(0\.0, M_MOUTH\.y - 0\.5 \* drop\);/.test(code), 'mahakala: the shader opens the mouth about that middle');
   const moment = { ...c, t: 12.3, u: 0.4, kind: 1, kick: 0.6, build: 0.3 };
   const before = [...w.events(moment, new Float32Array(NP))];
   const r = rng(9);
   for (let k = 0; k < 4000; k++) {
-    c.t = r() * 600; c.u = r(); c.kind = k % 3; c.bass = r(); c.swell = r(); c.kick = r() < 0.3 ? r() : 0; c.wrath = 0.5 + r();
-    c.build = r() < 0.3 ? r() : 0; c.drop = r() < 0.3 ? r() : 0; c.gazeX = r() * 2 - 1; c.gazeY = r() * 2 - 1;
+    c.t = r() * 600; c.u = r(); c.kind = k % w.kinds; c.bass = r(); c.swell = r(); c.kick = r() < 0.3 ? r() : 0; c.wrath = 0.5 + r();
+    c.build = r() < 0.3 ? r() : 0; c.drop = r() < 0.3 ? r() : 0; c.gazeX = r() * 2 - 1; c.gazeY = r() * 2 - 1; c.piece = r() < 0.3 ? r() : 1;
     w.events(c, e);
     assert.ok(e[0] >= 0 && e[0] <= 1, `mahakala: the jaw stays in its travel (${e[0]})`);
-    assert.ok(Math.abs(e[14] - (mx + ox)) < 1e-5, 'mahakala: the portal is on the mouth\'s centre column');
-    assert.ok(Math.abs(e[15] - (0.5 * (gapTop + cut - (jawRest + jawDrop * e[0])) + oy)) < 1e-5, `mahakala: the portal is the middle of the opened gap (jaw ${e[0].toFixed(2)})`);
+    assert.ok(Math.abs(e[14] - (mx + ox)) < 1e-5, 'mahakala: the portal is on the middle of the mouth');
+    assert.ok(Math.abs(e[15] - (my - 0.5 * taken * (jawRest + jawDrop * e[0]) + oy)) < 1e-5, `mahakala: the portal is the middle of the opened mouth (jaw ${e[0].toFixed(2)})`);
     if (c.u >= 0.9) assert.ok(e[0] > 0.999, `mahakala: the jaw is open all the way through the dive (${e[0].toFixed(3)} at u=${c.u.toFixed(2)})`);
+    for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 18]) assert.ok(e[i] >= 0 && e[i] <= 1.2, `mahakala: envelope ${i} keeps to its range (${e[i]})`);
   }
+  c.piece = 1;
   assert.deepEqual([...w.events(moment, new Float32Array(NP))], before, 'mahakala: events keeps nothing between frames');
 
-  // Three set-pieces, each over the photograph in the middle of a life: none has
-  // begun when the world wakes, all are over before the dive, and nothing in a
-  // life jumps (a held world plays it forwards and backwards). The mask arrives
-  // as beads, is the photograph, and is beads again when it is dived into.
-  const MANE = 2, RAD = 5, SUN = 6, REACH = 8, MOSAIC = 17;
-  const piece = [MANE, RAD, SUN, REACH];
-  const mid = [];
+  // Four set-pieces, each in the middle of a life: none has begun when the world
+  // wakes, all are over before the dive, and nothing in a life jumps (a held
+  // world plays it forwards and backwards). He arrives in beads, sheds them for
+  // lines of yarn, and is in beads again when he is dived into.
+  const MANE = 2, RAD = 5, SUN = 6, PART = 7, REACH = 8, LOTUS = 9, MOSAIC = 17;
+  const piece = [MANE, RAD, SUN, PART, REACH, LOTUS];
+  const peaks = [];
+  assert.equal(w.kinds, 4, 'mahakala: four set-pieces');
   for (let kind = 0; kind < w.kinds; kind++) {
     Object.assign(c, { kind, t: 10, bass: 0.3, swell: 0.3, kick: 0, wrath: 1, build: 0, drop: 0, gazeX: 0, gazeY: 0 });
     let prev = null, prevCam = null;
@@ -571,27 +561,29 @@ function readPng(url) {
       w.frame(9 / 16, e, cam);
       if (c.u < 0.05 || c.u >= w.diveAt) for (const i of piece) assert.equal(e[i], 0, `mahakala kind ${kind}: no set-piece at u=${c.u}`);
       if (c.u === 0 || c.u >= w.diveAt) assert.ok(e[MOSAIC] > 0.999, `mahakala kind ${kind}: all beads at u=${c.u}`);
-      if (k === 400) assert.ok(e[MOSAIC] < 0.001, `mahakala kind ${kind}: the photograph, clean, at u=${c.u}`);
+      if (k === 360) assert.ok(e[MOSAIC] < 0.001, `mahakala kind ${kind}: yarn alone at u=${c.u}`);
       if (prev) {
         for (let i = 0; i < NP; i++) assert.ok(Math.abs(e[i] - prev[i]) < 0.02, `mahakala kind ${kind}: slot ${i} does not jump at u=${c.u}`);
         for (let i = 0; i < 3; i++) assert.ok(Math.abs(cam[i] - prevCam[i]) < 0.004, `mahakala kind ${kind}: the camera does not jump at u=${c.u}`);
       }
       prev = Float32Array.from(e); prevCam = Float32Array.from(cam);
-      if (k === 800) mid.push([e[MOSAIC], e[SUN], e[MANE]]);
+      if (k === 800) peaks.push([e[LOTUS], e[SUN], e[MANE], e[PART]]);
+      // (hurried to the dive, a life lets go of its set-piece and goes in beads)
+      if (k % 50 === 0) {
+        const hurried = w.events({ ...c, piece: 0 }, new Float32Array(NP));
+        for (const i of piece) assert.equal(hurried[i], 0, `mahakala kind ${kind}: hurried, no set-piece at u=${c.u}`);
+        assert.ok(hurried[MOSAIC] > 0.999, `mahakala kind ${kind}: hurried, all beads at u=${c.u}`);
+      }
     }
-    assert.ok(Math.max(...mid[kind]) > 0.8, `mahakala kind ${kind}: a set-piece is in full swing mid-life`);
-  }
-  assert.ok(mid.length >= 2, 'mahakala: more than one set-piece');
-  for (let a = 0; a < mid.length; a++) {
-    for (let b = a + 1; b < mid.length; b++) assert.ok(mid[a].some((v, i) => Math.abs(v - mid[b][i]) > 0.5), `mahakala: kinds ${a} and ${b} are different set-pieces`);
+    assert.ok(peaks[kind][kind] > 0.8 && peaks[kind].every((v, i) => i === kind || v < 0.05), `mahakala kind ${kind}: its own set-piece is in full swing mid-life, and no other (${peaks[kind].map((v) => v.toFixed(2))})`);
   }
 
   // The frame holds the whole mask, with room above the crown for its flames
   // and beside it for the outermost two, which lean out, whatever the screen's
   // shape. It gives way to a set-piece, which comes slowly, and never to the
   // music: a drop is a push, and a camera that answered it would lurch.
-  const crown = Math.max(...home.skulls.map((s) => fy(s.top[1]))) + oy, chin = -1 + oy;
-  const reach = Math.max(...home.skulls.map((s) => Math.abs(fx(s.top[0]) + ox)));             // the outermost flame's foot, from the axis
+  const crown = Math.max(...skulls.map(([, y, sr]) => y + sr)) + oy, chin = -1 + oy;
+  const wide = Math.max(...skulls.map(([x, , sr, lean]) => x + sr * Math.sin(lean)));                // the outermost flame's foot, from the axis
   for (const aspect of [9 / 16, 1, 16 / 9, 32 / 9]) {
     for (let kind = 0; kind < w.kinds; kind++) {
       for (let k = 0; k <= 100; k++) {
@@ -599,9 +591,9 @@ function readPng(url) {
         w.events(c, e);
         const [cx, cy, s] = w.frame(aspect, e, cam);
         if (c.u < w.diveAt) {
-          assert.ok(Math.abs(cx + (ox - A) * s) < aspect && Math.abs(cx + (ox + A) * s) < aspect, `mahakala: the mask's width is in the frame (aspect ${aspect.toFixed(2)}, u=${c.u})`);
+          assert.ok(Math.abs(cx) + (Math.abs(ox) + 0.68) * s < aspect, `mahakala: the mask's width is in the frame (aspect ${aspect.toFixed(2)}, u=${c.u})`);
           assert.ok(cy + chin * s > -1 && (1 - cy) / s - crown > 0.6, `mahakala: chin to crown is in the frame, with the flames' room above (aspect ${aspect.toFixed(2)}, u=${c.u})`);
-          assert.ok((aspect - Math.abs(cx)) / s - reach > 0.2, `mahakala: the outermost flames stand in the frame, with room to lean (aspect ${aspect.toFixed(2)}, u=${c.u})`);
+          assert.ok((aspect - Math.abs(cx)) / s - wide > 0.2, `mahakala: the outermost flames stand in the frame, with room to lean (aspect ${aspect.toFixed(2)}, u=${c.u})`);
         }
         Object.assign(c, { build: 1, drop: 1 });
         w.events(c, e);
@@ -609,28 +601,6 @@ function readPng(url) {
       }
     }
   }
-
-  // Its eyes are the kit's. Of the kit's eye the shader keeps the iris, and lets
-  // the lids grow in from their outer edge: for that it repeats two of the
-  // kit's own measures, and they have to stay the kit's.
-  const kit = readFileSync(new URL('../src/lib/qualia/fx/guardian/kit.js', import.meta.url), 'utf8');
-  const kitNum = (re) => { const m = kit.match(re); assert.ok(m, `mahakala: the kit's eye states ${re}`); return Number(m[1]); };
-  const [irisAsked] = num(/drawEye\(e, ea, eb, ([\d.]+) \* ep\.z \/ ea,/);
-  const [irisKept, irisCap, lidBand] = num(/float Ri = min\(([\d.]+) \* ep\.z, eb \* ([\d.]+)\), lw = ([\d.]+) \* ea;/);
-  assert.equal(irisKept, irisAsked, 'mahakala: the iris it keeps is the iris it asks the kit for');
-  assert.equal(irisCap, kitNum(/float Ri = min\(a \* ik, b \* ([\d.]+)\);/), 'mahakala: the iris it keeps is held inside the lids as the kit holds it');
-  assert.ok(Math.abs(lidBand - 2 * kitNum(/float lw = ([\d.]+) \* a;/)) < 1e-9, 'mahakala: the lids it grows are as wide as the kit draws them');
-
-  // What the engine is told about it.
-  assert.equal(w.single, true, 'mahakala: it has one face, so it never follows itself');
-  const quale = readFileSync(new URL('../src/lib/qualia/fx/guardian.js', import.meta.url), 'utf8');
-  assert.deepEqual(w.textures.map((x) => x.asset), ['mahakala-color', 'mahakala-relief', 'mahakala-jaw'], 'mahakala: the cutout, its relief and the jaw strip');
-  for (const x of w.textures) {
-    assert.ok(w.chunk.includes(`uniform sampler2D ${x.uniform};`), `mahakala: the shader declares ${x.uniform}`);
-    assert.ok(quale.includes(`'${x.asset}':`), `mahakala: guardian.js has an image called ${x.asset}`);
-  }
-  assert.ok(/import (\w+)\s+from '[^']*mahakala\/home-jaw\.png\?url';[\s\S]*'mahakala-jaw': \1,/.test(quale), 'mahakala: the image called mahakala-jaw is the baked strip');
-  assert.equal(w.textures[2].mips, false, 'mahakala: the strip is read as it was baked (a mip of a cut is no cut)');
 }
 
 // ── the journey: deterministic, and continuous through every dive ──
@@ -685,6 +655,7 @@ for (const aspect of [9 / 16, 16 / 9]) {
         assert.ok(same >= NP - 1, `the world wakes as it was seen through the window (${NP - same} slots jumped)`);
       } else if (S.w > 0 && prevW > 0 && S.w >= prevW) {
         assert.ok(S.win[2] >= prevRadius * 0.999, 'the window only grows during a dive');
+        assert.ok(S.win[2] / S.camOut[2] < FLOW_REST[0], 'the window lies where the world around it is at rest');
       }
       prevIn = Float32Array.from(S.camIn); prevR = Float32Array.from(S.R); prevW = S.w; prevRadius = S.win[2];
       maxU = Math.max(maxU, S.u);
@@ -1439,7 +1410,7 @@ if (WORLDS.eye) {
 
 const SELECTS = {
   mode: ['journey', ...regJourney], palette: ['drift', ...PALETTE_IDS], look: ['drift', ...LOOK_IDS], backdrop: ['mandala', 'void', 'sky'],
-  mirrors: ['auto', 'off', ...MIRRORS.map(String)], detail: ['auto', 'full', 'balanced', 'light'],
+  mirrors: ['auto', 'off', ...MIRRORS.map(String)], detail: ['auto', 'ultra', 'full', 'balanced', 'light'],
 };
 // The quale's sliders and toggles as guardian.js declares them. (It cannot be loaded
 // here, it brings its pictures with it: they are read off its source, where a param
@@ -2538,6 +2509,99 @@ const PUSH_MOST = 0.045;        // the most a ring may move the picture (screen 
   }
 }
 {
+  // the worlds give, as if they lay under slow water: how far, and where the waves of it stand
+  const full = (over) => { const d = makePostDrive(), inp = driveIn({ trip: 1, ...over }); for (let i = 0; i < 900; i++) d.step(1 / 60, inp); return d.o.melt[0]; };
+  const calm = full({ bass: 0 }), loud = full({ bass: 1 }), brink = full({ bass: 1, build: 1 });
+  assert.ok(calm > 0.02 && loud > 1.2 * calm && brink > 1.2 * loud, `the worlds give further on the bass, and furthest at the top of a build (${[calm, loud, brink].map((x) => x.toFixed(4))})`);
+  assert.ok(full({ trip: 0, bass: 1, build: 1 }) === 0 && Math.abs(full({ trip: 0.5, bass: 0 }) - calm / 2) < 1e-4, 'as far as trip says: at 0 not at all');
+  // never so far that anything folds over itself: everywhere, the push changes by less than the distance it is taken over
+  {
+    const push = (x, y, w) => FLOWS.reduce((s, [kx, ky, k], i) => { const a = kx * x, b = ky * y + (i ? 1.3 - 2 * w : w); return [s[0] + k * Math.sin(a) * Math.sin(b), s[1] + k * Math.cos(a) * Math.cos(b)]; }, [0, 0]);
+    const free = (d) => { const t = Math.min(1, Math.max(0, (d - FLOW_REST[0]) / (FLOW_REST[1] - FLOW_REST[0]))); return t * t * (3 - 2 * t); };
+    const r = rng(21), at = (x, y, w) => { const p = push(x, y, w), k = brink * free(Math.hypot(x, y + 0.3)); return [x - k * p[0], y - k * p[1]]; };
+    let least = 9, far = 0;
+    for (let i = 0; i < 60000; i++) {
+      const x = 4 * r() - 2, y = 4 * r() - 2, w = r() * 2 * Math.PI, a = r() * 2 * Math.PI, e = 1e-4;
+      const p = at(x, y, w), q = at(x + e * Math.cos(a), y + e * Math.sin(a), w), m = at(-x, y, w);
+      least = Math.min(least, ((q[0] - p[0]) * Math.cos(a) + (q[1] - p[1]) * Math.sin(a)) / e);
+      far = Math.max(far, Math.hypot(p[0] - x, p[1] - y));
+      assert.ok(Math.abs(m[0] + p[0]) < 1e-12 && Math.abs(m[1] - p[1]) < 1e-12, 'the two sides of a face give alike');
+    }
+    assert.ok(least > 0.2, `at its furthest nothing folds over itself (${least.toFixed(2)} of its size is the least anything keeps)`);
+    assert.ok(far < 0.16, `…and nothing strays (${far.toFixed(3)} at the most)`);
+  }
+  // it swells and sinks slowly, whatever the music does, and its waves run on without a jump
+  {
+    const d = makePostDrive(), r = rng(8);
+    let prev = 0, wave = 0, gone = 0;
+    for (let i = 0; i < 60 * 300; i++) {
+      const o = d.step(1 / 60, driveIn({ trip: r() < 0.02 ? 0 : 1, bass: r(), build: r(), kick: r() }));
+      assert.ok(Math.abs(o.melt[0] - prev) < 0.004, 'it never steps');
+      const went = (o.melt[1] - wave + 2 * Math.PI) % (2 * Math.PI);
+      assert.ok(o.melt[1] >= 0 && o.melt[1] < 2 * Math.PI && went > 0 && went < 0.025, `its waves run on, slowly (${went})`);
+      gone += went; prev = o.melt[0]; wave = o.melt[1];
+    }
+    assert.ok(gone > 4 * Math.PI, 'and have been round more than twice (the wrap is exercised)');
+    for (let i = 0; i < 500; i++) {
+      const o = d.step(i % 5 ? 0.3 * r() : 1.5, driveIn({ trip: [NaN, 9, -3, undefined, 0.5][i % 5], bass: [7, NaN, 'x', -1][i % 4], build: [undefined, NaN, 9][i % 3] }));
+      assert.ok(o.melt[0] >= 0 && o.melt[0] < 0.1 && o.melt[1] >= 0 && o.melt[1] < 2 * Math.PI, 'fed nonsense it is in range');
+    }
+  }
+}
+{
+  // the relief turns: slowly, on a path of its own, further the more trip there is; and flat in a dive
+  const at = (over, secs = 40) => { const d = makePostDrive(), inp = driveIn({ trip: 1, bass: 0, dive: 0, leanX: 0, leanY: 0, ...over }); let x = [9, -9], y = [9, -9], z = [9, -9]; for (let i = 0; i < 60 * secs; i++) { const t = d.step(1 / 60, inp).turn; if (i > 300) [x, y, z].forEach((r, k) => { r[0] = Math.min(r[0], t[k]); r[1] = Math.max(r[1], t[k]); }); } return { x, y, z }; };
+  const own = at({}), half = at({ trip: 0.5 }), none = at({ trip: 0 }), fall = at({ dive: 0.6 }), loud = at({ bass: 1, kick: 1 }), seen = at({ leanX: 1, leanY: -1 });
+  assert.ok(own.x[0] < -0.05 && own.x[1] > 0.05 && own.y[0] < -0.03 && own.y[1] > 0.03, `it turns to every side (${own.x.map((v) => v.toFixed(3))}, ${own.y.map((v) => v.toFixed(3))})`);
+  assert.ok(Math.max(...own.x, ...own.y, ...seen.x, ...seen.y.map(Math.abs)) < 0.13 && loud.z[1] < 0.2, 'and never so far that it would come apart');
+  assert.ok(Math.abs(half.x[1] - own.x[1] / 2) < 1e-4 && Math.abs(half.z[1] - own.z[1] / 2) < 1e-4, 'half as far at half the trip');
+  for (const flat of [none, fall]) assert.ok([...flat.x, ...flat.y, ...flat.z].every((v) => v === 0), 'without trip, and well into a dive, it lies flat');
+  assert.ok(own.z[0] > 0.015 && loud.z[1] > 2 * own.z[1], `it stands out toward us, on a kick and full bass the further (${own.z[1].toFixed(3)}, ${loud.z[1].toFixed(3)})`);
+  assert.ok(seen.x[0] > 0.03 && seen.y[1] < -0.03, `with a performer in view it turns toward them (${seen.x.map((v) => v.toFixed(3))}, ${seen.y.map((v) => v.toFixed(3))})`);
+  // whatever comes, it never steps: through dives (their progress falls from 1 to 0 on landing), kicks, a performer who walks in and out
+  const d = makePostDrive(), r = rng(31), kicks = new Float32Array(4).fill(99), prev = [0, 0, 0];
+  let dive = 0, falling = false, kick = 0, x = 0, y = 0, most = 0;
+  for (let i = 0; i < 60 * 240; i++) {
+    if (falling) { dive += 1 / 60 / 1.2; if (dive >= 1) { dive = 0; falling = false; } } else if (r() < 1 / 400) falling = true;
+    kick = r() < 1 / 30 ? 1 : kick * 0.92;
+    if (r() < 1 / 200) { x = r() < 0.4 ? 0 : 2 * r() - 1; y = x && 2 * r() - 1; }
+    const o = d.step(1 / 60, driveIn({ trip: 1, bass: 0.5 + 0.5 * Math.sin(i / 50), kick, kicks, dive, leanX: x, leanY: y }));
+    for (let k = 0; k < 3; k++) { most = Math.max(most, Math.abs(o.turn[k] - prev[k])); prev[k] = o.turn[k]; }
+    if (dive >= 0.25) assert.ok(o.turn.every((v) => v === 0), 'by a quarter of the way down a dive the relief is flat');
+    assert.ok(Math.abs(o.lean[0]) < 0.45 && Math.abs(o.lean[1]) < 0.45, 'the lights move over with it, and stay in front of the figure');
+  }
+  assert.ok(most < 0.025, `it never steps (${most.toFixed(4)} in a frame at the most)`);
+  for (let i = 0; i < 500; i++) {
+    const o = d.step(i % 5 ? 0.3 * r() : 1.5, driveIn({ trip: [NaN, 9, -3, undefined, 0.5][i % 5], dive: [NaN, undefined, 7, -2, 0][i % 5], leanX: [NaN, 'x', 9, -9][i % 4], leanY: [undefined, -Infinity, 0.2][i % 3], kick: [NaN, 5][i % 2] }));
+    assert.ok([...o.turn, ...o.lean].every((v) => Number.isFinite(v) && Math.abs(v) < 0.5), 'fed nonsense, it is still in range');
+  }
+}
+{
+  // the figure turns the way its eyes look: toward the performer (whose head counts y downward)
+  const sign = (re) => { const m = QUALE.match(re); assert.ok(m, `guardian.js states ${re}`); return m[1] === '-' ? -1 : 1; };
+  const eyes = [sign(/const gx = clamp\([^;]*?([+-]) px \*/), sign(/const gy = clamp\([^;]*?([+-]) py \*/)];
+  const turn = [sign(/driveIn\.leanX = (-?)px \*/), sign(/driveIn\.leanY = (-?)py \*/)];
+  assert.deepEqual(turn, eyes, 'the relief turns the way the eyes look');
+  // …and what the drive works out reaches the passes that draw it
+  for (const line of [
+    "gl.uniform2fv(U('uMelt'), postDrive.o.melt);",      // the worlds, as they give
+    'c.turn.set(pd.turn);',                              // compose, as it turns the relief
+    'post.render(scene, painted.more[1], W, H);',        // …which is the worlds' second picture beside their glow
+    'lean: postDrive.o.lean',                            // the light, as it moves over with it
+  ]) assert.ok(QUALE.includes(line), `guardian.js hands it on: ${line}`);
+}
+{
+  // The strip the shaders look colours and spectrum up in: every row is filled and sent before a world is drawn (one
+  // sent later, or not at all, is a frame in the colours of the frame before), and each lies where the kit looks for it.
+  const steps = ['strip.colours(0, S.cur.pal);', 'strip.colours(1, S.nxt.pal);', 'strip.values(2, spec);', 'strip.send();', 'drawWorld(parts[S.nxt.type], 1,', 'drawWorld(outer, 0,', 'light.render('];
+  const at = steps.map((s) => QUALE.indexOf(s));
+  steps.forEach((s, i) => assert.ok(at[i] > 0 && (i === 0 || at[i] > at[i - 1]), `guardian.js does, in this order: ${steps.join(' ')} (${s})`));
+  assert.ok(QUALE.includes('makeStrip(gl, NSPEC, 3)'), 'the strip has a row for each world\'s palette and one for the spectrum');
+  const kit = readFileSync(new URL('../src/lib/qualia/fx/guardian/kit.js', import.meta.url), 'utf8');
+  assert.ok(/vec3 pot\(float i\) \{[^}]*\(uRole \+ 0\.5\) \/ 3\.0/.test(kit) && /float spec\(float x\) \{[^}]*2\.5 \/ 3\.0/.test(kit), 'the kit reads its palette from the row of its role, and the spectrum from the last');
+  assert.ok(NSPEC % 8 === 0, 'the palette goes round the strip without a seam');
+}
+{
   // where the mirrors meet: far enough below the frame, at first, that no seam is in it; on the anchor once fully open
   const out = new Float32Array(3);
   const cornersInside = (aspect) => {
@@ -2653,7 +2717,8 @@ for (const gap of [0.1, 0.16, 0.21, 0.345, 0.48, 0.9, 2.5]) {
     for (let k = 0; k < RINGS; k++) assert.equal(a.rings[k * 3 + 1], 0, 'trip 0: no ring pushes');
     assert.ok(a.lens === 0 && a.fringe === 0, 'trip 0: no lens, no fringing');
     for (let k = 0; k < RINGS; k++) assert.ok(Math.abs(c.rings[k * 3 + 1] - 2 * b.rings[k * 3 + 1]) < 1e-6, 'a ring\'s push follows trip');
-    assert.ok(Math.abs(c.lens - 2 * b.lens) < 1e-9 && Math.abs(c.fringe - 2 * b.fringe) < 1e-9, 'the lens and the fringing follow trip');
+    assert.ok(Math.abs(c.lens - 2 * b.lens) < 1e-9, 'the lens follows trip');
+    assert.ok(Math.abs(c.fringe - 4 * b.fringe) < 1e-9, 'the fringing follows its square: at the default the corners stay sharp');
     assert.ok(Math.abs(c.lens) < 0.25 && c.fringe > 0 && c.fringe < 0.05, `the lens and the fringing stay small (${c.lens.toFixed(3)}, ${c.fringe.toFixed(4)})`);
     if (c.lens !== 0 && c.rings[1] > 0) some = true;
   }

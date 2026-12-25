@@ -3,7 +3,9 @@
 // pauses), and has to end where the picture is sharpest at the display's pace, without hunting.
 import assert from 'node:assert/strict';
 import { rng } from '../src/lib/qualia/fx/guardian/util.js';
-import { makeGovernor } from '../src/lib/qualia/fx/guardian/governor.js';
+import { makeGovernor, LEVELS } from '../src/lib/qualia/fx/guardian/governor.js';
+
+const BOTTOM = LEVELS[LEVELS.length - 1];
 
 // A venue: a display of `hz`, a GPU that needs `full` ms for a heavy world at
 // full detail (the part that goes with the pixels) and `fixed` ms whatever the
@@ -93,7 +95,7 @@ function venue(v) {
 
   // the display's pace not known (the opening was not seen): one look at the bottom and back, once
   const unseen = venue({ hz: 30, full: 8, seconds: 4 * HOUR, hidden: (t) => t < 4 });
-  assert.deepEqual(unseen.changes.filter((c) => c.t < 60).map((c) => c.to), [0.5, 1], `a slow output of unknown pace is looked at once, at the bottom, and never walked down (${told(unseen)})`);
+  assert.deepEqual(unseen.changes.filter((c) => c.t < 60).map((c) => c.to), [BOTTOM, 1], `a slow output of unknown pace is looked at once, at the bottom, and never walked down (${told(unseen)})`);
   assert.equal(unseen.changes.length, 2, `and that look is not taken again in four hours (${told(unseen)})`);
   for (let at = 5; at < 11; at += 0.25) {
     const r = venue({ hz: 30, full: 8, seconds: 40, hidden: (t) => t < 4, stall: (t) => (Math.abs(t - at) < 0.017 ? 300 : 0) });
@@ -117,6 +119,8 @@ function venue(v) {
   assert.ok(mixed.scale === 0.72 && mixed.changes.length <= 7, `worlds of unequal weight: the level that holds the heaviest, not a change with every world (${told(mixed)})`);
   const thick = venue({ hz: 60, full: 25, seconds: 120, world: 0.7 });
   assert.ok(thick.scale === 0.72 && thick.changes.length === 1, `dives with hardly a second between them: a look carries across them, and a weak GPU is still found (${told(thick)})`);
+  const small = venue({ hz: 60, px: 618 * 1372, full: 200, seconds: 600 });
+  assert.ok(small.scale === 0.42 && small.changes[0].t < small.first + 15 && small.frameMs < 17.5, `a phone's GPU, on a small canvas of fine pixels: far down, as soon, and it holds the pace there (${told(small)})`);
   const g30 = venue({ hz: 30, full: 47, seconds: 600 });
   assert.ok(g30.scale === 0.72 && g30.frameMs < 34, `a weak GPU on a 30 Hz output gives up detail and holds the 30 (${g30.frameMs.toFixed(1)} ms at ${g30.scale})`);
 
@@ -203,10 +207,10 @@ function venue(v) {
   assert.ok(best.scale === 0.72 && best.under(0.72) < 120, `a look that ends at the bottom with its own best does not leave it there (${told(best)})`);
   // ...and where the display is known to be faster, it is looked at again: an hour on, then two (what holds a
   // machine to its own pace can pass, and nothing shows it from where it stands)
-  const eased = venue({ hz: 60, full: 30, fixed: (t) => (t < 600 ? 10 : 0), seconds: 1.1 * HOUR });
+  const eased = venue({ hz: 60, full: 27, fixed: (t) => (t < 600 ? 13.6 : 0), seconds: 1.1 * HOUR });
   assert.ok(eased.at(HOUR - 5) === 1 && eased.scale === 0.72 && eased.frameMs < 17.5, `its own best is looked at again an hour on, and the level that now holds the display's pace is found (${told(eased)})`);
-  const own = venue({ hz: 60, full: 30, fixed: 10, seconds: 4 * HOUR });
-  const again = own.changes.filter((c) => c.to === 0.5 && c.t > 600).map((c) => c.t);
+  const own = venue({ hz: 60, full: 27, fixed: 13.6, seconds: 4 * HOUR });
+  const again = own.changes.filter((c) => c.to === BOTTOM && c.t > 600).map((c) => c.t);
   assert.ok(again.length === 2 && Math.abs(again[0] - HOUR) < 120 && Math.abs(again[1] - 3 * HOUR) < 240 && own.scale === 0.85,
     `where it is still its best, such looks come an hour on, then two hours after that (${again.map((t) => (t / 60).toFixed(0) + ' min')}; ${told(own)})`);
 
@@ -233,9 +237,9 @@ function venue(v) {
   assert.ok(cpu.scale === 1 && looks.length <= 7 && looks.every((t, i) => i < 3 || t - looks[i - 1] >= (looks[i - 1] - looks[i - 2]) * 1.5),
     `a page that is busy every other five minutes: the looks that find nothing come ever further apart (${looks.map((t) => (t / 60).toFixed(0) + ' min')})`);
 
-  // the display's pace unseen, a look to the bottom, a jump back up that fails: the levels between have their turn within the minute
+  // the display's pace unseen, a look to the bottom, a jump back up that fails: the levels between have their turn, one with every world
   const between = venue({ hz: 60, full: 20, fixed: 8, seconds: 600, hidden: (t) => t < 10 });
-  assert.ok(between.at(120) === 0.6 && between.under(0.6, 0, 600) < 60, `a jump back up that fails does not leave it at the bottom for ten minutes (${told(between)})`);
+  assert.ok(between.at(120) === 0.6 && between.under(0.6, 0, 600) < 120, `a jump back up that fails does not leave it at the bottom for ten minutes (${told(between)})`);
 
   // back from a minute away (no frames and no update()): a look finished before it is not judged after it
   for (let at = 40; at < 42; at += 0.05) {

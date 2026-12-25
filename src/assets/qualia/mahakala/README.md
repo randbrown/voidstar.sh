@@ -4,20 +4,19 @@ Textures for the **Mahakala** quale (`src/lib/qualia/fx/mahakala.js`): the
 face of the deity is a real mask, photographed and baked so the shader can
 turn it in parallax, open its jaw, move its eyes and repaint it.
 
-The **Guardian** quale (`src/lib/qualia/fx/guardian.js`) uses the same two
-textures for one of its worlds, where the mask dissolves into a mosaic of
-beads and back (`src/lib/qualia/fx/guardian/world-mahakala.js`), plus a strip
-baked from the cutout that tells it where the jaw opens. That world carries
-its own copy of the anchors it needs from `home.json` (the eyes, the skulls,
-the mouth and the jaw's fade) and of the numbers that go with the strip, so
-re-baking `home` means updating them there too (see the end of this file).
-`npm run check` fails while they disagree.
+The **Guardian** quale (`src/lib/qualia/fx/guardian.js`) builds one of its
+worlds on the same mask, in its own beads, yarn and candy
+(`src/lib/qualia/fx/guardian/world-mahakala.js`). It takes the shape and
+nothing else: the height in `home-relief.png` is the ground his face stands
+on, and the anchors in `home.json` say where the features go. It never loads
+the photograph. That world carries its own copy of the anchors it needs (the
+eyes, the skulls and the mouth), so moving one means copying it into `ART`
+there too. `npm run check` fails while they disagree.
 
 | File | What |
 |---|---|
 | `home-color.webp` | 1024 px RGBA cutout of the mask (straight alpha). The mouth cavity is cut out so the quale can burn a fire behind the teeth. |
 | `home-relief.png` | Half-res data map, lossless. **R** height (0 back plane … 1 nearest), **G** signed distance to the silhouette (0.5 = edge), **B** soft alpha. |
-| `home-jaw.png` | 512×1 data strip across the mouth, lossless, for the Guardian world. **R** the row of the jaw's cut (the top edge of the lower teeth), **G** how rigidly that column's jaw moves (1 across the gap between the tooth rows, easing to 0 beyond its ends, where lips and cheeks stretch), **B** 1 where the column has a gap. Baked from the cutout's alpha by `scripts/bake-guardian-jaw.mjs`. |
 | `home.json` | Hand-placed anchors in 0..1 texture coords (v from the top): the three eyes, the five skulls, the mouth, the jaw line. |
 
 `home` is the blue Mahākāla that hangs by the back door at Randyland2. The
@@ -79,15 +78,3 @@ mask's own colours. After baking, place the anchors by eye in `<name>.json`
 
 The quale currently imports `home-*` by name. To add a second mask, bake it
 under a new name and add it beside the `home` imports at the top of the fx.
-
-After re-baking `home`, or moving one of its anchors, bake the Guardian
-world's jaw strip again:
-
-```sh
-node scripts/bake-guardian-jaw.mjs
-```
-
-It measures the gap between the tooth rows from the new cutout, writes
-`home-jaw.png` and prints a `JAW` block. Paste that block over the one in
-`src/lib/qualia/fx/guardian/world-mahakala.js`, and copy any anchor that
-moved into `ART` beside it. `npm run check` says so if either was missed.

@@ -1,5 +1,6 @@
 // Guardian — GL plumbing: programs that build without stalling the page, the
-// render targets the frame is assembled in, and images that load on the side.
+// render targets the frame is assembled in, images that load on the side, and
+// the strip of numbers the shaders look things up in.
 //
 // Why a builder of its own: the world shaders are large, and asking a program
 // for its link status before the driver is done blocks the main thread — the
@@ -151,22 +152,79 @@ export function makeBuilder(gl) {
 }
 
 /**
+ * Rows of numbers a shader looks up at a place it works out per pixel (a
+ * bead's colour, a band of the spectrum), w to a row, as a texture that blends
+ * between neighbours and goes round and round. Not as arrays of uniforms: an
+ * array read at a computed place is written out in full at each of the hundreds
+ * of places a world asks for a colour, and took most of the time its shader
+ * took to build.
+ */
+export function makeStrip(gl, w, rows) {
+  const data = new Float32Array(w * rows * 4);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, rows, 0, gl.RGBA, gl.FLOAT, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return {
+    tex, data,
+    /** Fill a row with colours (three numbers each), over and over until it is full. */
+    colours(row, from) {
+      for (let i = 0, o = row * w * 4; i < w; i++, o += 4) {
+        const k = (i * 3) % from.length;
+        data[o] = from[k]; data[o + 1] = from[k + 1]; data[o + 2] = from[k + 2];
+      }
+    },
+    /** Fill a row with single numbers. */
+    values(row, from) { for (let i = 0, o = row * w * 4; i < w; i++, o += 4) data[o] = from[i]; },
+    /** Hand the rows to the GPU, once they are filled. Leaves TEXTURE_2D unbound. */
+    send() {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, rows, gl.RGBA, gl.FLOAT, data);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    },
+    dispose() { gl.deleteTexture(tex); },
+  };
+}
+
+/**
  * Render targets. Half-float where the context can render to it (so glints
- * and portal light can exceed 1 and bloom), 8-bit otherwise.
+ * and portal light can exceed 1 and bloom), 8-bit otherwise. A target may have
+ * further pictures beside its colour (`more` of them), and a target may be
+ * nothing but such a picture (`data`): 8 bits a channel whatever the context
+ * can do, read texel by texel.
  */
 export function makeTargets(gl) {
   let hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
 
   function alloc(t, w, h) {
     gl.bindTexture(gl.TEXTURE_2D, t.tex);
-    if (hdr) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    if (hdr && t.one) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, w, h, 0, gl.RED, gl.HALF_FLOAT, null);
+    else if (hdr && !t.data) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
     else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, t.data ? gl.NEAREST : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, t.data ? gl.NEAREST : gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, t.wrap);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, t.wrap);
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+    if (t.more.length) {
+      const bufs = [gl.COLOR_ATTACHMENT0];
+      for (let i = 0; i < t.more.length; i++) {
+        gl.bindTexture(gl.TEXTURE_2D, t.more[i]);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1 + i, gl.TEXTURE_2D, t.more[i], 0);
+        bufs.push(gl.COLOR_ATTACHMENT1 + i);
+      }
+      gl.drawBuffers(bufs);
+    }
     if (t.rbo) {
       gl.bindRenderbuffer(gl.RENDERBUFFER, t.rbo);
       gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
@@ -181,7 +239,8 @@ export function makeTargets(gl) {
     w = Math.max(1, w | 0); h = Math.max(1, h | 0);
     if (t.w === w && t.h === h && t.ok && t.hdr === hdr) return t;
     let ok = alloc(t, w, h);
-    if (!ok && hdr && !gl.isContextLost()) { hdr = false; ok = alloc(t, w, h); }       // a context that refuses float targets after all
+    if (!ok && hdr && t.one && !gl.isContextLost()) { t.one = false; ok = alloc(t, w, h); }     // a context that will only draw into all four channels
+    if (!ok && hdr && !t.data && !gl.isContextLost()) { hdr = false; ok = alloc(t, w, h); }       // a context that refuses float targets after all
     t.w = w; t.h = h; t.ok = ok; t.hdr = hdr;
     if (ok) {
       gl.viewport(0, 0, w, h);
@@ -193,14 +252,15 @@ export function makeTargets(gl) {
     return t;
   }
 
-  function make({ depth = false, wrap = gl.CLAMP_TO_EDGE } = {}) {
-    return { tex: gl.createTexture(), fbo: gl.createFramebuffer(), rbo: depth ? gl.createRenderbuffer() : null, wrap, w: 0, h: 0, ok: false, hdr: false };
+  function make({ depth = false, wrap = gl.CLAMP_TO_EDGE, more = 0, data = false, one = false } = {}) {
+    return { tex: gl.createTexture(), data, one, more: Array.from({ length: more }, () => gl.createTexture()), fbo: gl.createFramebuffer(), rbo: depth ? gl.createRenderbuffer() : null, wrap, w: 0, h: 0, ok: false, hdr: false };
   }
 
   function free(t) {
     if (!t) return;
     gl.deleteFramebuffer(t.fbo);
     gl.deleteTexture(t.tex);
+    for (const x of t.more) gl.deleteTexture(x);
     if (t.rbo) gl.deleteRenderbuffer(t.rbo);
     t.ok = false; t.w = t.h = 0;
   }

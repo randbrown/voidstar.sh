@@ -4,7 +4,8 @@
 //                                               ↑   │
 //                                               └───┘  the last composed frame
 //
-// compose  moves the picture (the rings a kick sends out, a lens that
+// compose  turns the relief, so that what stands high passes in front of what
+//          lies low; moves the picture (the rings a kick sends out, a lens that
 //          breathes), folds it in a kaleidoscope's mirrors, and lays old light
 //          in behind the figure: echoes of its silhouette fanning outward, and
 //          trails. The figure itself is never folded or painted over, so the
@@ -62,6 +63,41 @@ out vec4 outColor;
 vec3 safe(vec3 c) { return mix(clamp(c, 0.0, 64.0), vec3(0.0), isnan(c)); }
 `;
 
+// The relief, half size and smooth, for turning it: heights from -SUNK to 1.1 world units, as 0 .. 1. The highest
+// of the pixels round about counts, so the point of a spike stays as high as the spike, and a groove that would only
+// fray the picture as it turns is gone; then it is softened once (by the bloom's own filter), so that an edge has a
+// direction, and not that of its pixels.
+// What lies behind the figure (below 0) is drawn up close to it: a step from the figure all the way down to the
+// mandala would open gaps wider than there is anything to fill them with.
+const SUNK = 0.35;             // how much of its depth is left it…
+const DEEP = 0.75 * SUNK;      // …which puts the mandala this far down
+const SPAN = 1.1 + SUNK;
+const RELIEF_FRAG = HEAD + /* glsl */`
+uniform sampler2D uForm;   // what the worlds wrote: 24 bits over -1 .. 3 (see MAIN in ./kit.js)
+void main() {
+  ivec2 at = ivec2(gl_FragCoord.xy) * 2, most = textureSize(uForm, 0) - 1;
+  float h = 0.0;
+  for (int i = 0; i < 16; i++)
+    h = max(h, dot(texelFetch(uForm, clamp(at + ivec2((i & 3) - 1, (i >> 2) - 1), ivec2(0), most), 0).rgb, vec3(3.98437524, 0.0155639658, 0.0000607967414)));
+  h = h < 1.0 ? h * ${SUNK.toFixed(2)} : h - ${(1 - SUNK).toFixed(2)};
+  outColor = vec4(h * ${(1 / SPAN).toFixed(6)}, 0.0, 0.0, 1.0);
+}
+`;
+// …and how high it reaches round about: the frame in cells, each knowing the highest that stands in it or in the eight
+// next to it. Made in two goes, the cells and then a cell with its neighbours.
+const CELLS = 60;              // to the frame's height
+const TALL_FRAG = HEAD + /* glsl */`
+uniform sampler2D uForm;
+uniform ivec3 uBox;        // how many texels it is from one cell to the next, how many to look at (each way), and from where on
+void main() {
+  ivec2 at = ivec2(gl_FragCoord.xy) * uBox.x + uBox.z, most = textureSize(uForm, 0) - 1;
+  float h = 0.0;
+  for (int y = 0; y < uBox.y; y++)
+    for (int x = 0; x < uBox.y; x++) h = max(h, texelFetch(uForm, clamp(at + ivec2(x, y), ivec2(0), most), 0).r);
+  outColor = vec4(h, 0.0, 0.0, 1.0);
+}
+`;
+
 // The scene, moved and folded, over what the last frame left behind.
 //
 // Positions are in screen units (y up, half the height is 1), like the
@@ -75,6 +111,11 @@ vec3 safe(vec3 c) { return mix(clamp(c, 0.0, 64.0), vec3(0.0), isnan(c)); }
 const COMPOSE_FRAG = HEAD + /* glsl */`
 uniform sampler2D uScene;  // this frame: colour, and in alpha how much of the pixel is the figure
 uniform sampler2D uPrev;   // the last composed frame
+uniform sampler2D uForm;   // the relief, half size (see RELIEF_FRAG)
+uniform sampler2D uTall;   // the highest of it round about (see TALL_FRAG)
+uniform vec3 uCell;        // how many of its cells go to the frame's width and height; how far aside one look at it reaches (screen units)
+uniform vec4 uTurn;        // how the relief is turned: what stands a unit high is seen this far aside (xy, screen units), and this much
+                           // further out from the anchor than what lies behind it all (z, a fraction); w: 1 when it is turned at all
 uniform float uAspect;
 uniform vec2 uCtr;         // the figure's anchor
 uniform vec3 uRing[${RINGS}];     // the rings a kick sends out: radius, push, 1 / width
@@ -119,11 +160,86 @@ vec3 oldLight(vec2 x, float fade) {
   return t.rgb * (min(1.0, uFeed.z / max(max(t.r, max(t.g, t.b)), 1e-5)) * fade * mix(max(uFeed.y, 1.0 - lit), uFeed.x, figure));
 }
 
+// The scene between its pixels, as sharp as it is on them (Catmull-Rom, in five looks; a blaze gets no dark ring round it).
+vec4 between(vec2 uv) {
+  vec2 px = 1.0 / vec2(textureSize(uScene, 0)), at = uv / px, c = floor(at - 0.5) + 0.5, f = at - c;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w = 1.0 - w0 - w3;
+  vec2 mid = (c + f * (0.5 + f * (2.0 - 1.5 * f)) / w) * px, lo = (c - 1.0) * px, hi = (c + 2.0) * px;
+  vec4 m = textureLod(uScene, mid, 0.0);
+  vec4 l = textureLod(uScene, vec2(lo.x, mid.y), 0.0), r = textureLod(uScene, vec2(hi.x, mid.y), 0.0);
+  vec4 d = textureLod(uScene, vec2(mid.x, lo.y), 0.0), u = textureLod(uScene, vec2(mid.x, hi.y), 0.0);
+  float wm = w.x * w.y, wl = w0.x * w.y, wr = w3.x * w.y, wd = w.x * w0.y, wu = w.x * w3.y;
+  return clamp((m * wm + l * wl + r * wr + d * wd + u * wu) / (wm + wl + wr + wd + wu), min(m, min(min(l, r), min(d, u))), max(m, max(max(l, r), max(d, u))));
+}
+
+// Beyond the frame's edge the picture goes on as its own mirror image: nothing is drawn out there.
+vec2 within(vec2 uv) { return 1.0 - abs(1.0 - abs(uv)); }
+// How high the relief stands at x, in world units.
+float high(vec2 x) {
+  vec2 half_ = 2.0 * vec2(textureSize(uForm, 0));                      // (an odd size, halved, is rounded up)
+  return textureLod(uForm, within(toUv(x)) * vec2(textureSize(uScene, 0)) / half_, 0.0).r * ${SPAN.toFixed(3)} - ${SUNK.toFixed(3)};
+}
+// …and the most it reaches within a cell of x.
+float tall(vec2 x) { return texelFetch(uTall, min(ivec2(within(toUv(x)) * uCell.xy), textureSize(uTall, 0) - 1), 0).r * ${SPAN.toFixed(3)} - ${SUNK.toFixed(3)}; }
+// What is seen at p of a relief that is turned: the first of it that the line of sight meets, coming down from
+// above. So what stands high passes in front of what lies low, and shows its flank. It turns about the portal:
+// there, and in the window, everything stays where it is.
+// z: how much of its light is left there.
+vec3 seen(vec2 p) {
+  float still = smoothstep(0.02, 0.22, length(p - uWin.xy));
+  vec2 out_ = (p - uCtr) * (uTurn.z * still), e = uTurn.xy * still + out_;
+  float aside = length(e), far = aside * 0.5 * float(textureSize(uScene, 0).y);     // how many pixels aside a unit of height is seen
+  if (far < 0.05) return vec3(p, 1.0);
+  p -= ${DEEP.toFixed(3)} * out_;                                                   // (where the mandala lies: that stays in its place, or the frame's edge would show)
+  const float TOP = 1.02, FLOOR = -${(0.98 * SUNK).toFixed(3)};
+  // Through the air above it all, as far at a time as nothing round about reaches up.
+  float b = TOP, hop = uCell.z / aside;
+  for (int i = 0; i < 8; i++) {
+    float to = max(max(b - hop, tall(p - b * e)), FLOOR);
+    if (to > b - 0.01) break;
+    b = to;
+  }
+  // Then in steps of three pixels, and of half that close over anything: a line of sight that grazes the crest of a
+  // spike would slip through it between two of them, and the one next to it not. (Longer ones where it leans so far
+  // that it would never reach the ground.)
+  float stride = max(1.5 / max(far, 9.0), (b - FLOOR) / 64.0), a = b, ha = b, hb = high(p - b * e);
+  for (int i = 0; i < 64 && hb < b && b > FLOOR; i++) { a = b; ha = hb; b = max(b - (b - hb > 0.25 ? 2.0 * stride : stride), FLOOR); hb = high(p - b * e); }
+  if (hb >= b && a > b) {
+    // Between these two: on a slope along the line from the one to the other, at a step closer by halves.
+    bool steep = hb - ha > 0.7 * (a - b);
+    for (int i = 0; i < (steep ? 6 : 1) && (a - b) * far > 0.6; i++) {
+      float m = mix(b, a, steep ? 0.5 : (hb - b) / max((hb - b) + (a - ha), 1e-5)), hm = high(p - m * e);
+      if (hm < m) { a = m; ha = hm; } else { b = m; hb = hm; }
+    }
+    b = mix(b, a, (hb - b) / max((hb - b) + (a - ha), 1e-5));
+    if (!steep) return vec3(p - b * e, 1.0);
+    // Which way is uphill there? Where the relief climbs faster than it goes aside, that is no slope but the side
+    // of a form that stands clear of what lies behind it, and nothing was painted in between. What lies outside
+    // that edge is mirrored into the gap, and it is in the form's shadow.
+    vec2 x = p - b * e, u = vec2(2.0 / float(textureSize(uScene, 0).y), 0.0), w = 5.0 * u;
+    vec2 up = vec2(high(x + w.xy) - high(x - w.xy), high(x + w.yx) - high(x - w.yx)) / (2.0 * w.x);
+    if (dot(up, e) > 1.0) {
+      float climb = length(up);
+      vec2 away = -up / climb;
+      float lo = min(high(x + 6.0 * u.x * away), b);
+      vec2 under = p - lo * e;
+      // (mirrored about the foot of that side, not about where it is met, or the form's own rim would show again beside it)
+      return vec3(under + away * (2.0 * max(dot(x - under, away), 0.0) + (b - lo) / climb + u.x), 1.0 - 0.6 * smoothstep(0.0, 0.25, b - lo));
+    }
+  }
+  return vec3(p - b * e, 1.0);
+}
+// The scene, as it is seen at p.
+vec4 look(vec2 p) {
+  vec3 x = uTurn.w > 0.5 ? seen(p) : vec3(p, 1.0);
+  return between(within(toUv(x.xy))) * vec4(vec3(x.z), 1.0);
+}
+
 void main() {
   vec2 p = (vUv - 0.5) * vec2(2.0 * uAspect, 2.0);
   vec2 v = p - uCtr;
 
-  // Rings and the lens move the picture: this pixel shows what lies at p + off.
+  // Rings and the lens move the picture: this pixel shows what is seen at p + off.
   // (Kept as an offset, so that with neither at work it is exactly zero.)
   vec2 off = vec2(0.0);
   if (uLens.z > 0.5) {
@@ -142,9 +258,9 @@ void main() {
     vec2 w = v + off;
     off -= w * (uLens.x * exp(-dot(w, w) * uLens.y));
   }
-  // (with neither at work the scene is fetched, not filtered: a pass with
+  // (with nothing at work the scene is fetched, not filtered: a pass with
   // nothing to move hands the picture on to the last bit)
-  vec4 s = uLens.z > 0.5 || uLens.x != 0.0 ? texture(uScene, vUv + off / vec2(2.0 * uAspect, 2.0))
+  vec4 s = uLens.z > 0.5 || uLens.x != 0.0 || uTurn.w > 0.5 ? look(p + off)
                                            : texelFetch(uScene, ivec2(vUv * vec2(textureSize(uScene, 0))), 0);
 
   // The mirrors. The wedge left untouched points up from where they meet;
@@ -160,7 +276,7 @@ void main() {
       // there is the scene to the last bit.
       if (abs(da) > 1e-5) {
         float cs = cos(da), sn = sin(da);
-        vec3 m = textureLod(uScene, toUv(uFold.xy + vec2(w.x * cs + w.y * sn, w.y * cs - w.x * sn)), 0.0).rgb;
+        vec3 m = look(uFold.xy + vec2(w.x * cs + w.y * sn, w.y * cs - w.x * sn)).rgb;
         // The mirrored world goes in behind the true figure: the face stays
         // whole and the mandala is made around it. What is mirrored counts as
         // background from here on (alpha 0), not as figures: it is not echoed,
@@ -257,8 +373,8 @@ vec3 shoulder(vec3 x) {
 // Light brought into 0..1, so that in an average one blazing texel does not drown the others.
 vec3 soft(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
 vec3 tap(vec2 uv) { return soft(textureLod(uScene, uv, 0.0).rgb); }
-// The worlds take the slope of their relief over blocks of four pixels, which
-// leaves steps and dots along every rim. So the picture is averaged, a pixel or
+// The light takes one look at each pixel, which leaves steps along slanting rims
+// and dots along fine ones. So the picture is averaged, a pixel or
 // so each way, along whatever edge runs through it and never across: the rims
 // come out clean and nothing goes soft. (As far in every direction: the usual
 // filters reach further along the axes, and draw a cross on every small highlight.)
@@ -306,6 +422,7 @@ void main() {
 `;
 
 const sat = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const ONE = { one: true };     // a target of single numbers (heights)
 
 /**
  * @param {WebGL2RenderingContext} gl
@@ -329,6 +446,8 @@ export function makePost(gl, builder, targets) {
     lens: 0,         // the lens over the figure: + swells its middle, - pinches it (a fraction)
     fringe: 0,       // colour fringing: how far apart red and blue are pulled at the frame's corners (uv)
     rings: new Float32Array(3 * RINGS),      // the rings a kick sends out: radius, push, 1 / width of each
+    turn: new Float32Array(3),               // how the relief is turned: how far what stands a unit high is seen aside
+                                             // (x, y: screen units), and further out from the anchor (a fraction)
     // the figure on screen: its centre (what the mirrors, the echoes and the rings are centred on) and its radius
     anchor: new Float32Array(2),
     reach: 1,
@@ -340,6 +459,8 @@ export function makePost(gl, builder, targets) {
   let rw = 0, rh = 0;
   // The composed frame and the one before it; made the first time they are wanted.
   let histA = null, histB = null, haveHistory = false;
+  // The relief as compose turns it, the same softened, its cells, and those with their neighbours (made the first time it does).
+  let relief = null, soft = null, cells = null, tall = null;
   let bloomIn = 0;                 // 0..1: the bloom comes up over a moment once its passes are built, never in a step
   const bloom = [];
   const v4 = new Float32Array(4), v3 = new Float32Array(3);
@@ -371,12 +492,14 @@ export function makePost(gl, builder, targets) {
     addPrograms(which) {
       if (which === 'first') builder.add('final', FULLSCREEN_VERT, FINAL_FRAG);
       else {
+        builder.add('relief', FULLSCREEN_VERT, RELIEF_FRAG);
+        builder.add('tall', FULLSCREEN_VERT, TALL_FRAG);
         builder.add('compose', FULLSCREEN_VERT, COMPOSE_FRAG);
         builder.add('down', FULLSCREEN_VERT, DOWN_FRAG);
         builder.add('up', FULLSCREEN_VERT, UP_FRAG);
       }
     },
-    keys: ['final', 'compose', 'down', 'up'],
+    keys: ['final', 'relief', 'tall', 'compose', 'down', 'up'],
 
     /** Can a frame reach the canvas yet? */
     ready() { return !!on('final'); },
@@ -393,10 +516,10 @@ export function makePost(gl, builder, targets) {
     },
 
     /**
-     * scene → canvas (W x H device px). Expects: blend, depth, scissor off; the
-     * fullscreen-triangle VAO bound. Leaves the canvas framebuffer bound.
+     * scene → canvas (W x H device px); form: the relief of what is in it. Expects: blend,
+     * depth, scissor off; the fullscreen-triangle VAO bound. Leaves the canvas framebuffer bound.
      */
-    render(scene, W, H) {
+    render(scene, form, W, H) {
       const fin = on('final');
       if (!fin) return false;
       const c = controls;
@@ -408,9 +531,44 @@ export function makePost(gl, builder, targets) {
       // ── compose ──
       const comp = on('compose');
       const trails = sat(c.trails), echo = sat(c.echo), mirrors = sat(c.mirrors);
-      let ringsOut = 0;
+      let ringsOut = 0, cell = 1;
       for (let i = 0; i < RINGS; i++) if (c.rings[i * 3 + 1] > 0) ringsOut = 1;
-      if (comp && (trails > 0.004 || echo > 0.004 || mirrors > 0 || c.lens !== 0 || ringsOut)) {
+      const down = on('down'), up = on('up'), flat = on('relief'), high = on('tall');
+      let turned = comp && flat && up && high && (c.turn[0] !== 0 || c.turn[1] !== 0 || c.turn[2] !== 0) ? 1 : 0;
+      if (turned) {
+        relief = targets.size(relief || targets.make(ONE), (rw + 1) >> 1, (rh + 1) >> 1);
+        soft = targets.size(soft || targets.make(ONE), relief.w, relief.h);
+        cell = Math.max(4, Math.round(relief.h / CELLS));
+        cells = targets.size(cells || targets.make(ONE), Math.ceil(relief.w / cell), Math.ceil(relief.h / cell));
+        tall = targets.size(tall || targets.make(ONE), cells.w, cells.h);
+        if (relief.ok && soft.ok && cells.ok && tall.ok) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, relief.fbo);
+          gl.viewport(0, 0, relief.w, relief.h);
+          gl.useProgram(flat.prog);
+          gl.bindTexture(gl.TEXTURE_2D, form);
+          gl.uniform1i(flat.U('uForm'), 0);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, soft.fbo);
+          gl.useProgram(up.prog);
+          gl.bindTexture(gl.TEXTURE_2D, relief.tex);
+          gl.uniform1i(up.U('uSrc'), 0);
+          gl.uniform1f(up.U('uGain'), 1);
+          gl.uniform2f(up.U('uTexel'), 0.5 / relief.w, 0.5 / relief.h);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.useProgram(high.prog);
+          gl.uniform1i(high.U('uForm'), 0);
+          gl.viewport(0, 0, tall.w, tall.h);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, cells.fbo);
+          gl.bindTexture(gl.TEXTURE_2D, soft.tex);
+          gl.uniform3i(high.U('uBox'), cell, cell, 0);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, tall.fbo);
+          gl.bindTexture(gl.TEXTURE_2D, cells.tex);
+          gl.uniform3i(high.U('uBox'), 1, 3, -1);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+        } else turned = 0;
+      }
+      if (comp && (trails > 0.004 || echo > 0.004 || mirrors > 0 || c.lens !== 0 || ringsOut || turned)) {
         if (!histA) {
           histA = targets.make({ wrap: gl.MIRRORED_REPEAT });
           histB = targets.make({ wrap: gl.MIRRORED_REPEAT });
@@ -425,7 +583,16 @@ export function makePost(gl, builder, targets) {
           gl.activeTexture(gl.TEXTURE1);
           gl.bindTexture(gl.TEXTURE_2D, haveHistory && histB.ok ? histB.tex : blank);
           gl.uniform1i(comp.U('uPrev'), 1);
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, turned ? soft.tex : blank);
+          gl.uniform1i(comp.U('uForm'), 2);
+          gl.activeTexture(gl.TEXTURE3);
+          gl.bindTexture(gl.TEXTURE_2D, turned ? tall.tex : blank);
+          gl.uniform1i(comp.U('uTall'), 3);
           gl.activeTexture(gl.TEXTURE0);
+          // (a look at the cells holds for one cell round about, less the texel or so that high() blends over)
+          gl.uniform3f(comp.U('uCell'), 0.5 * rw / cell, 0.5 * rh / cell, (cell - 1.5) * 4 / rh);
+          gl.uniform4f(comp.U('uTurn'), c.turn[0], c.turn[1], c.turn[2], turned);
           gl.uniform1f(comp.U('uAspect'), aspect);
           gl.uniform2fv(comp.U('uCtr'), c.anchor);
           gl.uniform3fv(comp.U('uRing[0]'), c.rings);
@@ -454,7 +621,6 @@ export function makePost(gl, builder, targets) {
       } else haveHistory = false;
 
       // ── bloom ──
-      const down = on('down'), up = on('up');
       let bloomTex = blank, bloomSum = 1;
       if (c.glow > 0.004 && down && up) {
         if (!bloom.length) for (let i = 0; i < BLOOM_LEVELS; i++) bloom.push(targets.size(targets.make(), levelW(i), levelH(i)));
@@ -519,7 +685,11 @@ export function makePost(gl, builder, targets) {
     dispose() {
       targets.free(histA);
       targets.free(histB);
-      histA = histB = null;
+      targets.free(relief);
+      targets.free(soft);
+      targets.free(cells);
+      targets.free(tall);
+      histA = histB = relief = soft = cells = tall = null;
       for (const t of bloom) targets.free(t);
       bloom.length = 0;
       gl.deleteTexture(blank);

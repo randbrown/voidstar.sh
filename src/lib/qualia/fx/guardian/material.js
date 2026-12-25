@@ -1,11 +1,11 @@
 // Guardian — the looks: what the figure is made of, and what moves it. Pure
 // (no GL, no DOM) and allocation-free per step, so it can be checked in node.
 //
-// A look is a row of strengths, one per material term the kit lights (uM[] in
-// the shaders, L_* in ./kit.js), and two wishes for the post chain. The
-// director deals one to each world beside its palette and eases it, so the
-// world in a portal's window can wear another look than the one we are in and
-// a change of look arrives by the dive. The drivers (uMx[], X_* in the kit)
+// A look is a row of strengths, one per material term of the paint (./kit.js)
+// and its light (./light.js; uM[] in the shaders, L_* by name), and two wishes
+// for the post chain. The director deals one to each world beside its palette
+// and eases it, so the world in a portal's window can wear another look than
+// the one we are in and a change of look arrives by the dive. The drivers (uMx[], X_* in the kit)
 // are one set for the whole picture: slow phases, and the music with enough
 // mass that light can follow it.
 
@@ -26,7 +26,7 @@ export const NX = 8;
 
 /**
  * The looks. Every strength is 0..1 and 0 means "as painted": with all of them
- * at 0 a world draws exactly the picture it drew before there were looks.
+ * at 0 there is paint, relief and light, and nothing besides.
  *
  *   flow   colour runs along crowns, coils and tongues        chase  the palette steps on with every kick
  *   iri    a thin film turns the paint's hue at every edge    pearl  glossy paint turns to mother-of-pearl
@@ -47,7 +47,7 @@ export const NX = 8;
  * flow at 1 is restless.
  */
 export const LOOKS = {
-  // the picture as painted: the regression guard, and a look in its own right
+  // the picture as painted: what the other looks are measured against, and a look in its own right
   plain: { flow: 0, chase: 0, iri: 0, pearl: 0, wave: 0, spark: 0, depth: 0, rim: 0, sss: 0, emis: 0, neon: 0, echo: 0, bloom: 1 },
   // the canon: glossy rainbow beads with more body to them, colour running gently
   // along them, a ring from every kick, a few beads that are lamps

@@ -50,6 +50,29 @@ vec3 world(vec2 q) {
   lash *= 0.72 + 0.20 * cos(TAU * (pi / 7.0 - uTime * 0.09));    // a slow light goes round them
   col += mix(uPal[1], uPal[5], ss(0.60, 0.60 + 2.0 * hl, sl.y)) * lash;
 
+  // Round it all a lotus drawn in light, ring beyond ring to the edge of the picture, each as deep as its petals are
+  // wide and set between those of its neighbours. It opens from the eye outward as the sigil wakes, and a kick runs
+  // out through it.
+  float lg = log(max(r, 0.05) / 1.16) / 0.46;
+  if (lg > -0.40) {
+    float px = gPx / (0.46 * r), g = max(0.55 * w / (0.46 * r), 0.70 * px);       // a pixel, and a line, in rings
+    for (int i = 0; i < 2; i++) {
+      float ri = floor(lg + 0.5) - float(i), y = lg - ri - 0.5;                    // the two rings whose petals reach this far
+      if (ri < 0.0) continue;
+      float way = 2.0 * mod(ri, 2.0) - 1.0, seen = ss(0.0, 1.2, uE[3] * 7.0 - ri) * exp(-0.34 * ri);
+      float x = abs(fract(an * 14.0 + 0.5 * mod(ri, 2.0) + 0.5) - 0.5);            // from the nearest petal's middle, in cells
+      float d1 = length(vec2(x + 0.55, y)) - 1.00, d2 = length(vec2(x + 0.62, y - 0.06)) - 0.86;   // a petal in a petal: each two arcs that meet in a point
+      float lamp = 0.50 + 0.50 * cos(TAU * (2.0 * way * an + 0.35 * lg - 0.13 * uTime));   // a slow light goes round it, ring against ring
+      float t = line(d1, g) + 0.55 * line(d2, 0.7 * g) + 0.40 * line(x, 0.6 * g) * ss(0.0, -0.05, d2);
+      col += mix(uPal[1 + int(mod(ri, 3.0))], uPal[4 + int(mod(ri, 4.0))], ss(-0.6, 0.6, y)) * t * seen
+           * (0.16 + 0.50 * lamp + 0.60 * beat * exp(-0.6 * ri));
+    }
+    // and a string of dots between one ring and the next, for the highs
+    float kb = floor(lg + 0.5);
+    vec2 bd = vec2((fract((an + (2.0 * mod(kb, 2.0) - 1.0) * uTime * 0.004) * 42.0) - 0.5) / 3.0, lg - kb);
+    if (kb > 0.0) col += lead * clamp((0.026 - length(bd)) / px + 0.5, 0.0, 1.0) * ss(0.0, 1.2, uE[3] * 7.0 - kb) * exp(-0.30 * kb) * (0.40 + 0.9 * uAudio.z);
+  }
+
   // the iris: a ring, fibres, a ring of sparks for the highs, the two slowly
   // counter-turning; the pupil dilates with the bass
   float R = 0.345 + 0.020 * bass, Rp = 0.125 + 0.025 * br + 0.075 * bass;
@@ -100,6 +123,7 @@ export default {
     const w = Math.min(1, Math.max(0, (c.u - 0.5) / 0.5));
     e[1] = Math.exp(-w * 26);                              // the star's glare: gone early in the dive
     e[2] = 1 - blinkAt(c.t) * (1 - smooth(0.5, 0.53, c.u));   // the lids; no blink outlasts the start of the dive
+    e[3] = smooth(0.4, 3.4, c.t);                          // how far the lotus round it has opened
     return e;                                              // the portal is the pupil, at the origin
   },
   frame(aspect, e, cam) { cam[0] = 0; cam[1] = 0; cam[2] = Math.min(0.74, aspect * 0.80); return cam; },

@@ -4,22 +4,27 @@
 // the next world nested inside it.
 //
 // How it is drawn (see ./guardian/kit.js): "pillow relief" — 2D signed-distance
-// primitives inflated into height, lit from the height field's screen
-// derivative. No raymarch, no mesh; a world is one fragment pass.
+// primitives inflated into height. No raymarch, no mesh: one fragment pass
+// paints a world and leaves its relief beside it, and two more light that.
 //
 // The frame:
-//   1. the world we are in            → scene target (half-float where possible);
-//      + during a dive, the next world, as a disc drawn nearer than the frame,
-//        so the depth test spares the outer world what the window covers.
+//   1. the world we are in            → four targets: its own glow (half-float where possible),
+//      + during a dive, the next        its paint, its relief, and what it is made of
+//        world, as a disc drawn nearer than the frame, so the depth test
+//        spares the outer world what the window covers.
 //        Its alpha is the figure's coverage: what the passes below keep whole
-//   2. compose   (optional)           → rings and a lens that move the picture, a kaleidoscope,
-//                                       and old light laid in behind the figure (echoes, trails)
-//   3. bloom     (optional)           → dual-filter chain; light above paper white glows
-//   4. grade                          → canvas, alpha 1
+//   2. light                          → scene target: shadows and hollows at half size, then slopes,
+//                                       highlights and mirrorings, for both worlds alike
+//   3. compose   (optional)           → the relief turned in depth, rings and a lens that move the
+//                                       picture, a kaleidoscope, and old light laid in behind the
+//                                       figure (echoes, trails)
+//   4. bloom     (optional)           → dual-filter chain; light above paper white glows
+//   5. grade                          → canvas, alpha 1
 //
 // The pieces:
-//   ./guardian/kit.js          shared GLSL (pillow kit, primitives, eye, throat, light)
+//   ./guardian/kit.js          shared GLSL (pillow kit, primitives, fine ornament, eye, throat, mandala)
 //   ./guardian/world-*.js      one file per kind of world: GLSL chunk + genome + events + framing
+//   ./guardian/light.js        what lights the worlds: shadows, hollows, highlights
 //   ./guardian/director.js     the journey: life phases, the dive camera, palettes (pure)
 //   ./guardian/senses.js       the one door for what comes from outside: sliders, clock, music, performer (pure)
 //   ./guardian/brain.js        ears: kicks, tempo and beat grid, builds and drops, spectrum (pure)
@@ -37,8 +42,9 @@
 // first draw, so nothing is left to hitch once the journey is under way.
 
 import { makeFullscreenTri } from '../webgl.js';
-import { HEAD, KIT, MAIN, mandala, WORLD_VERT, DISC_VERTS } from './guardian/kit.js';
-import { makeBuilder, makeTargets, makeImages } from './guardian/engine.js';
+import { HEAD, KIT, MAIN, NSPEC, mandala, WORLD_VERT, DISC_VERTS } from './guardian/kit.js';
+import { makeLight } from './guardian/light.js';
+import { makeBuilder, makeTargets, makeImages, makeStrip } from './guardian/engine.js';
 import { makePost } from './guardian/post.js';
 import { makePostDrive, MIRRORS, AUTO } from './guardian/post-drive.js';
 import { makeDirector, PALETTE_IDS } from './guardian/director.js';
@@ -47,16 +53,13 @@ import { makeSenses } from './guardian/senses.js';
 import { makeGovernor } from './guardian/governor.js';
 import { clamp, ease } from './guardian/util.js';
 import { WORLDS as TYPES } from './guardian/worlds.js';
-// The Mahākāla mask art (see src/assets/qualia/mahakala/README.md), shared with the mahakala quale.
-import mahakalaColorUrl  from '../../../assets/qualia/mahakala/home-color.webp?url';
+// The relief of the Mahākāla mask (see src/assets/qualia/mahakala/README.md), shared with the mahakala quale.
+// Its shape is all that is used of it: no photograph is ever drawn here.
 import mahakalaReliefUrl from '../../../assets/qualia/mahakala/home-relief.png?url';
-import mahakalaJawUrl    from '../../../assets/qualia/mahakala/home-jaw.png?url';
 
 // Images a world may ask for by name (worlds stay free of asset imports, so they load anywhere).
 const ASSETS = {
-  'mahakala-color': mahakalaColorUrl,
   'mahakala-relief': mahakalaReliefUrl,
-  'mahakala-jaw': mahakalaJawUrl,
 };
 
 // What the selects offer (the first is where each starts: see ./guardian/senses.js).
@@ -74,7 +77,7 @@ const memory = { seed: 1, index: 0, seedParam: -1 };
 const learnt = {};
 
 // Internal resolution: the longest side the worlds are rendered at.
-const DETAIL = { auto: 1920, full: 1920, balanced: 1440, light: 1024 };
+const DETAIL = { auto: 1920, ultra: 3840, full: 1920, balanced: 1440, light: 1024 };
 
 /** A journey seed for "tonight": the same worlds all night (it turns over at noon, not at midnight), new ones tomorrow. */
 function tonightSeed() {
@@ -87,7 +90,7 @@ export default {
   id: 'guardian',
   name: 'Guardian',
   contextType: 'webgl2',
-  maxDpr: 1.0,
+  maxDpr: 1.5,
 
   params: [
     // what kind of world to travel through: any change arrives by a dive
@@ -118,7 +121,8 @@ export default {
     { id: 'mirrors',  label: 'mirrors',  type: 'select', options: MIRROR_COUNTS, default: 'auto' },
     // echoes of the figure's silhouette, fanning out behind it
     { id: 'echo',     label: 'echo',     type: 'range', min: 0, max: 1, step: 0.01, default: 0 },
-    // how far the picture itself gives: the rings a kick sends out, the breathing lens, the colour fringing
+    // how far the picture itself gives: the relief turning in depth, its slow liquid sway, the rings a kick sends out,
+    // the breathing lens, the colour fringing
     { id: 'trip',     label: 'trip',     type: 'range', min: 0, max: 1, step: 0.01, default: 0.5 },
     { id: 'seed',     label: 'journey (0 = tonight\'s)', type: 'range', min: 0, max: 999, step: 1, default: 0 },
     // auto: full detail, giving up resolution only if the GPU cannot hold the frame rate
@@ -191,6 +195,8 @@ export default {
     const parts = {};                                      // by world id: { entry, tex: [{ uniform, image }] }
     const program = (id) => builder.add('w:' + id, WORLD_VERT, HEAD + (TYPES[id].bare ? '' : KIT) + TYPES[id].chunk + mandala(TYPES[id]) + MAIN);
     post.addPrograms('first');
+    const light = makeLight(gl, builder, targets);
+    light.addPrograms();
     parts.sigil = { entry: program('sigil'), tex: [] };
     post.addPrograms('rest');
     let mostImages = 0;
@@ -224,13 +230,17 @@ export default {
 
     // (mirrored at its edges: the post chain's mirrors and lens may look a little past them)
     const scene = targets.make({ depth: true, wrap: gl.MIRRORED_REPEAT });
+    // What the worlds leave for the light: their own glow, and beside it the paint, the relief and its wear.
+    const painted = targets.make({ depth: true, more: 3 });
+    // What the shaders look up per pixel: the two worlds' palettes, and the spectrum.
+    const strip = makeStrip(gl, NSPEC, 3);
 
     // Everything that comes in from outside (sliders, clock, music, the performer) is taken here, and only here.
     const senses = makeSenses({ mode: MODES, palette: COLOURS, look: MATTER, backdrop: BACKDROPS, mirrors: MIRROR_COUNTS, detail: Object.keys(DETAIL) });
     const director = makeDirector(TYPES, memory);
     const S = director.S;
     const postDrive = makePostDrive();
-    const driveIn = { mirrors: 0, trip: 0, kicks: senses.o.kicks, on: 0, bass: 0, kick: 0, reach: 1, phrase: 0, drops: 0, build: 0, seed: 0 };
+    const driveIn = { mirrors: 0, trip: 0, dive: 0, leanX: 0, leanY: 0, kicks: senses.o.kicks, on: 0, bass: 0, kick: 0, reach: 1, phrase: 0, drops: 0, build: 0, seed: 0 };
 
     // Everything render() needs, stashed by update(); nothing is allocated per frame.
     const inp = {
@@ -263,13 +273,17 @@ export default {
       if (w === rw && h === rh && scene.ok) return;
       rw = w; rh = h;
       targets.size(scene, rw, rh);
+      targets.size(painted, rw, rh);
+      light.resize(rw, rh);
       post.resize(rw, rh);
     }
 
     // A world's images, on units 2 and up (one that has not arrived yet: its stand-in).
     function bindImages(part) {
       const tex = part.tex;
-      if (!tex.length) return;
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, strip.tex);
+      gl.uniform1i(part.entry.U('uStrip'), 1);
       for (let i = 0; i < tex.length; i++) {
         gl.activeTexture(gl.TEXTURE2 + i);
         gl.bindTexture(gl.TEXTURE_2D, tex[i].image.tex || images.blank());
@@ -292,7 +306,6 @@ export default {
       gl.uniform1fv(U('uG[0]'), world.G);
       gl.uniform3fv(U('uPal[0]'), world.pal);
       gl.uniform1f(U('uFlow'), (now.flow + world.chase) % 8);
-      gl.uniform1fv(U('uSpec[0]'), spec);
       gl.uniform4fv(U('uAudio'), audio4);
       gl.uniform1f(U('uVoid'), now.dark);
       gl.uniform1fv(U('uM[0]'), world.look, 0, NM);
@@ -302,10 +315,19 @@ export default {
       gl.uniform3f(U('uGround'), now.ground > 0.004 ? now.ground * (0.7 + 0.3 * S.swell) : 0, postDrive.o.ground[0], postDrive.o.ground[1]);
       gl.uniform3fv(U('uWave[0]'), postDrive.o.waves);
       gl.uniform2fv(U('uWaveAt'), S.anchor);
+      gl.uniform2fv(U('uMelt'), postDrive.o.melt);
       gl.uniform4f(U('uGeom'), S.win[0], S.win[1], role ? S.win[2] : 0, rw / rh);
       bindImages(part);
       gl.drawArrays(gl.TRIANGLES, 0, role ? DISC_VERTS : 3);
     }
+
+    // What the light has to know of the frame, and of each world in it.
+    const lit = {
+      win: S.win, mx: S.mx, dark: 1, lean: postDrive.o.lean, strip: strip.tex,
+      sky: (world) => world.G[TYPES[world.type].sky] || 0,
+      flow: (world) => (now.flow + world.chase) % 8,
+      clock: (world) => S.t - world.t0,
+    };
 
     // A program's first draw can cost a moment of its own (several backends
     // finish their work only then, for the exact state it is drawn in). Spend
@@ -350,7 +372,7 @@ export default {
       gl.depthMask(true);
       gl.depthFunc(gl.LESS);
       gl.bindVertexArray(null);
-      for (let i = 1 + mostImages; i > 0; i--) {          // (a world's images sit on units 2 and up)
+      for (let i = Math.max(1 + mostImages, light.lastUnit); i > 0; i--) {          // (a world's images sit on units 2 and up)
         gl.activeTexture(gl.TEXTURE0 + i);
         gl.bindTexture(gl.TEXTURE_2D, null);
       }
@@ -370,7 +392,7 @@ export default {
       },
       debug() {
         const b = {};
-        for (const k of [...post.keys, ...worldIds.map((id) => 'w:' + id)]) {
+        for (const k of [...post.keys, ...light.keys, ...worldIds.map((id) => 'w:' + id)]) {
           const e = builder.get(k);
           if (e) b[k] = e.state === 'ready' ? Math.round(e.ms) + (e.warm === 2 ? '+' + Math.round(e.warmMs) : '') : e.state;
         }
@@ -491,6 +513,8 @@ export default {
         driveIn.build = S.build;
         driveIn.seed = memory.seed;
         driveIn.trip = now.trip;
+        driveIn.dive = S.w;
+        driveIn.leanX = px * now.presence; driveIn.leanY = -py * now.presence;      // (a head that goes down is +)
         driveIn.on = o.on;
         driveIn.bass = S.swell;
         driveIn.kick = S.kick;
@@ -501,6 +525,7 @@ export default {
         c.lens = pd.lens;
         c.fringe = pd.fringe;
         c.rings.set(pd.rings);
+        c.turn.set(pd.turn);
       },
 
       render() {
@@ -526,12 +551,12 @@ export default {
         // (a world whose shader failed is not waited for: the frame goes on without it,
         // so the others still get their first draws and the journey can leave it)
         const outer = parts[S.cur.type], gone = outer.entry.state === 'failed';
-        if (!post.ready() || !(gone || outer.entry.state === 'ready') || !scene.ok) toVoid();
+        if (!post.ready() || !light.ready() || !(gone || outer.entry.state === 'ready') || !scene.ok || !painted.ok) toVoid();
         else {
           // ── the worlds ──
           // Both are drawn in one and the same state (depth-tested and
           // depth-written), so each program is only ever one pipeline.
-          gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, painted.fbo);
           gl.viewport(0, 0, rw, rh);
           gl.clearColor(0, 0, 0, 0);                  // (alpha is the figure's coverage: none yet)
           gl.clearDepth(1);
@@ -540,12 +565,21 @@ export default {
           if (warmOne()) gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
           // the next world first, as a disc nearer than the frame: the depth test
           // then spares the outer world every pixel the window covers
-          if (S.drawInner && ready(S.nxt.type)) drawWorld(parts[S.nxt.type], 1, S.nxt, S.R, S.camIn, S.discIn);
+          const inner = S.drawInner && ready(S.nxt.type);
+          strip.colours(0, S.cur.pal);
+          strip.colours(1, S.nxt.pal);
+          strip.values(2, spec);
+          strip.send();
+          if (inner) drawWorld(parts[S.nxt.type], 1, S.nxt, S.R, S.camIn, S.discIn);
           if (!gone) drawWorld(outer, 0, S.cur, S.E, S.camOut, S.discOut);
+
+          // ── the light, over both in the same way ──
+          lit.dark = now.dark;
+          light.render(painted, scene, lit, gone ? null : S.cur, S.camOut, inner ? S.nxt : null, S.camIn);
           gl.disable(gl.DEPTH_TEST);
 
           // ── compose, bloom, grade → canvas ──
-          post.render(scene, W, H);
+          post.render(scene, painted.more[1], W, H);
         }
         tidy();
         // One piece of background work a frame, after the frame's own draws (the
@@ -563,6 +597,9 @@ export default {
         builder.dispose();
         images.dispose();
         targets.free(scene);
+        targets.free(painted);
+        light.dispose();
+        strip.dispose();
         gl.deleteVertexArray(vao);
       },
     };

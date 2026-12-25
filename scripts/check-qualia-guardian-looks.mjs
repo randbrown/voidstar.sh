@@ -67,7 +67,7 @@ for (const id of Object.keys(WORLDS)) {
   for (const m of src.matchAll(/\bcandy\(/g)) {
     const { args, text } = call(m.index + m[0].length);
     if (args === 1) still.add(heads.filter((h) => h.index < m.index).at(-1)[1]);
-    else assert.ok(!/\buTime\b|\buAudio\b|\buSpec\b/.test(text), `${id}: a colour's phase is a place, never a time (candy(${text}))`);
+    else assert.ok(!/\buTime\b|\buAudio\b|\bspec\(/.test(text), `${id}: a colour's phase is a place, never a time (candy(${text}))`);
   }
   assert.ok(!still.has('world'), `${id}: no colour on the figure itself stands still in the ring`);
   for (const f of still) assert.ok(!new RegExp(`\\b${f}\\(`).test(after), `${id}: ${f}() paints with colours that stand still in the ring, and is only used behind the figure`);

@@ -3,6 +3,9 @@
 // times and answers with a scale, so it can be run against any display, GPU
 // and busy page in node (scripts/check-qualia-guardian-governor.mjs does).
 
+/** The scales it chooses from: each takes about three quarters of the pixels of the one before it, the last a ninth of the first. */
+export const LEVELS = [1, 0.85, 0.72, 0.6, 0.5, 0.42, 0.34];
+
 /**
  * The detail governor. With "detail" on auto the worlds are drawn at full
  * internal resolution, and resolution is given up only while that is what
@@ -74,7 +77,7 @@
  *                                  clock (after a pause, a look finished before it is not judged)
  *   canvas(px)                     the canvas's pixels at full detail; returns the scale
  */
-export function makeGovernor(levels = [1, 0.85, 0.72, 0.6, 0.5], mem = {}) {
+export function makeGovernor(levels = LEVELS, mem = {}) {
   const last = levels.length - 1;
   const NB = 146;                                    // frame intervals: 1 ms bins to 100 ms, 20 ms bins from there to a second
   const cnt = new Uint16Array(NB), sum = new Float64Array(NB);

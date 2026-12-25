@@ -27,7 +27,7 @@
 //   gap      seconds since the app last drew, by the clock (after a pause dt stops short of it)
 //   o        what the picture hears (below)
 //   seen     1 while the camera sees the performer, else 0
-//   headX, headY   their head, -1..1 from its resting place, times `poseReactivity`
+//   headX, headY   their head, -1..1 from its resting place (y down), times `poseReactivity`
 //
 // ── what the picture hears (o) ───────────────────────────────────────────────
 // Two brains run side by side. One is played the music. The other is played
