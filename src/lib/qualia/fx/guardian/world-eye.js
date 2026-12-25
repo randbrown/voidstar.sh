@@ -361,7 +361,7 @@ void yLotus() {
 // It is the back of a ring that never stops rolling: rows of narrow petals come up out of the pupil, ride over
 // its crest and go down at the limbus, each springing from between two in the row inside it.
 void yIris() {
-  yBl = vec2(0.0); yBx = yRx = vec4(1e-5);
+  yBl = vec2(0.0); yBx = yRx = vec4(0.0);                    // (none yet: 0, for however small it were, a dive would reach a pixel that is smaller)
   float ci = cover(yR - IRIS, 0.04);
   if (ci <= 0.0) return;
   float x = yR / IRIS, f = clamp((yR - yP) / yW, 0.0, 1.0);
@@ -465,7 +465,7 @@ void yPupil(float inset, float cc) {
     // (every fourth ring of them is living eyes, that open as they wake)
     bool alive = !seed && mod(ring, 4.0) == 1.0;
     vec3 c = uPal[1 + int(mod(ring + (seed ? 2.0 : 0.0), 5.0))] * mix(0.55, 1.10, big);
-    if (alive) c = mix(c, vec3(1.25, 1.20, 1.12), big);
+    if (alive) c = mix(c, 0.55 * mix(vec3(1.0, 0.94, 0.86), c, 0.40), big);      // (never white: rings of white and dark rushing past would flicker)
     float cb = tagBead(big * putOrn(ySmall(length(l) - rb, rb), max(rb, 1e-5), c, 0.30 + 0.60 * big), id, rb);
     if (cb > 0.0) {
       // (and what is set into a bead comes out as it wakes: told smaller than it is, a craft is still too fine to be seen)
@@ -620,7 +620,7 @@ vec3 world(vec2 q) {
       if (yBx.x > 0.3 * gPx) yBead(yBl, yBx.x, yBc, yBx.y, yBx.z, yBx.w);
       if (yRx.y > 0.3 * gPx) yRope(yRx.x, yRx.y, yRc, yRx.z, yRx.w, yRo);
     }
-    yBx = vec4(1e-5);
+    yBx = vec4(0.0);
     // ── the sun: the fibres let go of the limbus and stream out as flames, behind
     // the petals for the most part, and a little of their light over them ──
     if (E_SUN > 0.003 && face && yR > IRIS * 0.96) {

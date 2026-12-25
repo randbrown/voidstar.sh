@@ -61,6 +61,8 @@ for (const id of Object.keys(WORLDS)) {
   assert.match(after, /^\s*;\s*ripple\(/, `${id}: the kick's ring is laid before anything is painted (it is what swells and turns the paint)`);
   assert.ok(/\btagBead\(|\bputBeads\(/.test(src), `${id}: has beads that may twinkle`);
   assert.ok(/\btagBare\(/.test(src), `${id}: says where it has painted by hand`);
+  // in the depth of a dive a pixel is a few millionths of a world: a bead as small as that is not too small to be drawn
+  assert.ok(!/\bvec[234]\(\s*1e-\d+\s*\)/.test(src), `${id}: what is not there has a size of 0, not a small one`);
   // a colour asked for with one argument stands still when the kick's ring passes: right for a backdrop, wrong on the figure
   const call = (from) => { let d = 1, i = from, commas = 0; for (; d; i++) { const c = src[i]; if (c === '(') d++; else if (c === ')') d--; else if (c === ',' && d === 1) commas++; } return { args: commas + 1, text: src.slice(from, i - 1) }; };
   const heads = [...src.matchAll(/^(?:float|vec[234]|void|bool|int|mat2)\s+(\w+)\s*\(/gm)], still = new Set();
