@@ -298,6 +298,10 @@ Two unrelated pipelines:
 
 `qualem.js` encodes the **whole-experience snapshot** (all params/presets, sparse-diffed against
 schema defaults, gzip + base64url, device-fingerprinted) — the basis for shareable scene URLs.
+Recalling one (`applyQualem` in `page-init.js`) puts the recalled quale back to its defaults and lays
+the saved values over them, right before `core.setActive()` and with nothing awaited in between: any
+param a pattern or a knob moves saves *all* of the old look's params again. A look recalled while an
+earlier one still waits for the device list takes its place.
 
 A qualem is the *whole* experience, so the panel's **new** and **random** buttons clear the
 performance state too (`clearPerformanceState` in `page-init.js`): loops, the freeze stack and —

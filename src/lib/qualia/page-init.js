@@ -16,7 +16,7 @@ import { decay } from './field.js';
 import { wirePicker, getStoredDeviceId, storeDeviceId } from './devices.js';
 import {
   AUDIO_PRESETS, makeSettingsStore,
-  loadFxParams, saveFxParams, loadFxModWeights, saveFxModWeights,
+  loadFxParams, saveFxParams, flushFxParams, loadFxModWeights, saveFxModWeights,
 } from './presets.js';
 import * as qualem from './qualem.js';
 import * as gdrive from './gdrive.js';
@@ -8501,6 +8501,9 @@ export function initQualiaPage() {
   function captureQualem({ name, full = false } = {}) {
     const isSparse  = !full;
     const activeFxId = core.activeId();
+    // A knob move still waiting to be saved belongs to this look: once it is
+    // written, what is stored is what is on screen.
+    flushFxParams();
 
     // Per-fx params + modweights from localStorage covers inactive fx.
     // The active fx's *unsaved* slider edits are picked up by also overlaying
@@ -8651,6 +8654,7 @@ export function initQualiaPage() {
     };
   }
 
+  let recallTurn = 0;   // counts the looks asked for, for the one overtaken by the next
   /**
    * Apply a qualem to the live page. Skips fields that are missing or
    * malformed so partial / older qualems still load gracefully. Async
@@ -8658,9 +8662,30 @@ export function initQualiaPage() {
    */
   async function applyQualem(q) {
     if (!q || q.format !== qualem.QUALEM_FORMAT) return;
+    const turn = q.activeFxId ? ++recallTurn : recallTurn;
 
-    // 1. Per-fx state → localStorage. core.setActive() picks them up on rebuild.
+    // 1. Devices — best-effort fingerprint match. We persist whatever we
+    // chose so subsequent picker reopens reflect it. A look recalled while this
+    // one waits for the browser's answer takes its place.
+    for (const kind of ['mic', 'cam']) {
+      if (!q.devices?.[kind]) continue;
+      const id = await qualem.pickBestDevice(q.devices[kind]);
+      if (turn !== recallTurn) return;
+      if (id) storeDeviceId(kind, id);
+    }
+
+    // 2. Per-fx state → localStorage. core.setActive() picks them up on rebuild.
+    // Nothing is awaited between the two: until the rebuild a pattern, a knob
+    // or a phone still moves the old look, and every such move saves all of the
+    // old look's params again.
+    const recallFxId = mesh.get(q.activeFxId)?.id;
     if (q.fx && typeof q.fx === 'object') {
+      // A sparse document leaves out what stood at its default: the recalled
+      // quale goes back there first, not only to what is written down.
+      if (recallFxId) {
+        saveFxParams(recallFxId, {});
+        saveFxModWeights(recallFxId, {});
+      }
       for (const [fxId, body] of Object.entries(q.fx)) {
         // canonQualeId: a qualem saved before a quale was renamed.
         if (body?.params)     saveFxParams(canonQualeId(fxId), body.params);
@@ -8668,19 +8693,7 @@ export function initQualiaPage() {
       }
     }
 
-    // 2. Devices — best-effort fingerprint match. We persist whatever we
-    // chose so subsequent picker reopens reflect it.
-    if (q.devices?.mic) {
-      const id = await qualem.pickBestDevice(q.devices.mic);
-      if (id) storeDeviceId('mic', id);
-    }
-    if (q.devices?.cam) {
-      const id = await qualem.pickBestDevice(q.devices.cam);
-      if (id) storeDeviceId('cam', id);
-    }
-
     // 3. Active fx — clean rebuild that swallows the new fx params.
-    const recallFxId = mesh.get(q.activeFxId)?.id;
     if (recallFxId) {
       runSceneTransition();   // dissolve from the current scene into the recalled one
       try { await core.setActive(recallFxId); }
@@ -8970,6 +8983,8 @@ export function initQualiaPage() {
   /** Reset live state to a clean default qualem — fresh-visitor look. */
   async function applyDefaultQualem() {
     clearPerformanceState();
+    // A knob move still waiting to be saved would come back after the wipe.
+    flushFxParams();
     // Wipe all per-fx params + modweights so each fx's setActive picks up
     // schema defaults on next activation.
     for (const mod of mesh.list()) {
