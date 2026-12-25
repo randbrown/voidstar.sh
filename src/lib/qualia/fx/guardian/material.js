@@ -38,8 +38,8 @@ export const NX = 8;
  * …and of the post chain a look may ask two things:
  *   echo   echoes of the silhouette fanning out behind the figure (0..1): the
  *          quale takes the larger of this and the performer's own
- *   bloom  a factor on the bloom (1: leave it): a look made of light puts far
- *          more of the frame above paper white, and would wash it out
+ *   bloom  a factor on the bloom (1: leave it): neon is nothing without its
+ *          glow, and nacre is so bright that much of one would wash it out
  *
  * Where a strength stops looking right: iri above about 0.5 changes what
  * colours the palette has (unless pearl carries the look), rim above 0.6
@@ -56,7 +56,7 @@ export const LOOKS = {
   // palette stepping on the kick, lamps and rim lights at their strongest. Made
   // for the void: against a bright sky the shader takes the lines back and what
   // is left is a livelier candy.
-  neon: { flow: 0.6, chase: 1, iri: 0.3, pearl: 0, wave: 1, spark: 0.6, depth: 0.3, rim: 0.6, sss: 0, emis: 1, neon: 0.9, echo: 0.3, bloom: 0.6 },
+  neon: { flow: 0.6, chase: 1, iri: 0.3, pearl: 0, wave: 1, spark: 0.6, depth: 0.3, rim: 0.6, sss: 0, emis: 1, neon: 0.9, echo: 0.3, bloom: 1.5 },
   // molten nacre: the ornaments pastel mother-of-pearl under a drifting film of
   // overtones and a wet highlight, the skin still dark; warm light through lips
   // and tongue; the most sparkle

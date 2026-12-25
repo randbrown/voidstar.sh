@@ -3,14 +3,29 @@
 // pauses), and has to end where the picture is sharpest at the display's pace, without hunting.
 import assert from 'node:assert/strict';
 import { rng } from '../src/lib/qualia/fx/guardian/util.js';
-import { makeGovernor, LEVELS } from '../src/lib/qualia/fx/guardian/governor.js';
+import { makeGovernor, sizing, DETAILS, LEVELS } from '../src/lib/qualia/fx/guardian/governor.js';
 
 const BOTTOM = LEVELS[LEVELS.length - 1];
+
+// what `detail` comes to, in pixels, on the screens it is used on
+{
+  const at = (W, H, density) => { const z = sizing(W, H, density), px = (k) => `${Math.round(W * k)}x${Math.round(H * k)}`; return { ...Object.fromEntries(DETAILS.map((d) => [d, px(d === 'auto' ? z.full : z[d])])), finest: px(z.full * z.finest) }; };
+  const all = (full, more) => ({ auto: full, full, finest: full, ...more });
+  assert.deepEqual(at(1920, 1080, 1), all('1920x1080', { ultra: '2880x1620', balanced: '1440x810', light: '1024x576' }), 'a 1080p output');
+  assert.deepEqual(at(3840, 2160, 1), all('1920x1080', { ultra: '3840x2160', balanced: '1440x810', light: '1024x576' }), 'a 4K one');
+  assert.deepEqual(at(2160, 1350, 1.5), all('1920x1200', { ultra: '2880x1800', balanced: '1440x900', light: '1024x640' }), 'a laptop with a dense screen: its canvas is a big one, and auto stays at full detail');
+  assert.deepEqual(at(864, 1605, 2.25), all('576x1070', { ultra: '864x1605', balanced: '576x1070', light: '551x1024', finest: '864x1605' }), 'a phone: a finer canvas than full detail, and auto may go as far');
+  assert.deepEqual(at(576, 1070, 1.5), all('576x1070', { ultra: '864x1605', balanced: '576x1070', light: '551x1024' }), 'the same with the canvas held to the app\'s default');
+  assert.equal(at(1536, 2048, 2).finest, '1247x1663', 'a small tablet: auto goes to 1080p\'s worth of pixels');
+  for (const density of [undefined, 0, NaN]) assert.equal(sizing(800, 600, density).full, 1, 'a density not told is a plain screen');
+  for (const [W, H] of [[1, 1], [1, 4000], [9000, 2]]) for (const d of [0.5, 1, 2.25]) for (const v of Object.values(sizing(W, H, d))) assert.ok(v > 0 && Number.isFinite(v), `${W}x${H} at ${d}: every size is one`);
+}
 
 // A venue: a display of `hz`, a GPU that needs `full` ms for a heavy world at
 // full detail (the part that goes with the pixels) and `fixed` ms whatever the
 // pixels, frames landing on the display's refresh; and around the governor,
-// what guardian.js does with it. The opening is the sigil (cheap) for 1.1 s,
+// what guardian.js does with it. px: the canvas's pixels at full detail; finest:
+// how much finer than that the canvas is, each way (a phone's). The opening is the sigil (cheap) for 1.1 s,
 // then a dive of 2.6 s into the first world; a world lasts 27 s, its last 4.9 s
 // a dive (world: seconds of world between dives of 5 s, where they come thick).
 // hidden: the page is hidden (no frames of its own; update() goes on).
@@ -25,7 +40,7 @@ function venue(v) {
   const make = () => {
     g = makeGovernor(undefined, mem);
     px = val(v.px, t) || 1920 * 1080;
-    scale = g.canvas(px);
+    scale = g.canvas(px, v.finest);
     clock = 0; drew = plain = busy = false; last = 0; upd = born = t; ta = 0; dive0 = -1;
   };
   make();
@@ -35,7 +50,7 @@ function venue(v) {
     const hidden = !!val(v.hidden, t), still = hidden || !!val(v.covered, t), hold = !!val(v.hold, t);
     const D = 1000 / val(v.hz, t);
     const p = val(v.px, t) || 1920 * 1080;
-    if (p !== px) { px = p; const s = g.canvas(p); if (s !== scale) { changes.push({ t, from: scale, to: s, canvas: true }); scale = s; } }
+    if (p !== px) { px = p; const s = g.canvas(p, v.finest); if (s !== scale) { changes.push({ t, from: scale, to: s, canvas: true }); scale = s; } }
     // update(): the journey moves on, and the governor block
     let did = false, heavy = 0, world = 0;
     if (!v.cap || t - upd >= 1 / v.cap - 0.002) {
@@ -123,6 +138,36 @@ function venue(v) {
   assert.ok(small.scale === 0.42 && small.changes[0].t < small.first + 15 && small.frameMs < 17.5, `a phone's GPU, on a small canvas of fine pixels: far down, as soon, and it holds the pace there (${told(small)})`);
   const g30 = venue({ hz: 30, full: 47, seconds: 600 });
   assert.ok(g30.scale === 0.72 && g30.frameMs < 34, `a weak GPU on a 30 Hz output gives up detail and holds the 30 (${g30.frameMs.toFixed(1)} ms at ${g30.scale})`);
+
+  // a phone: a small canvas, and a screen that shows half as much again each way. (full: ms for 1080p's pixels; this
+  // canvas has three tenths of them at full detail, two thirds at its finest.) The finer picture is a luxury: it
+  // comes by one step at a time after the dives, and stays only while frames come at sixty
+  const half = Math.sqrt(1.5), phone = (v) => venue({ hz: 120, px: 576 * 1070, finest: 1.5, ...v });
+  const roomy = phone({ full: 12, seconds: 900 });
+  assert.ok(roomy.changes.length === 2 && roomy.at(roomy.first + 10) === half && roomy.at(roomy.first + 45) === 1.5 && roomy.scale === 1.5 && roomy.frameMs < 9,
+    `a phone with time to spare: a finer picture within ten seconds of the first world, the screen's own with the next, at the display's pace (${told(roomy)}; ${roomy.frameMs.toFixed(1)} ms)`);
+  const some = phone({ full: 30, seconds: 4 * HOUR });
+  assert.ok(some.scale === half && some.frameMs < 17.5 && some.under(half, 60) < 60 && some.changes.length <= 14, `one with some: the step that still comes at sixty (${told(some)}; ${some.frameMs.toFixed(1)} ms)`);
+  const none = phone({ full: 47, seconds: 4 * HOUR });
+  assert.ok(none.scale === 1 && none.under(1) === 0 && none.changes.length <= 14, `one with none: full detail, and a try now and then (${told(none)})`);
+  quiet({ hz: 120, px: 576 * 1070, finest: 1.5, full: 64, free: true, seconds: HOUR }, 'where full detail comes at fifty, that is fast enough, and nothing finer is tried');
+  quiet({ hz: 60, full: 6, finest: 1.05, seconds: 300 }, 'a canvas hardly finer than full detail is not worth a change');
+  const coarse = venue({ hz: 60, px: 618 * 1372, finest: 1.5, full: 200, seconds: 600 });
+  assert.ok(coarse.scale === 0.42 && coarse.changes.every((c) => c.to <= 1) && told(coarse) === told(small), `a weak phone is found as soon as ever, and spared the finer levels (${told(coarse)})`);
+  const slowOut = phone({ hz: 30, full: 12, seconds: 300 });
+  assert.ok(slowOut.scale === 1.5 && slowOut.frameMs < 34, `a 30 Hz output: finer where frames come as they did (${told(slowOut)})`);
+  // it warms up in the hand, and its GPU slows down: back to full detail within seconds, then the step that holds
+  const warm = phone({ full: (t) => (t < 300 ? 12 : 30), seconds: HOUR });
+  assert.ok(warm.at(299) === 1.5 && warm.at(310) === 1 && warm.scale === half && warm.under(1) === 0 && warm.changes.length <= 14, `a phone that throttles gives the luxury up at once, and no more than that (${told(warm)})`);
+  const hot = phone({ full: (t) => (t < 300 ? 12 : 120), seconds: HOUR });
+  assert.ok(hot.at(315) < 1 && hot.scale === 0.6 && hot.frameMs < 17.5, `one that throttles badly goes on down from there, as any slow GPU does (${told(hot)}; ${hot.frameMs.toFixed(1)} ms)`);
+  // something else slows the page for a while: the finer picture goes, and comes back
+  const load = phone({ full: 12, seconds: 3000, stall: (t) => (t >= 300 && t < 330 ? 25 : 0) });
+  assert.ok(load.at(299) === 1.5 && load.scale === 1.5 && load.under(1) < 60, `half a minute of load costs it the finer picture for a while (${told(load)})`);
+  const kept = phone({ full: 12, seconds: 400, again: [120, 240] });
+  assert.ok(kept.at(119) === 1.5 && kept.changes.every((c) => c.t < 120) && kept.scale === 1.5, `made again, it starts as fine as it was (${told(kept)})`);
+  const turned = phone({ full: 12, seconds: 400, px: (t) => (t < 200 ? 576 * 1070 : t < 300 ? 576 * 1010 : 960 * 1070) });
+  assert.ok(turned.at(299) === 1.5 && turned.changes.some((c) => c.canvas && c.to === 1 && c.t >= 300) && turned.scale > 1, `a little taller or shorter is the same canvas; a much bigger one starts at full detail and finds its own (${told(turned)})`);
 
   // fewer pixels buy nothing: back at full detail
   const hopeless = venue({ hz: 60, full: 0.5, fixed: 40, seconds: 2 * HOUR });

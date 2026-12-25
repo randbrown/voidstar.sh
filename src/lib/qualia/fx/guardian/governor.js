@@ -1,10 +1,40 @@
-// Guardian — the detail governor: how much resolution the picture can afford.
+// Guardian — how finely the worlds are drawn: what the `detail` setting stands
+// for, and the detail governor, which finds how much resolution the picture can afford.
 // Pure (no GL, no DOM) and allocation-free per frame: it is handed frame
 // times and answers with a scale, so it can be run against any display, GPU
 // and busy page in node (scripts/check-qualia-guardian-governor.mjs does).
 
-/** The scales it chooses from: each takes about three quarters of the pixels of the one before it, the last a ninth of the first. */
+/** What the `detail` setting can be. */
+export const DETAILS = ['auto', 'ultra', 'full', 'balanced', 'light'];
+const LONGEST = { ultra: 3840, full: 1920, balanced: 1440, light: 1024 };      // the longest side the worlds are drawn at…
+const DENSITY = 1.5;                  // …and how many pixels they get to a CSS pixel, at the most
+const ULTRA = 1.5;                    // ultra: this much finer than full, each way
+const FINE = 1920 * 1080;             // how many pixels auto goes to on a screen finer than full detail
+
+/**
+ * The sizes a canvas of W x H stands for (density: its pixels to a CSS pixel; a small dense screen's canvas
+ * is finer than full detail), each as a scale to the canvas's own pixels:
+ *   full, balanced, light
+ *   ultra    half as fine again as full, whatever it costs. (Finer than the canvas, the picture is scaled
+ *            down to it: every pixel then has more than one look at the relief.)
+ * and for auto, which starts at full: `pixels`, what full detail comes to, and `finest`, how much finer
+ * than that the picture could be (1: not at all).
+ */
+export function sizing(W, H, density = 1) {
+  const longest = Math.max(W, H, 1), most = Math.min(1, DENSITY / (density > 0 ? density : 1));
+  const to = (side) => Math.min(most, side / longest), full = to(LONGEST.full), pixels = W * H * full * full;
+  return {
+    full, balanced: to(LONGEST.balanced), light: to(LONGEST.light),
+    ultra: Math.min(LONGEST.ultra / longest, Math.max(1, ULTRA * full)),
+    pixels, finest: Math.max(1, Math.min(1 / full, Math.sqrt(FINE / pixels))),
+  };
+}
+
+/** The scales the governor chooses from: each takes about three quarters of the pixels of the one before it, the last a ninth of the first. */
 export const LEVELS = [1, 0.85, 0.72, 0.6, 0.5, 0.42, 0.34];
+// Where the canvas is finer than full detail (a phone's dense screen), two levels more lie
+// above it: half way there, and the canvas's own pixels.
+const FULL = 2;
 
 /**
  * The detail governor. With "detail" on auto the worlds are drawn at full
@@ -61,6 +91,12 @@ export const LEVELS = [1, 0.85, 0.72, 0.6, 0.5, 0.42, 0.34];
  * level is tried: under a load that hides what pixels cost, every level looks
  * the same.
  *
+ * Finer than full detail, where the canvas has the pixels, is a luxury: tried
+ * like any level up, but only where full detail comes at sixty frames a second,
+ * and kept only while the finer picture does too (or comes no slower than the
+ * display lets full detail come). Two slow looks and it is given up, straight
+ * back to full detail with nothing to prove, and left alone for ten minutes.
+ *
  * What it learns goes into `mem`, a plain object the caller keeps, so that a
  * later governor starts from it. It is kept by pixel count and by the display's
  * pace: on another canvas it starts from the level that fits, and on another
@@ -75,26 +111,28 @@ export const LEVELS = [1, 0.85, 0.72, 0.6, 0.5, 0.42, 0.34];
  *                                  Nothing moves during a dive. hold: detail is set by hand, or the
  *                                  page is hidden. gap: seconds since the app last drew, by the
  *                                  clock (after a pause, a look finished before it is not judged)
- *   canvas(px)                     the canvas's pixels at full detail; returns the scale
+ *   canvas(px, finest)             the canvas's pixels at full detail, and how much finer than that the
+ *                                  canvas is (1: not at all); returns the scale
  */
 export function makeGovernor(levels = LEVELS, mem = {}) {
-  const last = levels.length - 1;
+  const scales = Float64Array.of(1, 1, ...levels), last = scales.length - 1;
+  let top = FULL, fine = 1;                          // the finest level this canvas has a use for; how much finer than full detail that is
   const NB = 146;                                    // frame intervals: 1 ms bins to 100 ms, 20 ms bins from there to a second
   const cnt = new Uint16Array(NB), sum = new Float64Array(NB);
   // (what every frame adds to is kept in arrays: a fraction kept in a variable is allocated anew each time it changes)
   const span = new Float64Array(1);                  // the length of the look being gathered, ms
   const win = new Float64Array(4);                   // twelve frames at a time: their sum, and the three longest of them
-  const seen = new Float64Array(levels.length);      // the frame time each level showed in the descent under way
-  if (!mem.bar || mem.bar.length !== levels.length) {
-    mem.level = 0; mem.deep = 0; mem.px = 0;         // the level it is settled at; the lowest it has needed of late; the pixel count they were found on
+  const seen = new Float64Array(scales.length);      // the frame time each level showed in the descent under way
+  if (!mem.bar || mem.bar.length !== scales.length) {
+    mem.level = FULL; mem.deep = FULL; mem.px = 0;   // the level it is settled at; the lowest it has needed of late; the pixel count they were found on
     mem.disp = 0; mem.own = 0;                       // the yardstick: the display's pace; this machine's own, where that is slower
     mem.blind = false; mem.again = false;            // pixels were found not to be the cost; and that is still to be checked once
     mem.futile = 0; mem.futWait = 120;               // no such look before `futile`
     mem.reWait = 3600;                               // how long until its own best is looked at again
     mem.noise = 2;                                   // how much two looks at one level differ, ms (taken for uneven until looks show otherwise)
     mem.clock = 0; mem.next = 0;                     // its clock; when it may next try a level up
-    mem.bar = new Float64Array(levels.length);       // when each level may be tried again,
-    mem.wait = new Float64Array(levels.length);      // and for how long it is left alone the next time it fails (0: not failed of late)
+    mem.bar = new Float64Array(scales.length);       // when each level may be tried again,
+    mem.wait = new Float64Array(scales.length);      // and for how long it is left alone the next time it fails (0: not failed of late)
   }
   let level = mem.level, deep = Math.max(mem.deep, level), px = 0;
   let n = 0, spare = 0, skip = 0, long = 0;                               // the look being gathered
@@ -107,7 +145,7 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
   // its stops have to beat); 2: a try at the level above home
   let mode = 0, from = 0, home = 0, ref = 0, best = 0, dry = 0, base = 0, blindLook = false, relook = false;
 
-  const share = (i) => levels[i] * levels[i];        // of the pixels
+  const share = (i) => scales[i] * scales[i];        // of full detail's pixels
   function empty() { cnt.fill(0); sum.fill(0); n = 0; span[0] = 0; spare = 0; }
   function wipe(ms) { empty(); skip = ms; ready = false; slowRun = 0; okRun = 0; }
   function move(to) { level = to; held = 0; wipe(700); }       // (the frames around a change are not its pace)
@@ -133,11 +171,14 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
     }
     return s / keep;
   }
-  // The level that asks no more of the GPU on a canvas of `to` pixels than level k did on one of `was`.
+  const other = (was, to) => was > 0 && (to > was * 1.1 || to * 1.1 < was);       // another canvas (not the same one a little taller)
+  // The level that asks no more of the GPU on a canvas of `to` pixels than level k did on one of `was`
+  // (what is finer than full detail is found anew on another canvas).
   function fit(k, was, to) {
-    if (!k || !(was > 0) || !(to > 0)) return k;
+    if (k <= FULL) return k < top || other(was, to) ? FULL : k;
+    if (!(was > 0) || !(to > 0)) return k;
     const room = share(k) * was / to * 1.1;
-    let i = 0;
+    let i = FULL;
     while (i < last && share(i) > room) i++;
     return i;
   }
@@ -179,17 +220,19 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
   }
 
   return {
-    get level() { return level; },
-    get scale() { return levels[level]; },
+    get scale() { return scales[level]; },
     /** 0: settled; 1: on its way down; 2: trying the level above. */
     get looking() { return mode; },
-    canvas(p) {
-      if (p > 0 && p !== px) {
-        px = p;
-        if (mem.px > 0 && (p > mem.px * 1.1 || p * 1.1 < mem.px)) forget();
+    canvas(p, finest = 1) {
+      if (p > 0 && (p !== px || finest !== fine)) {
+        px = p; fine = finest;
+        // (a tenth finer is not worth a change)
+        top = fine > 1.1 ? 0 : FULL;
+        scales[0] = top ? 1 : fine; scales[1] = Math.sqrt(scales[0]);
+        if (other(mem.px, p)) forget();
         mode = 0; level = fit(mem.level, mem.px, p); deep = Math.max(level, fit(mem.deep, mem.px, p)); held = 0; wipe(700);
       }
-      return levels[level];
+      return scales[level];
     },
     frame(ms, plain = false, busy = false, free = false) {
       if (!(ms > 0)) return;
@@ -248,14 +291,14 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
       if (halted || stopped) {
         // nothing to go by: a look that cannot be finished is given up, back to where it last stood
         if (mode && !diving) { mode = 0; level = home; held = 0; }
-        return levels[level];
+        return scales[level];
       }
-      if (!fresh) return levels[level];
+      if (!fresh) return scales[level];
       const yard = Math.max(20, mem.disp, mem.own);
 
       if (ready && !(mode && diving)) {
         ready = false;
-        const t = T, slow = !lax && t > 1.25 * yard;
+        const t = T, slow = !lax && t > (level < FULL ? Math.max(20, 1.15 * mem.disp, 1.15 * mem.own) : 1.25 * yard);
         // what this machine was found to manage is forgotten once it has done better for a minute
         if (lax) ; else if (mem.own && t < mem.own * 0.87) { if ((easy += W) >= 60) { mem.own = 0; mem.again = false; } } else easy = 0;
 
@@ -315,8 +358,8 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
           }
         } else if (mode === 2) {
           mode = 0;
-          const room = 3 * mem.noise;
-          if (lax || t <= 1.25 * yard + room && t <= Math.max(base * 1.08, 17.5) + room) {
+          const room = 3 * mem.noise, most = Math.max(base * 1.08, 17.5);
+          if (level < FULL ? t <= most : lax || t <= 1.25 * yard + room && t <= most + room) {
             // not slower here than below: it stays, and the next level may have its turn
             keep(); lastT = prevT = usual = t; mem.next = now + 20;
           } else {
@@ -345,7 +388,9 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
 
       if (!mode && !diving) {
         const calm = landed < 8 || landed > 60;      // a look begun now is over before the next dive
-        if (slowRun >= 2) {
+        if (slowRun >= 2 && level < FULL) {
+          leave(level, 600); usual = lastT = 0; move(FULL); keep();
+        } else if (slowRun >= 2) {
           if (level === last) { mem.own = lastT; slowRun = 0; }     // nothing lower to try: this is its pace
           else if (now >= mem.futile && (!mem.blind || calm)) {
             // back to the level it last needed, if it has climbed since; else as far as the frame times say
@@ -358,12 +403,13 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
             // (pixels were found to be the cost: it is its own best that is looked at again)
             mem.again = false; mem.own = 0; descend(last, true); relook = !mem.blind;
           }
-          else if (level > 0 && !(mem.blind && mem.own) && now >= mem.next && now >= mem.bar[level - 1]) {
+          else if (level > top && !(mem.blind && mem.own) && now >= mem.next && now >= mem.bar[level - 1]
+            && (level > FULL || usual <= Math.max(17.5, 1.08 * mem.disp))) {
             mode = 2; home = level; base = usual; move(level - 1);
           }
         }
       }
-      return levels[level];
+      return scales[level];
     },
   };
 }

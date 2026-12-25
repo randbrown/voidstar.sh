@@ -378,22 +378,31 @@ vec3 tap(vec2 uv) { return soft(textureLod(uScene, uv, 0.0).rgb); }
 // so each way, along whatever edge runs through it and never across: the rims
 // come out clean and nothing goes soft. (As far in every direction: the usual
 // filters reach further along the axes, and draw a cross on every small highlight.)
-vec3 clean(vec3 here, vec2 px) {
+// Then its slopes are made steeper by 'crisp', though never past the light round
+// about, and hardly at all where they are steep already: fine work stands out,
+// nothing grows a halo, and the rims stay clean.
+vec3 clean(vec3 here, vec2 px, float crisp) {
   const vec3 k = vec3(0.30, 0.59, 0.11);
   float a = dot(tap(vUv + px * vec2(-1.0, 1.0)), k), b = dot(tap(vUv + px), k);
   float d = dot(tap(vUv - px), k), e = dot(tap(vUv + px * vec2(1.0, -1.0)), k);
   vec2 along = vec2(a + b - d - e, a + d - b - e);    // the slope of the light, a quarter turn round
   float steep = length(along);
-  if (steep < 0.02) return here;                      // no edge here
-  along *= 1.4 * px / steep;
   vec3 m = soft(here);
-  m = mix(m, 0.34 * m + 0.33 * (tap(vUv + along) + tap(vUv - along)), smoothstep(0.02, 0.10, steep));
+  if (steep > 0.02) {                                 // (else there is no edge here)
+    along *= 1.4 * px / steep;
+    m = mix(m, 0.34 * m + 0.33 * (tap(vUv + along) + tap(vUv - along)), smoothstep(0.02, 0.10, steep));
+  }
+  crisp *= 1.0 - 0.85 * smoothstep(0.25, 0.9, steep);
+  float l = dot(m, k), low = min(l, min(min(a, b), min(d, e))), high = max(l, max(max(a, b), max(d, e)));
+  float to = clamp(l + crisp * (l - 0.25 * (a + b + d + e)), low - 0.15 * (l - low), high + 0.15 * (high - l));
+  m = min(m * (to / max(l, 1e-4)), 0.985);
   return m / (1.0 - max(m.r, max(m.g, m.b)));
 }
 void main() {
   vec2 c = vUv - 0.5, size = vec2(textureSize(uScene, 0));
   vec3 here = texture(uScene, vUv).rgb;
-  vec3 col = clean(here, 1.0 / size);
+  // (texels to a pixel: a picture drawn coarser than the canvas can take more, one drawn finer needs little)
+  vec3 col = clean(here, 1.0 / size, clamp(1.15 - 0.6 * abs(dFdx(vUv.x)) * size.x, 0.2, 0.9));
   if (uPost.y > 0.0) {
     // nothing at the centre and next to nothing over the figure: it grows with
     // the cube of the distance, alike in every direction

@@ -173,7 +173,10 @@
  *           Optional cap on devicePixelRatio for this quale, applied on top
  *           of the global DPR cap (default 1.5). Heavy fragment shaders
  *           (e.g. raymarchers) can declare 1.0 to halve fragment work on
- *           high-DPI screens. Lower wins.
+ *           high-DPI screens. Lower wins. Only a quale that governs its own
+ *           internal resolution should declare more than the global cap: it
+ *           gets the finer canvas on small dense screens (up to 1080p's worth
+ *           of pixels), unless the performer has set a cap.
  * @property {boolean} [autoPick]
  *           Set false to opt out of every AUTOMATIC picker — auto-cycle,
  *           randomQuale(), the audience vote ballot. Explicit selection

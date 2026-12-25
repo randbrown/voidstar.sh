@@ -24,8 +24,8 @@ const bare = (glsl) => glsl.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\/
   for (const id of LOOK_IDS) {
     const look = LOOKS[id], row = lookRow(id);
     assert.deepEqual(Object.keys(look).sort(), [...STRENGTHS, 'echo', 'bloom'].sort(), `${id}: names every strength and both wishes, and nothing else`);
-    for (const k in look) assert.ok(look[k] >= 0 && look[k] <= 1, `${id}: ${k} is in 0..1`);
-    assert.ok(look.bloom >= 0.4, `${id}: leaves some bloom`);
+    for (const k in look) if (k !== 'bloom') assert.ok(look[k] >= 0 && look[k] <= 1, `${id}: ${k} is in 0..1`);
+    assert.ok(look.bloom >= 0.4 && look.bloom <= 1.6, `${id}: leaves some bloom, and asks for no fog`);
     assert.equal(row.length, LOOK_SIZE);
     STRENGTHS.forEach((k, i) => close(row[i], look[k], 1e-6, `${id}: ${k} sits in its place in the row`));
     close(row[ECHO], look.echo, 1e-6, `${id}: its echo`); close(row[BLOOM], look.bloom, 1e-6, `${id}: its bloom`);
@@ -309,7 +309,7 @@ const wheel = (a, b) => { const d = Math.abs(a - b) % 8; return Math.min(d, 8 - 
   says(/uniform1fv\(U\('uM\[0\]'\), world\.look, 0, NM\);/, 'each world’s program gets the strengths of its own look, and only those');
   says(/uniform1fv\(U\('uMx\[0\]'\), S\.mx\);/, '…and the drivers');
   says(/uniform1f\(U\('uFlow'\), \(now\.flow \+ world\.chase\) % 8\);/, '…and a palette stepped on by its own kicks');
-  says(/c\.glow = now\.glow \* \(1 \+ \(S\.bloom - 1\) \* now\.dark\);/, 'a look’s wish for less bloom counts as far as the void is dark');
+  says(/c\.glow = Math\.min\(now\.glow \* \(1 \+ \(S\.bloom - 1\) \* now\.dark\), 2\.5\);/, 'a look’s wish for more bloom or less counts as far as the void is dark, and never past what is still a picture');
   says(/c\.echo = Math\.max\(now\.echo, S\.echo \* now\.dark\);/, '…and so does its wish for echoes, which never takes away the performer’s own');
   // a preset or a phase step only overwrites what it names: one that named no look would wear whatever the last one left
   const look = (row) => (/\blook:\s*'(\w+)'/.exec(row) || [])[1], known = (id) => id === 'drift' || Object.hasOwn(LOOKS, id);

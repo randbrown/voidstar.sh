@@ -253,7 +253,9 @@ Cross-context audio is bridged for two consumers:
 **Visuals**
 - Target **30+ fps at 1080p on an integrated GPU**; stretch 60.
 - Global DPR cap **1.5×** (a 1920×1080 viewport → ≤ 2880×1620 backing buffer). Heavy fragment
-  shaders may declare `maxDpr: 1.0` to halve fragment work on hi-DPI screens.
+  shaders may declare `maxDpr: 1.0` to halve fragment work on hi-DPI screens. A quale that governs
+  its own internal resolution (Guardian) may declare more than 1.5: phones then get a finer canvas,
+  never more than 1080p's pixels, and never more than a cap the performer set.
 - The hot path (`update` + `render`) must allocate **zero** per frame. Pre-allocate in `create()`,
   reuse buffers/Path2D/ImageData forever. (Current allocation hotspots are tracked in the backlog.)
 

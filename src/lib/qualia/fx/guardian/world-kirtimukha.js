@@ -109,7 +109,7 @@ vec3 kBackdrop(vec2 q, vec2 v, vec3 skyTop, vec3 skyLow) {
     float l = log(max(r, 1e-3)) * N / TAU, on = uTime * 0.16;
     vec2 m = vec2(a * N + l, a * N - l) + vec2(-1.3, 0.7) * on, id = floor(m), c = m - id - 0.5;
     float ring = id.x - id.y, rc = exp((0.5 * ring + on) * TAU / N);      // (how far out this petal's middle is)
-    float open = max(ss(0.10 + 1.65 * KE_WHEEL, 1.22 * KE_WHEEL, rc), 1e-3);
+    float rim = 0.10 + 1.65 * KE_WHEEL, open = max(ss(rim, 1.22 * KE_WHEEL, rc), 1e-3);
     vec2 k = vec2(abs(c.x + c.y), c.x - c.y) / open;                      // the place in it: from its midrib … outward
     float px = 2.0 * gPx * N / (TAU * r * open);                         // a pixel, in petals
     float f = pow(k.x * 1.12, 1.5) + pow(abs(k.y + 0.24 * k.x - 0.02), 1.5);   // (0 in its middle, round at the root, pointed at the tip)
@@ -124,8 +124,10 @@ vec3 kBackdrop(vec2 q, vec2 v, vec3 skyTop, vec3 skyLow) {
     light += thread * (stroke(f - 0.30, 0.030, soft) * 0.8 + stroke(f - 0.70, 0.040, soft) * 0.8);
     light += vec3(1.0, 0.93, 0.80) * exp(-dot(k, k) * 110.0) * (0.35 + 1.6 * uAudio.z);
     light *= within(f - 0.75, soft) * (0.75 + 1.1 * glassWave(r)) * (0.45 + 0.55 * ss(0.55, 1.0, r));
-    gVeil = KE_WHEEL * ss(1.90, 1.70, r);                                // (it stands before the mandala)
-    col = mix(col, light, gVeil);
+    // (it stands before the mandala, which goes dark behind it as far as it has opened, and no further)
+    float up = ss(0.0, 0.30, KE_WHEEL);
+    gVeil = up * ss(rim + 0.12, 0.62 * rim, r);
+    col = col * (1.0 - gVeil) + light * up;
   }
   return col;
 }

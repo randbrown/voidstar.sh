@@ -50,7 +50,7 @@ import { makePostDrive, MIRRORS, AUTO } from './guardian/post-drive.js';
 import { makeDirector, PALETTE_IDS } from './guardian/director.js';
 import { LOOK_IDS, NM } from './guardian/material.js';
 import { makeSenses } from './guardian/senses.js';
-import { makeGovernor } from './guardian/governor.js';
+import { makeGovernor, sizing, DETAILS } from './guardian/governor.js';
 import { clamp, ease } from './guardian/util.js';
 import { WORLDS as TYPES } from './guardian/worlds.js';
 // The relief of the Mahākāla mask (see src/assets/qualia/mahakala/README.md), shared with the mahakala quale.
@@ -76,9 +76,6 @@ const memory = { seed: 1, index: 0, seedParam: -1 };
 // for the same reason: the quale made again starts at the level it had found.
 const learnt = {};
 
-// Internal resolution: the longest side the worlds are rendered at.
-const DETAIL = { auto: 1920, ultra: 3840, full: 1920, balanced: 1440, light: 1024 };
-
 /** A journey seed for "tonight": the same worlds all night (it turns over at noon, not at midnight), new ones tomorrow. */
 function tonightSeed() {
   const d = new Date(Date.now() - 12 * 3600e3);
@@ -90,7 +87,7 @@ export default {
   id: 'guardian',
   name: 'Guardian',
   contextType: 'webgl2',
-  maxDpr: 1.5,
+  maxDpr: 2.25,          // (above the app's default: a finer canvas on a phone's dense screen, filled only as far as the frame rate allows)
 
   params: [
     // what kind of world to travel through: any change arrives by a dive
@@ -125,8 +122,9 @@ export default {
     // the breathing lens, the colour fringing
     { id: 'trip',     label: 'trip',     type: 'range', min: 0, max: 1, step: 0.01, default: 0.5 },
     { id: 'seed',     label: 'journey (0 = tonight\'s)', type: 'range', min: 0, max: 999, step: 1, default: 0 },
-    // auto: full detail, giving up resolution only if the GPU cannot hold the frame rate
-    { id: 'detail',   label: 'detail',   type: 'select', options: Object.keys(DETAIL), default: 'auto' },
+    // auto: full detail, finer where a dense screen shows it and the GPU has the time, coarser only if it cannot
+    // hold the frame rate; ultra: half as fine again as full, whatever it costs (for a strong GPU)
+    { id: 'detail',   label: 'detail',   type: 'select', options: DETAILS, default: 'auto' },
     // how much the picture listens: 0 not at all (it keeps a clock of its own), 1 to what there is, 2 to every whisper
     { id: 'reactivity',     label: 'reactivity', type: 'range', min: 0, max: 2, step: 0.05, default: 1.0 },
     { id: 'poseReactivity', label: 'pose react', type: 'range', min: 0, max: 2, step: 0.05, default: 1.0 },
@@ -164,6 +162,7 @@ export default {
   create(canvas, { gl }) {
     let disposed = false;
     let W = canvas.width || 1, H = canvas.height || 1;     // canvas, device px
+    let density = 1;                                       // …to a CSS px
     let rw = 0, rh = 0;                                    // internal resolution
     let detail = 'auto';
 
@@ -236,7 +235,7 @@ export default {
     const strip = makeStrip(gl, NSPEC, 3);
 
     // Everything that comes in from outside (sliders, clock, music, the performer) is taken here, and only here.
-    const senses = makeSenses({ mode: MODES, palette: COLOURS, look: MATTER, backdrop: BACKDROPS, mirrors: MIRROR_COUNTS, detail: Object.keys(DETAIL) });
+    const senses = makeSenses({ mode: MODES, palette: COLOURS, look: MATTER, backdrop: BACKDROPS, mirrors: MIRROR_COUNTS, detail: DETAILS });
     const director = makeDirector(TYPES, memory);
     const S = director.S;
     const postDrive = makePostDrive();
@@ -265,10 +264,9 @@ export default {
 
     function sizeTargets() {
       // (the governor's level goes with the pixels it was found on: it is told the canvas's, at full detail)
-      const full = Math.min(1, DETAIL.auto / Math.max(W, H));
-      govScale = governor.canvas(W * H * full * full);
-      const cap = DETAIL[detail] || DETAIL.full;
-      const k = Math.min(1, cap / Math.max(W, H)) * (detail === 'auto' ? govScale : 1);
+      const of = sizing(W, H, density);
+      govScale = governor.canvas(of.pixels, of.finest);
+      const k = detail === 'auto' ? of.full * govScale : of[detail] || of.full;
       const w = Math.max(2, Math.round(W * k)), h = Math.max(2, Math.round(H * k));
       if (w === rw && h === rh && scene.ok) return;
       rw = w; rh = h;
@@ -400,8 +398,9 @@ export default {
           ears: { bpm: +senses.hear.bpm.toFixed(1), lock: +senses.o.beatConf.toFixed(2), build: +senses.o.build.toFixed(2), drops: senses.hear.dropCount, listen: +senses.listen.toFixed(2), gain: +senses.gain.toFixed(2) } };
       },
 
-      resize(w, h /*, dpr */) {
+      resize(w, h, dpr) {
         W = Math.max(1, w | 0); H = Math.max(1, h | 0);
+        density = dpr > 0 ? dpr : 1;
         blank = true;                 // (giving a canvas its size empties it)
         if (disposed || gl.isContextLost()) return;
         sizeTargets();
@@ -497,8 +496,8 @@ export default {
         const c = post.controls;
         c.dt = dt;
         c.trails = now.trails;
-        // (a look made of light asks for less bloom and for echoes; against a bright sky it is not, and does not)
-        c.glow = now.glow * (1 + (S.bloom - 1) * now.dark);
+        // (a look made of light asks for more bloom and for echoes; against a bright sky it is not, and does not)
+        c.glow = Math.min(now.glow * (1 + (S.bloom - 1) * now.dark), 2.5);
         c.kick = S.kick;
         c.lift = 0.05 * Math.min(1, c.glow);
         c.reOut.set(S.reOut);

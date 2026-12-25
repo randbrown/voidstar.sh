@@ -220,12 +220,14 @@ vec3 light(ivec2 P, vec4 paint) {
 
   // ── neon ──
   // The body goes dark and every pillow keeps a line of light in its own
-  // paint, along its edge (and, fainter, wherever the relief turns away). Light
-  // against the dark is all it is, so a bright sky takes it back.
+  // paint, the purest shade of it, along its edge (and, fainter, wherever the
+  // relief turns away): hot in the middle, so that it glows, with a softer
+  // light falling from it onto the body. Light against the dark is all it is,
+  // so a bright sky takes it back.
   float neon = L_NEON * uVoid;
   if (neon > 0.0) {
     float edge = max(edgeTag, 0.5 * ss(0.30, 0.85, fz));
-    lit = mix(lit, lit * 0.16 + tube * edge * edge * (1.05 + 0.45 * X_BASS), neon);
+    lit = mix(lit, lit * 0.16 + tube * tube * edge * (1.85 * edge * edge + 0.42) * (1.0 + 0.35 * X_BASS), neon);
     shine = 1.0 - 0.70 * neon;                                             // (it keeps only a ghost of the highlights)
   }
 
@@ -259,7 +261,7 @@ vec3 light(ivec2 P, vec4 paint) {
     float f1 = dot(n.xy, vec2(cos(X_RIM), sin(X_RIM)));
     if (abs(f1) > 0.38) {
       vec3 rc = f1 > 0.0 ? mix(candy(4.0), vec3(1.0), 0.12) : mix(candy(1.0), vec3(1.0), 0.08) * 0.70;
-      lit += rc * ss(0.38, 1.0, abs(f1)) * (0.30 + 0.70 * gloss) * (0.9 * L_RIM) * mix(0.35, 1.0, open);
+      lit += rc * ss(0.38, 1.0, abs(f1)) * (0.30 + 0.70 * gloss) * (0.9 * L_RIM) * mix(0.35, 1.0, open) * (1.0 - 0.6 * neon);
     }
   }
   // light through what is thin: warm, and most where it turns away
