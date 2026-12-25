@@ -191,6 +191,7 @@ const PEAK_T = 0.04;          // s in which a kick reaches its full height and d
 const LATELY = 1.9;           // s: what counts as lately when kicks are counted
 const HIT = 1 / LATELY;       // what one kick adds to that count
 const AWAY = 0.3;             // the kick has gone: this share of the kicks there are as a rule has come lately, or less
+const BREAK = 7.5, BREAK_BUILD = 0.17;           // beats without a kick that make a break of it (two bars, at any tempo), and how much has to have built up in it
 const SHALLOW = 0.3, DEEP = 0.5;                 // a kick is this deep at the least, against what they were: as a rule; when it has been away
 const BASSY = 2;              // …and where that is not known yet, this deep against the rms (a low note is; a voice, a chord, a hiss are not)
 const WAIT = 0.05;            // s: a kick has this long to get that deep (the analyser sees it later than the wave does)
@@ -765,9 +766,10 @@ function run(B, audio) {
     if (present && rise > thr && jump > 0.7 * thr && rise > (conf >= 0.5 && (!gone || bare) ? 0.25 : FAINT) * S[RAVG] + 0.004 && now - S[LASTK] > KICK_GAP) S[KWAIT] = h < 0.03 ? WAIT : 1.7 * h;
     if (S[KWAIT] > 0 && rise > S[KPEAK]) S[KPEAK] = rise;                  // (by the time it is told it may be on its way down)
   }
+  let rested = 0;                                    // (s without a kick before this one)
   if (S[KWAIT] > 0 ? low > (S[KLOW] > 0 ? (gone ? DEEP : SHALLOW) * S[KLOW] : BASSY * r) : waited && S[KLOW] === 0) {
     realKick = true;
-    S[LASTK] = S[KFROM]; S[KPLOW] = low; S[KPEAKT] = PEAK_T; S[KWAIT] = 0; S[BUMPK] = 1;
+    rested = S[KFROM] - S[LASTK]; S[LASTK] = S[KFROM]; S[KPLOW] = low; S[KPEAKT] = PEAK_T; S[KWAIT] = 0; S[BUMPK] = 1;
     S[KONB] = conf >= 0.5 ? (onBeat ? 1 : 0) : -1;
     if (gone && onBeat) { S[AGAIN] = AGAIN_N * P; S[KREF] *= FULLER; }
     if (S[KREF] === 0) S[KREF] = rise;
@@ -804,12 +806,14 @@ function run(B, audio) {
   // a real kick is a drop if it lands on a sharp step up in (bass-weighted) energy, is the first thing
   // out of a silence (and a low one; and once, unless there has been a groove since: somebody who speaks
   // and pauses is no string of drops), or is the kick of a groove come back after two seconds and more without it
+  // (at a fast tempo a break of two bars is over before the kick is quite forgotten: beats tell it there, and so does a build)
   if (S[STEPT] > 0) S[STEPT] -= h;
   if (S[EM] > 1.8 * (S[ES] + 0.03) && S[EM] - S[ES] > 0.10 && on > 0.5) { if (S[STEPPED] === 0) { S[STEPPED] = 1; S[STEPT] = 0.8; } } else S[STEPPED] = 0;
   let drop = false, dropAmp = 0;
   const refr = P * 8 > 4 ? P * 8 : 4;                // s between drops
   if (isBack) { if (now - S[DROPT] > 1) { drop = true; dropAmp = 1; } } else if (realKick && S[OLDH] === 0 && now - S[DROPT] > refr && now > 1.5) {
-    if ((S[BACK] < 0.35 && low > BASSY * r && (S[GM] > 0.5 || S[UNTOLD] > 0)) || S[STEPT] > 0 || (S[GM] > 0.5 && lately < 0.5 * HIT && (there < 0.25 || (there < 0.55 && bhold >= 0.30)))) { drop = true; dropAmp = 1; }
+    if ((S[BACK] < 0.35 && low > BASSY * r && (S[GM] > 0.5 || S[UNTOLD] > 0)) || S[STEPT] > 0 || (S[GM] > 0.5
+      && ((lately < 0.5 * HIT && there < 0.25) || (rested > BREAK * P && bhold >= BREAK_BUILD) || (there < 0.55 && bhold >= BUILD_ON)))) { drop = true; dropAmp = 1; }
   }
   if (vDrop && !drop) { drop = true; dropAmp = 0.5 * idleW; }
   S[DENV] *= Math.exp(-h / DROP_T);

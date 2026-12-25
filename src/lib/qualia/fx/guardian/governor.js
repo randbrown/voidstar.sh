@@ -55,8 +55,10 @@ const FULL = 2;
  * that is simply slower and a page busy elsewhere all look alike. So the
  * governor keeps a yardstick, the pace this output is known to keep:
  *   - the display's: the opening sigil costs next to nothing, so its frames
- *     show it; and no twelve frames come faster than the display shows them,
- *     so faster frames at any time bring it down;
+ *     show it (but for an opening slower than forty frames a second: that may
+ *     be a slow display, or a page still busy loading, and says nothing); and
+ *     no twelve frames come faster than the display shows them, so faster
+ *     frames at any time bring it down;
  *   - fifty frames a second is fast enough on any display;
  *   - the machine's own, where a look down bought nothing: pixels are not the
  *     cost, the level is put back, and that frame time is the yardstick until
@@ -210,10 +212,12 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
     mem.next = mem.clock + 20;
     move(to);
   }
-  // The opening has shown the display's pace. Another display: what was proved is void, but the level stays
-  // where it is and is tried up from there. (A slower display would leave each frame more time; but an
-  // opening on a busy page reads slower too, and detail handed back on its word is frames lost for good.)
+  // The opening has shown the display's pace, if it was a fast one: slower than forty frames a second it may be
+  // a slow display, or a page still busy loading, and what was known before stands. Another display: what was
+  // proved is void, but the level stays where it is and is tried up from there (detail handed back on the word
+  // of one opening may be frames lost for good).
   function tune(c) {
+    if (c > 25) return;
     const before = mem.disp;
     mem.disp = c;
     if (before && !(c > before * 0.87 && c < before * 1.15)) forget();
@@ -322,14 +326,14 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
             mode = 0;
             if (best > 0.9 * ref || best > sure) {
               // nothing gained: it is not the pixels. Back, and this is the machine's pace for now
-              mem.own = ref;
-              if (relook) {
+              // (or the display's, where nothing has said that it is any faster)
+              if (!mem.disp) mem.disp = ref;
+              else if (relook) {
                 // its own best, looked at again and found as it was: the next such look is further off
-                mem.again = true; mem.futile = now + mem.reWait; mem.reWait = Math.min(14400, mem.reWait * 2);
+                mem.own = ref; mem.again = true; mem.futile = now + mem.reWait; mem.reWait = Math.min(14400, mem.reWait * 2);
               } else {
-                mem.blind = true;
-                if (!mem.disp) mem.disp = ref;                  // (nothing says the display is faster: it is the output's pace)
-                else if (mem.futWait < 600) mem.again = true;
+                mem.own = ref; mem.blind = true;
+                if (mem.futWait < 600) mem.again = true;
                 mem.futile = now + mem.futWait; mem.futWait = mem.futWait < 600 ? 600 : Math.min(10800, mem.futWait * 3);
               }
               move(from);
@@ -342,12 +346,18 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
               if (i !== level) move(i);
               deep = level; keep();
               for (i = from; i < level; i++) leave(i, 20);
+              // a look that went straight to the bottom passed all the others by: one try back up, as above
+              const to = blindLook ? aim(from, (ref - best / 2) / share(from), best) : level;
               // the display is known to be faster than this: what holds the machine back may pass (a load on
               // top of the pixels), and nothing would show it here, so it looks again an hour on, two, four
+              // (its pace not known: once, two minutes on, and this is then taken for it)
               if (!relook) mem.reWait = 3600;
-              if (mem.disp && level < last && best > 1.25 * Math.max(20, mem.disp)) {
-                mem.again = true; mem.futile = now + mem.reWait; mem.reWait = Math.min(14400, mem.reWait * 2);
+              else if (!mem.disp) mem.disp = best;
+              if (to < last && best > 1.25 * Math.max(20, mem.disp)) {
+                mem.again = true; mem.futile = now + (mem.disp ? mem.reWait : 120);
+                if (mem.disp) mem.reWait = Math.min(14400, mem.reWait * 2);
               }
+              if (to < level) { mode = 2; home = level; base = best; move(to); }
             }
           } else {
             // on down (a gain so far is kept, should the descent be cut short)
@@ -361,6 +371,8 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
           const room = 3 * mem.noise, most = Math.max(base * 1.08, 17.5);
           if (level < FULL ? t <= most : lax || t <= 1.25 * yard + room && t <= most + room) {
             // not slower here than below: it stays, and the next level may have its turn
+            // (a try that came up from the bottom in one go passed levels by that nothing has shown it to need)
+            if (home > level + 1) deep = level;
             keep(); lastT = prevT = usual = t; mem.next = now + 20;
           } else {
             // (it is this level that is left alone: one between here and a level jumped to has its turn in the minute)
@@ -399,7 +411,9 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
             descend(deep > level ? deep : blind ? last : aim(level, (lastT - mem.disp / 2) / share(level), yard), blind);
           }
         } else if (okRun >= 2 && calm) {
-          if (mem.again && now >= mem.futile && level < last) {
+          // (not while frames come faster than the pace it goes by: that is about to be forgotten, and a look now would
+          // compare good frames with good ones, and take the display's own pace for the best it can do)
+          if (mem.again && !easy && now >= mem.futile && level < last) {
             // (pixels were found to be the cost: it is its own best that is looked at again)
             mem.again = false; mem.own = 0; descend(last, true); relook = !mem.blind;
           }

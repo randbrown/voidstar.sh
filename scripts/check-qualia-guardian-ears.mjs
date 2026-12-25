@@ -555,6 +555,11 @@ if (want('J')) {
     const tr = track(g, GENRES[g].bpm[1], { bars: [8, 8, 3], mix, keep: '', riser: 0.7 }), r = listen(tr), name = `${tr.name}, a riser`;
     row(name, r); hold(`J · ${name}`, tr, r, { on: 0.85, real: 0, stray: 1, late: g === 'psy' && mix === 'loud' ? 0.5 : 0.15, ...LEEWAY[`${g} ${mix}`], made: 2 });
   }
+  // two bars and a riser, at a fast tempo: short as it is, it is a break, and the kick that ends it is the drop
+  for (const [g, bpm, tap] of FULL ? ['techno', 'trance', 'psy', 'hardstyle'].flatMap((g) => GENRES[g].bpm.flatMap((bpm) => ['mic', 'deck'].map((tap) => [g, bpm, tap]))) : [['trance', 138, 'mic'], ['hardstyle', 155, 'deck']]) {
+    const tr = track(g, bpm, { bars: [12, 2, 4], keep: '', riser: 0.7 }), r = listen(tr, { tap }), name = `${tr.name}, two bars and a riser, ${tap}`;
+    row(name, r); hold(`J · ${name}`, tr, r, { on: 0.85, build: 0.28, real: 0, stray: 1, made: 2, lag: lagOf(g, 'clean', tap) });
+  }
   // stabs between the beats, louder than the chords; a minute and more of chords alone
   for (const [name, bars, stab] of [['stabs between the beats', [8, 8, 4], true], ['a break of thirty-two bars', [8, 32, 3], false]]) {
     const tr = track('house', 124, { bars, keep: '' }), P = 60 / 124, [a, z] = tr.away;

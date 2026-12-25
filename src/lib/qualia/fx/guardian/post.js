@@ -173,7 +173,7 @@ vec4 between(vec2 uv) {
 }
 
 // Beyond the frame's edge the picture goes on as its own mirror image: nothing is drawn out there.
-vec2 within(vec2 uv) { return 1.0 - abs(1.0 - abs(uv)); }
+vec2 within(vec2 uv) { return 1.0 - abs(1.0 - mod(uv, 2.0)); }
 // How high the relief stands at x, in world units.
 float high(vec2 x) {
   vec2 half_ = 2.0 * vec2(textureSize(uForm, 0));                      // (an odd size, halved, is rounded up)

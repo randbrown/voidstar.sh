@@ -63,6 +63,7 @@ export function makeDirector(types, memory) {
     hurry: false,              // a dive has been asked for (by the performer, or by a drop)
     grip: 1,                   // the world's hold on its set-piece: let go when it is hurried, taken up again after
     letGo: 1.25,               // …and how fast it lets go, per second (set when it is hurried, by how much there is to let go of)
+    pull: 0.8,                 // …and how fast it is going just now, per second: + taking up, - letting go
     piece: 1,                  // …as the worlds get it: how much of the set-piece may show
     diving: false,             // past the brink: the dive is under way and will complete
     hold: 0,                   // seconds spent waiting at the brink for the next world's shader
@@ -156,7 +157,8 @@ export function makeDirector(types, memory) {
     world.mu = 0;
     // Each world keeps time from its own beginning (plus a seeded head start), so the
     // number its shader gets stays small and exact however long the night runs.
-    world.t0 = S.t - rng(world.seed * 17 + 3)() * 64;
+    // (The sigil has none: its lotus unfolds, and its eye opens, as it wakes.)
+    world.t0 = S.t - (index < 0 ? 0 : rng(world.seed * 17 + 3)() * 64);
     if (world.desc.morph) world.desc.morph(world.seed, world.kind, 0, world.G, world.mem);
     else world.desc.genome(world.seed, world.G, world.kind);
     world.ownPal = coloursFor(index);
@@ -190,7 +192,7 @@ export function makeDirector(types, memory) {
     return cur.type !== 'sigil' && !types[cur.type].single && inp.ready(cur.type) ? cur.type : '';
   }
 
-  let started = false, redeal = false, rewind = false, hurried = false, lastMode = '', lastPalette = '', lastLook = '';
+  let started = false, redeal = false, rewind = false, hurried = false, again = false, lastMode = '', lastPalette = '', lastLook = '';
   let lastBeat = -1, lastBar = -1;
   // A journey chosen afresh starts at its beginning.
   function toTheStart() {
@@ -301,7 +303,10 @@ export function makeDirector(types, memory) {
       S.letGo = 1 / clamp(0.55 + 0.35 * (far > 0 ? far : 0), 0.55, 1.2);
     }
     hurried = called;
-    S.grip = clamp(S.grip + dt * (called ? -S.letGo * haste : 0.8), 0, 1);
+    // (called off half-way, as when a build comes to nothing, it turns gently: the camera never bounces)
+    const pull = called ? -S.letGo * haste : 0.8;
+    S.pull = S.grip > 0 && S.grip < 1 ? S.pull + (pull - S.pull) * ease(dt, 8) : pull;
+    S.grip = clamp(S.grip + dt * S.pull, 0, 1);
     S.piece = S.grip * S.grip * (3 - 2 * S.grip);
     if (!S.diving) {
       let rate = pace * diveAt / (d.lifeSec || 22);
@@ -392,7 +397,7 @@ export function makeDirector(types, memory) {
       memory.index += 1;
       visits[cur.type] += 1;
       deal(nx2, memory.index + 1, inp, nxt.type);
-      S.u = 0; S.hurry = false; S.hold = 0; S.wait = 0; S.held = 0; S.lean = S.leaning = 0; S.dir = 1; S.diving = false;
+      S.u = 0; S.hurry = again; again = false; S.hold = 0; S.wait = 0; S.held = 0; S.lean = S.leaning = 0; S.dir = 1; S.diving = false;
       S.switched = true;
     }
 
@@ -405,7 +410,7 @@ export function makeDirector(types, memory) {
     }
 
     // ── events ──
-    cur.desc.events(fill(cur, S.u, inp), S.E);
+    cur.desc.events(fill(cur, S.u + S.lean, inp), S.E);
     nxt.desc.events(fill(nxt, 0, inp), S.R);
     nx2.desc.events(fill(nx2, 0, inp), S.R2);
 
@@ -476,8 +481,8 @@ export function makeDirector(types, memory) {
 
   return {
     S, step,
-    /** The performer's "dive now". */
-    dive() { S.hurry = true; },
+    /** The performer's "dive now". (Pressed when the next world already fills the frame, it is that one they mean.) */
+    dive() { S.hurry = true; again = S.diving && S.w > 0.9; },
     /**
      * A new seed: the journey starts at its beginning, and the worlds ahead are
      * dealt again (never the one on screen; a dive under way lands first).

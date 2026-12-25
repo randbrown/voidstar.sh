@@ -709,6 +709,16 @@ for (const aspect of [9 / 16, 16 / 9]) {
   }
 }
 
+// ── the opening: the sigil's lotus unfolds as it wakes, whatever the seed ──
+for (let seed = 1; seed <= 40; seed++) {
+  const d = makeDirector(WORLDS, { seed, index: 0 }), inp = inputs({ ready: () => false });
+  const S = d.step(1 / 60, inp);
+  assert.ok(S.cur.type === 'sigil' && S.E[3] < 0.02, `seed ${seed}: the lotus is closed on the first frame (${S.E[3].toFixed(2)})`);
+  let prev = S.E[3];
+  for (let i = 0; i < 60 * 4; i++) { d.step(1 / 60, inp); assert.ok(S.E[3] >= prev && S.E[3] - prev < 0.05, `seed ${seed}: …and opens without a jump`); prev = S.E[3]; }
+  assert.ok(prev > 0.99, `seed ${seed}: …all the way (${prev.toFixed(2)})`);
+}
+
 // ── a world's clock is its own: it stays small however long the night runs ──
 {
   let worst = 0, least = Infinity;
@@ -792,6 +802,23 @@ for (const aspect of [9 / 16, 16 / 9]) {
   while (switched < 2 && steps < 60 * 30) { if (d.step(1 / 60, inp).switched) switched++; steps++; }
   assert.equal(switched, 2, 'dive now dives');
   assert.ok(steps / 60 < 14, `…promptly (${(steps / 60).toFixed(1)} s)`);
+}
+{
+  // pressed as a dive lands, with the next world already filling the frame, it is that world the performer means
+  for (let seed = 1; seed <= 6; seed++) {
+    for (const w of [0.92, 0.98]) {
+      const inp = inputs({ auto: false }), memory = { seed, index: 0 }, d = makeDirector(WORLDS, memory);
+      const until = (done, most) => { let i = 0; while (!done() && i++ < 60 * most) d.step(1 / 60, inp); return i / 60; };
+      until(() => memory.index === 1, 30); until(() => false, 4);
+      d.dive(); until(() => d.S.diving && d.S.w > w, 30);
+      assert.equal(memory.index, 1, 'the dive has not landed yet');
+      d.dive(); until(() => memory.index === 2, 5);
+      const took = until(() => memory.index === 3, 30);
+      assert.ok(memory.index === 3 && took < 12, `pressed again as the dive lands, it dives once more (seed ${seed}, at ${w}: ${took.toFixed(1)} s)`);
+      until(() => memory.index === 4, 60);
+      assert.equal(memory.index, 3, '…once');
+    }
+  }
 }
 
 // ── "dive now" in the middle of a life: the world lets go of its set-piece, it does not play it through in a blink ──
@@ -1172,6 +1199,7 @@ for (const bpm of [92, 126, 150, 174]) {
       // (the drop comes on the beat or, as often, a frame or two after the grid's)
       const bar = 4 * 60 / bpm, start = Math.ceil(from / bar) * bar, end = start + 4 * bar + (asked % 3) * 0.02;
       let dropped = false, answered = false, prev = 0, rest = 0;
+      const was = new Float32Array(NP);
       gridRun(bpm, end + 0.2, 1 / 60, (t, o) => {
         const x = (t - start) / (end - start);
         o.build = x > 0 && t < end ? Math.min(1, 1.15 * x) : 0;
@@ -1179,8 +1207,11 @@ for (const bpm of [92, 126, 150, 174]) {
         if (o.drop) { dropped = true; asked++; }
       }, (S, t, _, wasDiving, wasType, o) => {
         const zoom = Math.log(S.camOut[2]);
-        if (prev && !S.switched && !wasDiving && wasType !== 'sigil') assert.ok(Math.abs(zoom - prev) < 0.05, `the camera glides through a build and its drop (${(Math.abs(zoom - prev) * 100).toFixed(1)}% in one frame at ${t.toFixed(2)} s, ${bpm} bpm)`);
-        prev = zoom;
+        if (prev && !S.switched && !wasDiving && wasType !== 'sigil') {
+          assert.ok(Math.abs(zoom - prev) < 0.05, `the camera glides through a build and its drop (${(Math.abs(zoom - prev) * 100).toFixed(1)}% in one frame at ${t.toFixed(2)} s, ${bpm} bpm)`);
+          if (S.diving) for (let i = 0; i < NP; i++) assert.ok(Math.abs(S.E[i] - was[i]) < 0.08, `…and so does what the world is told, as the drop lets it go (slot ${i} moved ${Math.abs(S.E[i] - was[i]).toFixed(3)} in one frame, ${wasType}, ${bpm} bpm)`);
+        }
+        prev = zoom; was.set(S.E);
         if (t > start && t < end && S.lean === 0 && !S.diving) rest = zoom;
         if (S.lean > 0 && !S.diving) leant = Math.max(leant, zoom - rest);
         if (o.drop && S.diving && !wasDiving) { answered = true; assert.ok(S.piece < 0.05 && S.u > S.cur.desc.diveAt + 0.01 && S.lean === 0, `the plunge begins from where the world leant (u ${S.u.toFixed(3)}, set-piece ${S.piece.toFixed(2)})`); }
@@ -1190,6 +1221,29 @@ for (const bpm of [92, 126, 150, 174]) {
   }
   assert.ok(met / asked > 0.9, `a drop after four bars of build finds the world at the brink (${met} of ${asked})`);
   assert.ok(leant > 0.2 && leant < 0.5, `as the tension climbs the camera is drawn in, by a third or so (${((Math.exp(leant) - 1) * 100).toFixed(0)}%)`);
+}
+{
+  // a short build that comes to nothing (two bars without a kick, and it is back): the world had begun to let go of its
+  // set-piece and takes it up again. The camera, half-way home, turns gently: it is never thrown back between two frames
+  let called = 0;
+  for (const mode of journey) {
+    for (const dt of [1 / 30, 1 / 60]) {
+      for (let from = 6; from < 24; from += 1.1) {
+        for (const len of [0.5, 0.9, 1.3]) {
+          let prev = null, went = 0;
+          gridRun(126, from + len + 1.5, dt, (t, o) => { o.build = t > from && t < from + len ? 0.7 : 0; }, (S, t, _, wasDiving) => {
+            const zoom = Math.log(S.camOut[2]), v = prev === null ? 0 : (zoom - prev) / dt;
+            if (t > from && !S.diving && !wasDiving && v * went < 0) {
+              assert.ok(Math.abs(v - went) < 0.42, `${mode}: a build of ${len} s from ${from.toFixed(1)} s comes to nothing, and the camera does not bounce (${went.toFixed(2)}, then ${v.toFixed(2)} e-folds a second from one frame to the next)`);
+            }
+            if (S.piece < 0.9) called++;
+            went = v; prev = S.switched ? null : zoom;
+          }, { mode });
+        }
+      }
+    }
+  }
+  assert.ok(called > 1000, 'set-pieces were being let go of');
 }
 {
   // another kind of world asked for while the camera leans over the brink: it straightens up, the world ahead is

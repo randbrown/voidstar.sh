@@ -302,6 +302,7 @@ export function makeLight(gl, builder, targets) {
   const half = targets.make({ data: true });
   let pre = null, main = null, rw = 0, rh = 0;
   const READS = ['uGlow', 'uPaint', 'uForm', 'uWear', 'uShade'];
+  const settled = (e) => e.state === 'ready' || e.state === 'failed';
   return {
     keys: ['shade', 'light'],
     /** The highest texture unit it binds. (Behind what it reads: the strip of colours.) */
@@ -310,7 +311,8 @@ export function makeLight(gl, builder, targets) {
       pre = builder.add('shade', FULLSCREEN_VERT, SHADE_FRAG);
       main = builder.add('light', WORLD_VERT, LIGHT_FRAG);
     },
-    ready() { return pre.state === 'ready' && main.state === 'ready' && half.ok; },
+    /** Is there all of it that there will be? (A pass whose program did not build is done without.) */
+    ready() { return settled(pre) && settled(main) && half.ok; },
     resize(w, h) {
       rw = w; rh = h;
       targets.size(half, (w + 1) >> 1, (h + 1) >> 1);
@@ -325,24 +327,40 @@ export function makeLight(gl, builder, targets) {
       gl.disable(gl.DEPTH_TEST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, half.fbo);
       gl.viewport(0, 0, half.w, half.h);
-      gl.useProgram(pre.prog);
-      gl.uniform2f(pre.U('uRes'), rw, rh);
-      gl.uniform4fv(pre.U('uWin'), frame.win);
-      gl.uniform1f(pre.U('uRing'), inner ? 1 : 0);
-      gl.uniform2f(pre.U('uPx'), 0.5 * rh * camOut[2], 0.5 * rh * camIn[2]);
-      gl.uniform2fv(pre.U('uLean'), frame.lean);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, painted.more[1]);
-      gl.uniform1i(pre.U('uForm'), 0);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, painted.more[0]);
-      gl.uniform1i(pre.U('uPaint'), 1);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (pre.prog) {
+        gl.useProgram(pre.prog);
+        gl.uniform2f(pre.U('uRes'), rw, rh);
+        gl.uniform4fv(pre.U('uWin'), frame.win);
+        gl.uniform1f(pre.U('uRing'), inner ? 1 : 0);
+        gl.uniform2f(pre.U('uPx'), 0.5 * rh * camOut[2], 0.5 * rh * camIn[2]);
+        gl.uniform2fv(pre.U('uLean'), frame.lean);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, painted.more[1]);
+        gl.uniform1i(pre.U('uForm'), 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, painted.more[0]);
+        gl.uniform1i(pre.U('uPaint'), 1);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      } else {
+        // (without it no place is shut in, and nothing throws a shadow)
+        gl.clearColor(0, 0, 0.5, 0.5);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.clearColor(0, 0, 0, 0);
+      }
 
       gl.enable(gl.DEPTH_TEST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
       gl.viewport(0, 0, rw, rh);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      if (!main.prog) {
+        // (without it the paint is shown as it is)
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, painted.fbo);
+        gl.readBuffer(gl.COLOR_ATTACHMENT1);
+        gl.blitFramebuffer(0, 0, rw, rh, 0, 0, rw, rh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
+        gl.activeTexture(gl.TEXTURE0);
+        return;
+      }
       gl.useProgram(main.prog);
       const U = main.U;
       for (let i = 0; i < READS.length; i++) {

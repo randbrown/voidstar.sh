@@ -150,13 +150,13 @@ export default {
   presets: {
     default: { mode: 'journey', palette: 'drift', look: 'drift', backdrop: 'mandala', dive: false, auto: true, pace: 1.0, wrath: 1.0, glow: 1.0, trails: 0.30, mirrors: 'auto', echo: 0, trip: 0.5, seed: 0, detail: 'auto', reactivity: 1.0, poseReactivity: 1.0 },
     // the figure alone in the dark: no mandala behind it, no mirrors
-    void:     { look: 'drift', backdrop: 'void', glow: 1.0, trails: 0.30, mirrors: 'off', echo: 0, trip: 0.5 },
+    void:     { mode: 'journey', palette: 'drift', look: 'drift', auto: true, pace: 1.0, wrath: 1.0, backdrop: 'void', glow: 1.0, trails: 0.30, mirrors: 'off', echo: 0, trip: 0.5 },
     // the look of the reel that started this: bright sky, rainbow candy
-    daylight: { mode: 'journey', palette: 'candy', look: 'candy', backdrop: 'sky', glow: 0.6, trails: 0.0, mirrors: 'off', echo: 0, trip: 0.5 },
-    still:    { look: 'pearl', auto: false, pace: 0.5, wrath: 0.5, backdrop: 'void', glow: 0.8, trails: 0.15, mirrors: 'off', echo: 0, trip: 0.25 },
-    rush:     { look: 'neon', auto: true, pace: 2.2, wrath: 1.5, backdrop: 'mandala', glow: 1.4, trails: 0.55, mirrors: 'auto', echo: 0, trip: 0.8 },
+    daylight: { mode: 'journey', palette: 'candy', look: 'candy', auto: true, pace: 1.0, wrath: 1.0, backdrop: 'sky', glow: 0.6, trails: 0.0, mirrors: 'off', echo: 0, trip: 0.5 },
+    still:    { mode: 'journey', palette: 'drift', look: 'pearl', auto: false, pace: 0.5, wrath: 0.5, backdrop: 'void', glow: 0.8, trails: 0.15, mirrors: 'off', echo: 0, trip: 0.25 },
+    rush:     { mode: 'journey', palette: 'drift', look: 'neon', auto: true, pace: 2.2, wrath: 1.5, backdrop: 'mandala', glow: 1.4, trails: 0.55, mirrors: 'auto', echo: 0, trip: 0.8 },
     // the figure in a wheel of its own reflections, echoes fanning out behind it
-    kaleido:  { look: 'drift', auto: true, pace: 1.2, backdrop: 'mandala', glow: 1.2, trails: 0.45, mirrors: '6', echo: 0.6, trip: 0.8 },
+    kaleido:  { mode: 'journey', palette: 'drift', look: 'drift', auto: true, pace: 1.2, wrath: 1.0, backdrop: 'mandala', glow: 1.2, trails: 0.45, mirrors: '6', echo: 0.6, trip: 0.8 },
   },
 
   create(canvas, { gl }) {
@@ -171,11 +171,13 @@ export default {
     const governor = makeGovernor(undefined, learnt);
     let govScale = governor.scale, rafId = 0, rafLast = 0;
     let govPlain = false, govBusy = false, govDrew = false;      // what update() last saw; whether it ran since the last frame
+    let rafs = 0;                                                // the browser's frames so far
     const onFrame = (now) => {
       if (disposed) return;
       if (rafLast && !document.hidden) governor.frame(now - rafLast, govPlain, govBusy, !govDrew);
       govDrew = false;
       rafLast = now;
+      rafs++;
       rafId = requestAnimationFrame(onFrame);
     };
     rafId = requestAnimationFrame(onFrame);
@@ -549,8 +551,12 @@ export default {
 
         // (a world whose shader failed is not waited for: the frame goes on without it,
         // so the others still get their first draws and the journey can leave it)
+        // The very first time, the browser's first dozen frames are only cleared, also where the programs are there at once
+        // (the browser has them from an earlier visit): they are what the governor learns the display's pace from, and the
+        // GPU's must not be taken for it. (A hidden page has no frames of its own to learn from.)
         const outer = parts[S.cur.type], gone = outer.entry.state === 'failed';
-        if (!post.ready() || !light.ready() || !(gone || outer.entry.state === 'ready') || !scene.ok || !painted.ok) toVoid();
+        const early = builder.parallel && !learnt.disp && rafs < 14 && !document.hidden;
+        if (early || !post.ready() || !light.ready() || !(gone || outer.entry.state === 'ready') || !scene.ok || !painted.ok) toVoid();
         else {
           // ── the worlds ──
           // Both are drawn in one and the same state (depth-tested and

@@ -316,6 +316,12 @@ const wheel = (a, b) => { const d = Math.abs(a - b) % 8; return Math.min(d, 8 - 
   const presets = [.../\bpresets:\s*\{([\s\S]*?)\n {2}\},/.exec(src)[1].matchAll(/^ {4}(\w+):\s*(\{.*\})/gm)], steps = [.../\bsteps:\s*\[([\s\S]*?)\]/.exec(src)[1].matchAll(/\{.*\}/g)];
   assert.ok(presets.length >= 6 && steps.length >= 6, 'the presets and the phase steps are read off the source, one to a line');
   for (const [, id, row] of presets) assert.ok(known(look(row)), `the preset ${id} names its look, and one there is (${look(row)})`);
+  // …and all the rest of what makes a show, or it would keep what the one before it left: a journey that stands still, or one
+  // colour in every world. (Which seed it is, how fine and how lively the picture is are the performer's own.)
+  const keys = (row) => [...row.matchAll(/(\w+):/g)].map(([, k]) => k), own = ['dive', 'seed', 'detail', 'reactivity', 'poseReactivity'];
+  const show = keys(presets.find(([, id]) => id === 'default')[2]).filter((k) => !own.includes(k));
+  assert.ok(show.length >= 10, 'the default preset is read off the source');
+  for (const [, id, row] of presets) assert.deepEqual(show.filter((k) => !keys(row).includes(k)), [], `the preset ${id} names all there is to a show`);
   for (const [row] of steps) assert.ok(known(look(row)), `a phase step names its look, and one there is (${row})`);
   for (const id of ['drift', 'candy', 'neon', 'pearl']) assert.ok(steps.some(([row]) => look(row) === id), `the phase key comes by ${id}`);
 }

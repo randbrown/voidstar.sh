@@ -502,7 +502,7 @@ vec3 world(vec2 q) {
         float cg = tagThin(putForm(abs(sdCav + 0.002) - 0.017, 0.017, mix(mRose(2.0), vec3(1.0, 0.45, 0.55), 0.5), 0.9), 0.6);
         if (cg > 0.0) ribs(cg, fract(ma * 38.0), 0.006);
         float tp = Mr.x * 0.187, i = floor(f.x / tp), xc = (i + 0.5) * tp, top = step(0.0, mv.y);
-        float yb = Mr.y * pow(max(1.0 - pow(min(xc / Mr.x, 1.0), 2.6), 0.0), 1.0 / 2.6) + 0.006;
+        float yb = Mr.y * pow(max(1.0 - pow(min(abs(xc) / Mr.x, 1.0), 2.6), 0.0), 1.0 / 2.6) + 0.006;
         float L = min((mix(0.044, 0.056, top) + 0.012 * hash11(i * 3.1 + top * 40.0)) * (1.0 + 0.35 * ME_JAW), 0.90 * yb), t;
         if (i < 5.0) {
           float sd = sdFang(vec2(f.x, abs(mv.y)), vec2(xc, yb), vec2(xc, yb - L), tp * 0.47, tp * 0.26, t), wt = tp * mix(0.47, 0.26, t);
@@ -619,9 +619,9 @@ vec3 world(vec2 q) {
       float sd = max(abs(y) - 0.078, end);
       skinned(putLift(sd, 0.030, 0.42, mix(candy(4.0, 0.0), mBlue(0.2), 0.45) * 0.55, 0.6), abs(y) + tm * 0.002, 0.013, 8.0, 0.4);
       const float P = 0.098;
-      float i = floor(x / P + 0.5);
+      float i = min(floor(x / P + 0.5), 5.0);
       vec2 v = vec2(x - i * P, y);
-      float rg = 0.036 * step(i, 5.5);
+      const float rg = 0.036;
       float cg = inlaid(tagBead(putOrn(length(v) - rg, rg, candy(i * 3.0 + 1.0, 0.0), 1.0), i + 90.0, rg), v, rg, mod(i, 2.0) < 0.5 ? 118.0 : 116.0);
       lamp(cg, candy(i * 3.0 + 1.0, 0.0), length(v) / rg, rg, 0.25 + 0.7 * X_BEAT);
       v = vec2(x - (floor(x / P) + 0.5) * P, abs(y) - 0.026);

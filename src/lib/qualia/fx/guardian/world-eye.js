@@ -54,6 +54,8 @@ const CHUNK = /* glsl */`
 #define G_ROLL    vec2(uG[29], uG[30])     // ... the first roll of the lids
 #define G_COIL    vec2(uG[31], uG[32])     // arms the ball's rings are wound into (0: they are rings): beyond the front ... behind it
 #define G_COILAT  uG[33]                   // how far out that front has come (e-folds from the limbus)
+#define G_RIM     vec2(uG[34], uG[35])     // palette slots, first and second, of the lids' rim
+#define G_ROPE    vec2(uG[36], uG[37])     // ... of the rope round the socket
 
 const float IRIS   = 0.48;                 // iris radius
 const vec2  ORBIT  = vec2(2.00, 1.36);     // nothing of the eye reaches beyond here
@@ -67,30 +69,17 @@ vec3 yClear(vec3 c, float half_) {
   c = mix(c, uPal[1], 0.8 * half_ * ss(0.55, 0.15, hue_));
   return max(mix(vec3(dot(c, vec3(0.333))), c, 1.0 + 1.2 * half_), 0.0);
 }
-// Palette slot i, ph of a slot further on: what candy(i, ph) is to the other worlds. This one paints from fixed
-// slots, so its colours keep their places whatever the time; a slot that is a plain number is read straight
-// from uPal. (Weighed out of all eight: a program with look-ups in many places takes long to build.)
-vec3 yPal(float i, float ph) {
-  float x = mod(i + ph, 8.0), k = floor(x), f = ss(0.28, 0.72, x - k), g = k > 6.5 ? 0.0 : k + 1.0;
-  const vec4 L = vec4(0.0, 1.0, 2.0, 3.0), H = vec4(4.0, 5.0, 6.0, 7.0);
-  vec4 a = vec4(equal(vec4(k), L)) * (1.0 - f) + vec4(equal(vec4(g), L)) * f;
-  vec4 b = vec4(equal(vec4(k), H)) * (1.0 - f) + vec4(equal(vec4(g), H)) * f;
-  vec3 c = uPal[0] * a.x + uPal[1] * a.y + uPal[2] * a.z + uPal[3] * a.w + uPal[4] * b.x + uPal[5] * b.y + uPal[6] * b.z + uPal[7] * b.w;
-  if (f > 0.0 && f < 1.0) c = yClear(c, 4.0 * f * (1.0 - f));
-  return c;
-}
+// Palette slot i. This world paints from fixed slots, so its colours keep their places whatever the time: what moves
+// them is told apart, as a turn round the wheel of hues (yBend).
+// (yHue: how many slots further on this whole eye paints: 0 for the great one, and each of the small ones has its own)
+// A slot that is all but black in some palette is lifted to where its hue shows.
+float yHue;
+vec3 yPal(float i) { vec3 c = uPal[int(mod(i + yHue + 0.5, 8.0))]; return c * max(0.78 / max(max(c.r, c.g), max(c.b, 0.1)), 1.0); }
 // From one paint to another.
 vec3 yTurn(vec3 a, vec3 b, float m) { return yClear(mix(a, b, m), 4.0 * m * (1.0 - m)); }
 // A paint on its way from one palette slot to another: the face keeps changing, and a colour is never switched.
 // The change is a wave that runs over whatever wears the paint. at: when it comes by here (0 first ... 1 last).
-// (yHue: how many slots further on this whole eye paints: 0 for the great one, and each of the small ones has its own)
-float yHue;
-vec3 yPaint(vec2 s, float ph, float at) {
-  float m = clamp(G_MIX * 9.0 - 8.0 * at, 0.0, 1.0);
-  vec3 c = yPal((m < 1.0 ? s.x : s.y) + yHue, ph);
-  if (m > 0.0 && m < 1.0) c = yTurn(c, yPal(s.y + yHue, ph), m);
-  return c;
-}
+vec3 yPaint(vec2 s, float at) { return yTurn(yPal(s.x), yPal(s.y), clamp(G_MIX * 9.0 - 8.0 * at, 0.0, 1.0)); }
 // The iris alight: the fire spreads outward from the pupil, and dies back into it. at: how far out this is (0 at
 // the pupil ... 1 at the tips of the petals).
 float yFire(float at) { return clamp(E_SUN * 3.0 - 2.0 * at, 0.0, 1.0); }
@@ -138,11 +127,15 @@ vec3 yShade(vec3 c, float light) { return mix(c * c * vec3(0.76, 0.52, 0.66), c,
 vec2 yLook(float id) { return vec2(sin(uTime * 0.83 + id * 2.1 + 1.6 * sin(uTime * 0.31 + id)), sin(uTime * 0.61 + id * 4.7)); }
 float yWake(float id) { return 1.0 - glint(sin(uTime * (0.42 + 0.38 * hash11(id * 3.1)) + id * 5.3), 70.0); }
 // ...but from time to time they all follow the same thing, that nobody else sees, on its way round the picture.
-// turned: how far, clockwise, the eye's own up lies from the picture's.
+// turned: how far, clockwise, the eye's own up lies from the picture's (less than -9: it minds its own business).
 vec2 yFollow(float id, float turned) {
   float a = uTime * 0.9 - turned;
-  return mix(yLook(id), vec2(sin(a), cos(a)), ss(0.35, 0.75, sin(uTime * 0.37 + G_SEED)));
+  return mix(yLook(id), vec2(sin(a), cos(a)), ss(0.35, 0.75, sin(uTime * 0.37 + G_SEED)) * step(-9.0, turned));
 }
+// Whoever looks out from here: its number, how far it is turned, and how far its look wanders (in radii of its iris).
+// Eyes are set in looking straight ahead, and world() turns the one uppermost.
+vec3 yWho;
+void yStare(vec2 l, float r, float hue_, float glow, vec3 who) { gCraft = C_IRIS; gWork = vec4(l / r, r, hue_); gCell = glow; yWho = who; }
 
 // What the parts of the eye have to know of each other (world() sets them).
 vec2  yV;                  // the place, from the middle of the pupil (the picture's own up is up)
@@ -150,19 +143,24 @@ float yR, yA;              // ... how far out, and its bearing in turns (0 is st
 float yP, yW;              // the pupil's radius, the iris' width round it
 float yB;                  // the ball's own height here
 float yBeat, yHot;         // the kick as light, how bright a fire may be
+float yBend;               // how far round the wheel of hues the paint uppermost here is turned (radians: yellow goes to orange, to red, to violet)
+vec3  yOwn;                // the paint that is on its way from slot to slot here: of the rope, a lid or a petal, or the one the iris has from far off
 
 // A bead with all a bead wears, on whatever lies here. l: the place from its centre, rb: its radius, id: the
-// number that stays with it, own: which inlay it has, lit: how bright a lamp it is.
+// number that stays with it, own: which inlay it has (less than 0: it is an eye), lit: how bright a lamp it is.
 void yBead(vec2 l, float rb, vec3 col, float id, float own, float lit) {
   rb = max(rb * (1.0 + 0.28 * gWave), 1e-5);
   float d = length(l), c = tagBead(putOrn(ySmall(d - rb, rb), rb, col, 0.92), id, rb);
-  inlaid(c, l, rb, own);
+  if (own >= 0.0) inlaid(c, l, rb, own);
+  else if (c >= 0.5) yStare(l, 0.61 * rb, 0.10 - 0.2 * own, 0.2, vec3(id, -10.0, 0.52));
   lamp(c, col, d / rb, rb, lit);
 }
 // A rope. v: how far off its middle line this is, w: half its width, i: its ribs, counted along it, len: how
-// long one is.
+// long one is. (A rib carries one sign, and a sign is whole if its rib is about as long as half the width of the
+// rope, or about as long as the whole of it: in between, the outer studs of three would be cut by its edges.)
 void yRope(float v, float w, vec3 col, float i, float len, float own) {
   float c = putForm(ySmall(abs(v) - w, w), max(w, 1e-5), col, 0.8);
+  yBend *= 1.0 - c;
   if (c > 0.0) { ribs(c, fract(i), 0.30 * w); corded(c, i, v / w, w, len / w, own); }
 }
 // The bead and the rope that are nearest to this place on the ball: yDome() and yIris() find them, world() lays them.
@@ -213,11 +211,29 @@ void yDome() {
   float fr = lr - G_COILAT, arms = fr < 0.0 ? G_COIL.y : G_COIL.x;
   float lean = arms * ROUND / TAU, cs = inversesqrt(1.0 + lean * lean);
   float u = lr / ROUND - E_RISE + arms * yA, k = floor(u), y = (u - k) * ROUND;
-  // the ground: dark, wound with yarn
-  vec3 night = yDark(mix(uPal[3], uPal[2], ss(0.1, 1.2, lr)), 0.26), pearl = mix(uPal[7], uPal[1], 0.35 * ss(0.3, 1.2, lr));
-  lay(mix(mix(pearl, night, G_SCLERA), uPal[1], 0.75 * ss(0.45, 0.05, abs(fr))), mix(0.70, 0.58, G_SCLERA), 1.0);
-  gGl = 0.6;
-  skinned(1.0, (lr - 0.4 * ROUND * E_RISE) * yR, yR / 30.0, 0.0);
+  // the nearest rope
+  float rk = 2.0 * k, yc = ROPE_A, rw = ROPE_W * ss(0.05, 0.24, abs(fr)), rcs = cs;
+  if (y > 0.5 * (ROPE_A + ROPE_B)) { yc = ROPE_B; rk += 1.0; }
+  if (y > 0.5 * (ROPE_B + ROUND + ROPE_A)) { yc = ROUND + ROPE_A; rk += 1.0; }
+  float ry = (y - yc) * cs, rwho = mod(rk, 6.0);
+  if (abs(fr) < 0.15) {                                      // (one of the three)
+    float side = floor(fr / 0.10 + 0.5);
+    ry = fr - 0.10 * side; rcs = 1.0; rwho = side == 0.0 ? 0.0 : 5.0;
+    rw = side == 0.0 ? 0.052 : 0.030;
+  }
+  yRx = vec4(ry * yR, rw * yR, (yA + (mod(rk, 2.0) < 0.5 ? 0.05 : -0.05) * E_SPIN) * 96.0 + 640.0, TAU * yR / (96.0 * rcs)); yRo = rwho * 3.0 + 42.0;
+  // the ground: scales, each row springing from between those of the row inside it
+  const float SROWS = 6.0, SN = 54.0;
+  float ru = u * SROWS, rr = floor(ru), sy = ru - rr, sh, sw = PI * yR / SN, sl = ROUND / SROWS * yR, under = 1.0;
+  float ssd = yArch(yA * SN + 0.5 * mod(rr, 2.0) + 0.5 * SN, sy, sw, sl, sh);
+  if (ssd > 0.0) { under = 1.0 - 0.60 * exp(-ssd / (0.35 * sw)); rr += 1.0; sy -= 1.0; sh = 1.0 - sh; ssd = (sh - 1.0) * sw; }
+  float swho = mod(rr, 3.0), st = clamp(-ssd / (0.8 * sw), 0.0, 1.0), sprof = sqrt(st * (2.0 - st));
+  // (a rope hides what it lies on: one paint does for both)
+  yRc = yPal(abs(ry) < rw + gPx ? (rwho == 3.0 ? 0.0 : rwho == 5.0 ? 1.0 : rwho > 0.5 ? rwho + 1.0 : 0.0) : 2.0 + swho);
+  lay(mix(yRc * yRc * 0.55, yRc, ss(-0.2, 1.0, sy)), (0.35 + 0.65 * sprof) * under, 1.0);
+  gH += 0.55 * sw * sprof + 0.40 * sw * sy;
+  gGl = 0.75;
+  ribs(1.0, fract(sy * 2.0 + 4.0), 0.10 * sw);
   // between the ropes: beads, or eyes
   bool bead = y > ROPE_A && y < ROPE_B;
   float kk = k, yy = y;
@@ -233,8 +249,10 @@ void yDome() {
   float id = j + who * 41.0;
   if (!bead && fold > 0.02) {
     float wake = yWake(id), ea = 0.158 * yR * fold;
-    vec2 look = yFollow(id, TAU * ((j + 0.5) / n - slide) - atan(lean));
-    drawEye(l, ea, ea * (0.07 + 0.46 * wake), 0.52, 0.17 * look, who * 0.37 + 0.52, 0.15 + 0.40 * X_BEAT, who * 2.0 + 1.0);
+    vec2 look = yFollow(id, TAU * ((j + 0.5) / n - slide) - lean * (1.0 - 0.28 * lean * lean));      // (the last is an arctangent)
+    yWho = vec3(0.0);
+    // (the last number picks the paint of its lids, out of eight, and the pattern on them: by tens, all three kinds have eyes in theirs)
+    drawEye(l, ea, ea * (0.07 + 0.46 * wake), 0.52, 0.17 * look, who * 0.37 + 0.52, 0.15 + 0.40 * X_BEAT, who * 10.0 + 1.0);
     if (gGl == 1.0) {                                        // (their whites shine, for they lie in the shade of the lids; asleep, there is only a dark seam)
       wake = ss(0.05, 0.40, wake);
       gCol *= 1.35 * wake; gDim *= wake;
@@ -251,47 +269,39 @@ void yDome() {
   float odd = mod(j, 2.0);
   yBl = l; yBc = who < 0.5 ? mix(uPal[4], uPal[6], odd) : who < 1.5 ? mix(uPal[1], uPal[7], odd) : mix(uPal[5], uPal[0], odd);
   yBx = vec4((bead ? 0.066 : 0.038) * yR * fold, (j + who * 41.0) * 3.7, who * 5.0 + odd + 3.0, bead ? (0.25 + 0.80 * X_BEAT) * yLamps(j, n, dir) : 0.0);
-  // the nearest rope
-  float rk = 2.0 * k, yc = ROPE_A, w = ROPE_W * ss(0.05, 0.24, abs(fr));
-  if (y > 0.5 * (ROPE_A + ROPE_B)) { yc = ROPE_B; rk += 1.0; }
-  if (y > 0.5 * (ROPE_B + ROUND + ROPE_A)) { yc = ROUND + ROPE_A; rk += 1.0; }
-  y = (y - yc) * cs;
-  who = mod(rk, 6.0); dir = mod(rk, 2.0) < 0.5 ? 1.0 : -1.0;
-  if (abs(fr) < 0.15) {                                      // (one of the three)
-    float side = floor(fr / 0.10 + 0.5);
-    y = fr - 0.10 * side; cs = 1.0; who = side == 0.0 ? 0.0 : 5.0;
-    w = side == 0.0 ? 0.052 : 0.030;
-  }
-  yRc = who < 0.5 || who == 3.0 ? uPal[0] : who < 1.5 ? uPal[2] : who < 2.5 ? uPal[3] : who < 4.5 ? uPal[5] : uPal[1];
-  yRx = vec4(y * yR, w * yR, (yA + dir * E_SPIN * 0.05) * 120.0 + 640.0, TAU * yR / (120.0 * cs)); yRo = who * 3.0 + 2.0;
 }
 
 // ── the lotus: two rows of petals round the iris, their reach the spectrum ──
 // They are measured first and painted later: whatever lies wholly under a petal need not be painted at all.
+// The same two rows, small, stand round the socket.
+const float CROWN = 48.0;  // petals in either row there
 vec4 yBackP, yFrontP;      // the petal of each row that is here: this place in its frame, half its length, half its width
 vec4 yBackS, yFrontS;      // ... how far out along it this is, which one it is, its band of the spectrum, the distance to its edge
-void yPetals() {
-  float reach = G_PETL * (0.42 + 0.58 * E_BLOOM), r0 = IRIS * 0.95;
+float yBear;               // ... the bearing of the one in the back row
+// way: 0, or, for the petals that stand round the socket (yR: how far out from its rope), how far it is round it to a radian.
+void yPetals(float way) {
+  bool crown = way > 0.0;
+  float reach = G_PETL * (0.42 + 0.58 * E_BLOOM), r0 = crown ? -0.045 : IRIS * 0.95;
   if (yR > IRIS + 2.0 * reach + 0.30) return;
   for (int k = 0; k < 2; k++) {
-    float fk = float(k), n = max(k == 0 ? G_PETN.x : G_PETN.y, 4.0), gain = k == 0 ? G_PETG.x : (0.60 - 0.16 * E_ARGUS) * G_PETG.y;
-    float ro = E_SPIN * (0.030 - 0.075 * fk) + 0.5 * fk / n;
+    float fk = float(k), n = crown ? CROWN : max(k == 0 ? G_PETN.x : G_PETN.y, 4.0), gain = k == 0 ? G_PETG.x : (0.60 - 0.16 * E_ARGUS) * G_PETG.y;
+    float ro = (crown ? 0.0 : E_SPIN * (0.030 - 0.075 * fk)) + 0.5 * fk / n;
     float a = (yA + ro) * n, idx = floor(a + 0.5), bear = (idx / n - ro) * TAU;                  // (bear: its bearing)
     a = (a - idx) * TAU / n; idx = mod(idx, n);
     // bass on the diagonals, air on the axes: four arms that pump with the kick
     float sp = spec(0.92 * abs(cos(2.0 * bear))), live = 1.0;
     if (E_WIND + E_SUN > 0.0) live += 0.05 * E_WIND * sin(uTime * 29.0 + idx * 2.4) + 0.10 * E_SUN * sin(uTime * 7.0 + idx * 1.9);
-    float L = reach * gain * (0.60 + 1.05 * sp + 0.20 * E_KICK) * live;
+    float L = crown ? (0.235 - 0.055 * fk) * (0.80 + 0.20 * sp) : reach * gain * (0.60 + 1.05 * sp + 0.20 * E_KICK) * live;
     if (L < 0.004 || yR > r0 + L + 0.30) continue;              // beyond its reach, and its shadow's
-    vec2 sl = vec2(a - a * a * a / 6.0, 1.0 - 0.5 * a * a) * yR;                                // this petal's frame, y outward
-    float hl = 0.5 * L, hw = min((r0 + hl) * 2.75 / n, hl * 0.66);
+    vec2 sl = crown ? vec2(a * way, yR) : vec2(a - a * a * a / 6.0, 1.0 - 0.5 * a * a) * yR;      // this petal's frame, y outward
+    float hl = 0.5 * L, hw = min((crown ? way : r0 + hl) * 2.75 / n, hl * 0.66);
     float t = clamp((sl.y - r0) / L, 0.0, 1.0);
     vec2 pc = sl - vec2(1.1 * hw * E_WIND * t * t, r0 + hl);    // wound up, the petals lean like a pinwheel; alight, they sway
     if (E_SUN > 0.0) pc.x -= 0.55 * hw * E_SUN * t * sin(5.0 * t - uTime * 2.6 + idx * 1.9);
     float Rq = (hl * hl + hw * hw) / (2.0 * hw);                // a lens: two arcs, tip to tip...
     float og = 1.0 - 0.46 * t * t;                              // ...drawn in toward the tip: a lotus point
     vec4 s = vec4(t, idx, sp, ySmall((length(vec2(abs(pc.x) / og + Rq - hw, pc.y)) - Rq) * og, hw));
-    if (k == 0) { yBackP = vec4(pc, hl, hw); yBackS = s; } else { yFrontP = vec4(pc, hl, hw); yFrontS = s; }
+    if (k == 0) { yBackP = vec4(pc, hl, hw); yBackS = s; yBear = bear; } else { yFrontP = vec4(pc, hl, hw); yFrontS = s; }
   }
 }
 void yLotus() {
@@ -302,31 +312,29 @@ void yLotus() {
     if (sd > 0.30) continue;
     throwShadow(sd, 0.05, 0.5);
     // the back row lies on the ball, the front row over it at a height of its own
-    // (flow: colour runs out along the petals, the two rows out of step; light comes through them)
+    // (deep at its root and bright at its tip; light comes through it)
     vec3 pcol = vec3(0.0);
     float fire = yFire(0.5 + 0.5 * t);
     if (sd < gPx) {
-      pcol = yPaint(k == 0 ? G_BACK : G_FRONT, -L_FLOW * (1.6 * t + 1.5 * fk), idx / max(k == 0 ? G_PETN.x : G_PETN.y, 4.0));
-      pcol = mix(yShade(pcol, ss(-0.1, 0.5, t)), k == 0 ? uPal[7] : uPal[6], ss(0.60, 1.0, t) * 0.75);
+      pcol = mix(yShade(yOwn, ss(-0.3, 0.4, t)), uPal[6], ss(0.70, 1.0, t) * 0.70);
       pcol = yTurn(pcol, mix(uPal[6], uPal[1], t), 0.85 * fire);     // alight, they are flames
     }
     float cv = tagThin(putLift(sd, hw * 0.70, yB + 0.075 + 0.060 * fk, pcol, 0.62), 0.8);
     if (cv <= 0.0) continue;
     gEm *= 1.0 - cv;
     tagFilm(cv, 0.6);
+    yBend = mix(yBend, 1.15 * (1.0 - fire) * ss(0.75, 0.0, t), cv);
     // a wire along its edge, and inside that its fine work: the front row ribbed straight across, the back row
     // like a leaf, its ribs rising from a midrib of gold
-    float wire = 0.055 * hw, wide = max(hw * (1.0 - 0.46 * t * t) * (1.0 - pc.y * pc.y / (hl * hl)), 1e-4), x = abs(pc.x);
-    if (-sd < 2.2 * wire) gild(stroke(-sd - 1.4 * wire, 0.55 * wire, gPx) * ss(1.0, 2.5, wire / gPx) * cv, 0.6 * wire);
-    else if (k == 0) {
-      float i = (t * L - 0.7 * x) / 0.046 + 64.0;
+    float wire = 0.055 * hw, wide = max(hw * (1.0 - 0.46 * t * t) * (1.0 - pc.y * pc.y / (hl * hl)), 1e-4), x = abs(pc.x), leaf = 1.0 - fk;
+    bool hem = -sd < 2.2 * wire;
+    if (!hem) {
+      float i = (t * L - 0.7 * x * leaf) / 0.045 + 64.0;
+      wide *= 1.0 - 0.5 * leaf;
       ribs(cv, fract(i), 0.013);
-      corded(cv, i, 2.0 * x / wide - 1.0, 0.5 * wide, 0.092 / wide, 1.0);
-      gild(stroke(x, 0.7 * wire, gPx) * ss(1.0, 2.5, wire / gPx) * cv, 0.6 * wire);
-    } else {
-      ribs(cv, fract(t * L / 0.044), 0.012);
-      corded(cv, t * L / 0.044, pc.x / wide, wide, 0.044 / wide, 4.0);
+      corded(cv, i, k == 0 ? x / wide - 1.0 : pc.x / wide, wide, 0.045 / wide, 4.0 - 3.0 * leaf);
     }
+    if (hem || k == 0) gild(stroke(hem ? -sd - 1.4 * wire : x, 0.6 * wire, gPx) * ss(1.0, 2.5, wire / gPx) * cv, 0.6 * wire);
     gH += cv * hw * 0.16 * (1.0 - exp(-x * x / (hw * hw * 0.02 + 3.0 * gPx * gPx)));
     gEm += pcol * cv * fire * yHot * (0.12 + 0.44 * t + 1.6 * (1.0 - fire));
     burn(cv, pcol, t, hw, 0.08 + 0.80 * sp);
@@ -343,10 +351,7 @@ void yLotus() {
         gH += 0.5 * lb * in_ * ss(0.0, -lb, d);
         gGl = mix(gGl, 1.0, in_);
         gild(stroke(d, 0.05 * hw, gPx) * cv * step(abs(m), 1.08), 0.05 * hw);
-        if (in_ > 0.5) {
-          l -= 0.25 * ri * yFollow(id, (idx / max(G_PETN.x, 4.0) - E_SPIN * 0.030) * TAU);
-          gCraft = C_IRIS; gWork = vec4(l / ri, ri, 0.10 + 0.37 * mod(idx, 3.0)); gCell = 0.2 + 0.5 * X_BEAT;
-        }
+        if (in_ > 0.5) yStare(l, ri, 0.10 + 0.37 * mod(idx, 3.0), 0.2 + 0.5 * X_BEAT, vec3(id, yBear, 0.25));
       }
     }
   }
@@ -355,7 +360,7 @@ void yLotus() {
 // ── the iris ────────────────────────────────────────────────────────────────
 // It is the back of a ring that never stops rolling: rows of narrow petals come up out of the pupil, ride over
 // its crest and go down at the limbus, each springing from between two in the row inside it.
-void yIris(vec3 irisCol) {
+void yIris() {
   yBl = vec2(0.0); yBx = yRx = vec4(1e-5);
   float ci = cover(yR - IRIS, 0.04);
   if (ci <= 0.0) return;
@@ -365,20 +370,20 @@ void yIris(vec3 irisCol) {
   float roll = acos(1.0 - 2.0 * f) / PI * ROWS - E_ROLL, k = floor(roll), y = roll - k;
   float n = 0.5 * G_FIB;
   // (tension winds them into a spiral; while their count changes they have run together into plain rings)
-  float a = yA * n + 0.5 * mod(k, 2.0) + 1.6 * E_WIND * (1.0 - f) * (1.0 - f) + 0.5 * n;
+  float lag = 0.5 * mod(k, 2.0) + 1.6 * E_WIND * (1.0 - f) * (1.0 - f), a = yA * n + 0.5 * n + lag;
   float side = 2.0 * fract(a) - 1.0, h = abs(side);
   float l = PI * yW * sqrt(max(f * (1.0 - f), 0.002)) / ROWS, w = mix(0.4 * l, PI * yR / n, G_FIBG), under = 1.0;
   float sd = yArch(0.5 + 0.5 * G_FIBG * h, y, w, l, h);
   // this place is on that petal, or beside it at the foot of one in the next row out
   if (sd > 0.0) { under = 1.0 - 0.60 * exp(-sd / (0.35 * w)); k += 1.0; y -= 1.0; h = G_FIBG - h; sd = (h - 1.0) * w; }
   // the rows by turns in the paint of the iris, a deep one, the paint across the palette, and a deep one again:
-  // light rings and dark ones, leaving the pupil without end (a change of paint runs round them, and a little outward)
-  float who = mod(k, 4.0), up = clamp(y, 0.0, 1.0), at = 0.65 * mod(floor(a), n) / n + 0.35 * clamp((k + 0.5 + E_ROLL) / ROWS, 0.0, 1.0);
-  vec3 c = who == 1.0 ? uPal[2] : who == 3.0 ? uPal[3] : yPaint(G_IRIS, 2.0 * who, at);
-  c = mix(c, irisCol * 1.6, 0.85 * ss(45.0, 20.0, yW / gPx));      // (rows only a few pixels wide would run together into a grey: from far off it has the one paint)
+  // light rings and dark ones, leaving the pupil without end (a change of paint runs round them both ways, and a little outward)
+  float who = mod(k, 4.0), up = clamp(y, 0.0, 1.0), at = 1.30 * abs(yA) + 0.35 * clamp((k + 0.5 + E_ROLL) / ROWS, 0.0, 1.0);
+  vec3 c = yPaint(who == 1.0 ? vec2(2.0) : who == 3.0 ? vec2(3.0) : G_IRIS + 2.0 * who, at);
+  c = mix(c, yOwn * 1.6, 0.85 * ss(24.0, 13.0, yW / gPx));         // (rows only a few pixels wide would run together into a grey: from far off it has the one paint)
   vec3 glow = c;
   c = mix(yShade(c, ss(-0.3, 0.6, y)), uPal[6], 0.35 * ss(0.5, 1.0, up) * ss(0.7, 0.0, h));
-  c = yShade(c, mix(1.0, 0.25, ss(0.72, 1.0, f)));
+  c = yShade(c, mix(1.0, 0.35, ss(0.76, 1.0, f)));
   // (alight, it is a sun, every petal of it a flame with a bright heart)
   float fire = yFire(0.5 * f);
   vec3 sun = mix(mix(uPal[6], uPal[0], ss(0.0, 0.6, f)), uPal[1], ss(0.5, 1.0, f));
@@ -390,18 +395,19 @@ void yIris(vec3 irisCol) {
   tagBare(ci); tagFilm(ci, 0.35);
   if (gWorn) gEdge = max(gEdge, ci * (1.0 - ss(0.0, 0.5, t)));
   // their fine work lies across a petal, or, where they are rings, along the ring: the one closes up before the other opens
+  // (and a ring has as many signs whatever the count of the fibres is, for that changes while they lie open)
   ribs(ci, fract(y * 3.0 + 4.0), 0.16 * w);
   float top = max(1.0 - up * up, 0.05), i = y * 3.0 + 6.0 * k + 640.0, v = (side < 0.0 ? -h : h) / (top * max(ss(0.30, 0.60, G_FIBG), 1e-3));
-  float own = who < 0.5 ? 33.0 : who < 1.5 ? 9.0 : who < 2.5 ? 5.0 : 13.0;
+  float own = who < 0.5 ? 37.0 : who < 1.5 ? 1.0 : who < 2.5 ? 5.0 : 31.0;       // (studs round an eye, stones round studs, studs round a stone, a zigzag round an eye)
   w *= top;
   float len = l / (3.0 * w);
   if (G_FIBG < 0.30) {
-    i = floor(a) + 0.5 * side + 0.5; v = (2.0 * y - 1.0) / max(ss(0.30, 0.10, G_FIBG), 1e-3);
-    w = 0.5 * l; len = TAU * yR / (n * w); own = who + 11.0;
+    i = yA * 36.0 + lag + 640.0; v = (2.0 * y - 1.0) / max(ss(0.30, 0.10, G_FIBG), 1e-3);
+    w = 0.5 * l; len = TAU * yR / (36.0 * w);
   }
   corded(ci, i, v, w, len, own);
-  // the iris takes the kick as light, every row in its own paint
-  gEm += (glow * ss(1.0, 0.45, f) * (0.05 + 0.36 * yBeat) * (1.0 - fire)
+  // every row gives off a little light in its own paint: rings of it leave the pupil without end, and it takes the kick
+  gEm += (glow * ss(1.0, 0.45, f) * (0.05 + 0.36 * yBeat + 0.45 * L_EMIS * glint(sin(TAU * (1.3 * f - 0.16 * uTime)), 4.0)) * (1.0 - fire)
         + sun * fire * yHot * (0.55 + 0.20 * yBeat + 1.6 * (1.0 - fire)) * under * prof * ss(1.1, 0.2, h) * ss(-0.3, 0.7, y)) * ci;
   // beads near the pupil, turning one way (about every third is a lamp, burning on the beat), and the pupil's lip
   float id;
@@ -409,85 +415,70 @@ void yIris(vec3 irisCol) {
   yBx = vec4(0.085 * yW * (0.86 + 0.40 * E_SWELL) * G_BEADG, id * 3.1 + 7.0, mod(id, 2.0) + 21.0, (0.30 + 0.90 * X_BEAT) * yLamps(id, G_BEADN, 1.0));
   yBc = length(yBl) < 1.5 * yBx.x + gPx ? candy(id * 3.0, 0.0) : vec3(0.0);
   yRc = mix(uPal[0], uPal[7], 0.25);
-  yRx = vec4(yR - yP - 0.060 * yW, 0.060 * yW, yA * 48.0 + E_SPIN * 1.5 + 64.0, TAU * yP / 48.0); yRo = 5.0;
+  yRx = vec4(yR - yP - 0.060 * yW, 0.060 * yW, yA * 72.0 + E_SPIN * 2.2 + 64.0, TAU * yP / 72.0); yRo = 5.0;
 }
 
 // ── the pupil ───────────────────────────────────────────────────────────────
 // Dark at its rim, as a pupil must be, and down it a tunnel of beads in log-polar
 // rings (the same rings at every scale, so the fall into it never ends), its wall
-// wound with yarn, with the light of the next world at its far end.
+// wound with cord, with the light of the next world at its far end.
 // inset: distance inside the pupil's edge. cc: coverage of the opening.
 void yPupil(float inset, float cc) {
   const float NB = 16.0, LS = TAU / NB;
   float r = yR, disc = clamp(uDisc, 1e-6, 0.1), lr = log(r), ld = log(disc);
   float farK = 1.0 - clamp((lr - ld) / (-1.204 - ld), 0.0, 1.0);    // 1 at the far end
   float deep = ss(0.12, 0.75, farK);                         // alight with depth
-  float woken = max(deep, 0.80 * ss(95.0, 280.0, onScreen(0.30)));      // ...and its beads wake as we fall in: a pupil is dark from outside only
-  vec3 swirl = mix(uPal[2], uPal[1], 0.5 + 0.5 * sin(TAU * (yA * 2.0 + lr * 0.40) - uTime * 0.3));
+  float woken = max(deep, 0.30 + 0.50 * ss(95.0, 280.0, onScreen(0.30)));      // ...and its beads wake as we fall in: a pupil is dark from outside only
   float dim = 0.35 + 0.65 * ss(0.0, 0.06, inset), in_ = r / disc;
-  lay(mix(vec3(0.016, 0.010, 0.040), swirl * 0.55, 0.04 + 0.58 * deep), dim, cc);
-  gDim = mix(gDim, dim * woken * 0.45, cc);
-  gH = mix(gH, gB, cc);
-  gGl = mix(gGl, 0.12, cc);                                  // matt: a glossy wall draws a hair of light round the rim
+  // the cord comes out as we fall in, from the far end to the rim; too fine to be seen it is an even shade
+  // (two turns of it to a ring of beads, one under the beads and one between them and the next: finer, and at the full
+  // speed of a fall its turns would come round once a frame and seem to stand still)
+  const float CORDS = 2.0;
+  float v = (lr / LS - E_FLOW) * CORDS + 0.5, row = floor(v), w = 0.5 * LS / CORDS * r, lit = yP * (0.001 + 0.75 * log2(max(onScreen(0.30) / 95.0, 1.0)));
+  float come = ss(lit, 0.6 * lit, r) * ss(1.2, 4.0, w / gPx);
+  v = 2.0 * (v - row) - 1.0;
+  float round_ = mix(0.7, sqrt(max(1.0 - v * v, 0.0)), come);
+  vec3 swirl = mix(uPal[2], uPal[1], 0.5 + 0.5 * sin(TAU * (yA * 2.0 + lr * 0.40) - uTime * 0.3));
+  lay(mix(vec3(0.016, 0.010, 0.040), mix(swirl, uPal[3], 0.75 * come * mod(row, 2.0)) * 0.62, 0.04 + 0.70 * deep), dim * (0.40 + 0.60 * round_), cc);
+  gDim = mix(gDim, dim * woken * 0.60 * round_, cc);
+  gH = mix(gH, gB + 0.8 * w * round_, cc);
+  gGl = mix(gGl, 0.12 + 0.40 * come, cc);                    // matt at the rim: there a glossy wall draws a hair of light
   tagBare(cc);
   gEm *= 1.0 - cc;
+  w = max(w * come, 1e-6);                                   // (its marks are as narrow as it still is)
+  if (come > 0.05) corded(cc, yA * 64.0 + 640.0, v / come, w, TAU * r / (64.0 * w), mod(row, 5.0) * 3.0 + 42.0);
   if (in_ > 1.05) {
-    // (the yarn comes out as we fall in, from the far end to the rim: told finer than it is, it is still too fine to be seen)
-    float lit = yP * (0.001 + 0.75 * log2(max(onScreen(0.30) / 95.0, 1.0))), fine = r / 28.0 * ss(lit, 0.6 * lit, r);
-    if (fine > gPx) skinned(cc, (lr * 14.0 + 0.4 * sin(TAU * yA * 6.0) - E_FLOW * 2.0) * fine, fine, 3.0);
-    // the beads, and seed pearls in the gaps between them
-    for (int k = 0; k < 2; k++) {
-      float fk = float(k), fl = lr / LS - E_FLOW + 0.5 * fk, ring = floor(fl), y = fl - ring - 0.5;
-      float ta = yA * NB + fract(ring * 0.31) + 0.5 * mod(ring, 2.0) + 0.5 * fk;      // each ring turned a little: a spiral
-      vec2 l = vec2(fract(ta) - 0.5, y) * LS * r;
-      // a bead is whole once well inside the rim (they come out from under it) and well clear
-      // of the window; too small to draw it is dim, then gone: the last of the tunnel is dark round its star
-      y *= -LS;
-      float to = 1.0 + y + 0.5 * y * y, wide = (k == 0 ? 0.40 : 0.17) * LS;               // (to: how much further out than this place its centre is)
-      float rb = wide * r * ss(0.3, 1.6, ((r + inset) / (r * to) - 1.0) / wide) * ss(1.05, 1.6, in_ * to);
-      float big = woken * ss(1.2, 4.0, rb / gPx), sd = ySmall(length(l) - rb, rb), id = ring * 7.3 + floor(ta) + 300.0 * fk;
-      // (every fourth ring of them is living eyes, that open as they wake)
-      bool alive = k == 0 && mod(ring, 4.0) == 1.0;
-      vec3 c = vec3(0.0);
-      if (sd < gPx) c = alive ? vec3(1.25, 1.20, 1.12) * mix(0.02, 1.0, big) : (k == 0 ? candy(ring, 0.0) * 1.05 : uPal[7] * 0.90) * mix(0.07, 1.0, big);
-      float cb = tagBead(big * putOrn(sd, max(rb, 1e-5), c, 0.30 + 0.60 * big), id, rb);
-      if (cb <= 0.0) continue;
+    // the beads, and seed pearls in the gaps between them: whichever is nearer (.x a bead, .y a seed). They lie on top of the cord
+    gB += 0.8 * w;
+    vec2 fl = lr / LS - E_FLOW + vec2(0.0, 0.5), rings = floor(fl), ys = fl - rings - 0.5;
+    vec2 ta = yA * NB + fract(rings * 0.31) + 0.5 * mod(rings, 2.0) + vec2(0.0, 0.5), xs = fract(ta) - 0.5;      // each ring turned a little: a spiral
+    bool seed = length(vec2(xs.y, ys.y)) - 0.17 < length(vec2(xs.x, ys.x)) - 0.40;
+    float ring = seed ? rings.y : rings.x, x = seed ? xs.y : xs.x, y = seed ? ys.y : ys.x, wide = (seed ? 0.17 : 0.40) * LS;
+    float id = ring * 7.3 + mod(floor(seed ? ta.y : ta.x), NB) + (seed ? 300.0 : 0.0);
+    vec2 l = vec2(x, y) * LS * r;
+    // a bead is whole once well inside the rim (they come out from under it) and well clear
+    // of the window; too small to draw it is dim, then gone: the last of the tunnel is dark round its star
+    y *= -LS;
+    float to = 1.0 + y + 0.5 * y * y;                        // (how much further out than this place its centre is)
+    float rb = wide * r * ss(0.3, 1.6, ((r + inset) / (r * to) - 1.0) / wide) * ss(1.05, 1.6, in_ * to);
+    float big = woken * ss(1.2, 4.0, rb / gPx);
+    // (every fourth ring of them is living eyes, that open as they wake)
+    bool alive = !seed && mod(ring, 4.0) == 1.0;
+    vec3 c = uPal[1 + int(mod(ring + (seed ? 2.0 : 0.0), 5.0))] * mix(0.55, 1.10, big);
+    if (alive) c = mix(c, vec3(1.25, 1.20, 1.12), big);
+    float cb = tagBead(big * putOrn(ySmall(length(l) - rb, rb), max(rb, 1e-5), c, 0.30 + 0.60 * big), id, rb);
+    if (cb > 0.0) {
       // (and what is set into a bead comes out as it wakes: told smaller than it is, a craft is still too fine to be seen)
-      float come = max(ss(0.50, 0.78, big), 1e-3), ri = 0.56 * rb * come;
-      if (!alive) inlaid(cb, l * come, rb * come, mod(ring, 5.0) + 40.0 + 10.0 * fk);
-      else if (cb >= 0.5 && ri > gPx) { gCraft = C_IRIS; gWork = vec4((l - 0.30 * rb * yLook(id)) / ri, ri, 0.13 * ring); gCell = 0.3 + 0.5 * X_BEAT; }
-      if (k == 0 && cb * L_EMIS > 0.0) gEm += c * cb * (L_EMIS * 0.55 * farK * ss(16.0, 5.0, onScreen(rb)));     // (the beads nearest the light take it up, while they are small)
+      float out_ = max(ss(0.50, 0.78, big), 1e-3), ri = 0.56 * rb * out_;
+      if (!alive) inlaid(cb, l * out_, rb * out_, mod(ring, 5.0) + (seed ? 50.0 : 40.0));
+      else if (cb >= 0.5 && ri > gPx) yStare(l, ri, 0.13 * ring, 0.3 + 0.5 * X_BEAT, vec3(id, TAU * (yA - x / NB), 0.54));
+      // (the beads nearest the light take it up, while they are small; and rings of light come up the tunnel, one after another)
+      gEm += c * cb * (L_EMIS * (0.55 * farK * ss(16.0, 5.0, onScreen(rb)) + 0.45 * glint(sin(TAU * (0.45 * lr - 0.30 * uTime)), 5.0) * small(rb)));
     }
   }
   // the light at the far end (the next world, once it is big enough to draw)
-  if (in_ < 5.0) gEm += GLOW * (1.6 * ss(disc + gPx, disc - gPx, r) + 0.32 * ss(5.0, 3.0, in_) * exp(-max(in_ - 1.0, 0.0) * 2.0)) * cc;
+  if (in_ < 5.0) gEm += GLOW * (1.6 * ss(disc + gPx, disc - gPx, r) + 0.40 * ss(5.0, 3.0, in_) * exp(-max(in_ - 1.0, 0.0) * 5.0)) * cc;
   gEm += GLOW * 0.03 * farK * cc;
-}
-
-// ── the socket ──────────────────────────────────────────────────────────────
-// The rope the lids are set in, and two rows of small petals standing out from under it.
-// sd: how far beyond the rope's own line this place is.
-void ySocket(vec2 e, float sd) {
-  const float N = 52.0, W = 0.052;
-  float th = 0.0, way = 1.0;
-  if (sd > -W - gPx) {
-    th = atan(e.x / SOCKET.x, e.y / SOCKET.y);
-    way = length(SOCKET * vec2(cos(th), sin(th)));           // how far it is round it, to a radian
-  }
-  if (sd > 0.03) gB = max(gB, 0.20);
-  if (sd > 0.03) for (int k = 0; k < 2; k++) {               // the row behind, the row in front
-    float fk = float(k), a = th / TAU * N + 0.5 * fk + 64.0, h;
-    float bear = (floor(a) + 0.5 - 0.5 * fk - 64.0) / N * TAU;
-    float L = mix(0.142, 0.100, fk) * (0.75 + 0.25 * spec(0.92 * abs(cos(2.0 * bear)))), w = way * PI / N, t = (sd - 0.045) / L;
-    float s = yArch(a, t, w, L, h);
-    float cv = putForm(s, 0.7 * w, yShade(k == 0 ? uPal[1] : uPal[4], ss(-0.2, 0.7, t)) * 1.15, 0.7);
-    gild(stroke(s + 0.013, 0.0045, gPx) * ss(0.8, 2.0, 0.0045 / gPx) * cv, 0.004);
-    if (k == 1) {
-      float id = mod(floor(a), N), odd = mod(id, 2.0);
-      yBead(vec2((fract(a) - 0.5) * 2.0 * w, sd - 0.045 - 0.42 * L), 0.030, mix(uPal[6], uPal[1], odd), id * 2.3 + 700.0, odd + 60.0, 0.0);
-    }
-  }
-  yRope(sd, W, uPal[0], th / TAU * 156.0 + E_SPIN * 1.5 + 640.0, way * TAU / 156.0, 6.0);
 }
 
 vec3 world(vec2 q) {
@@ -503,8 +494,11 @@ vec3 world(vec2 q) {
   float ko = length(e / ORBIT);                         // 0 at the centre ... 1 where the eye ends
 
   vec3 bg = yBackdrop(q, e, ko);
+  float far = length(e - pe);
   kitReset();
-  ripple(length(e - pe));                               // a kick lands in the pupil, and its ring runs out over iris, petals and lids
+  ripple(far);                                          // a kick lands in the pupil, and its ring runs out over iris, petals and lids
+  yBend = 0.0;
+  yOwn = yWho = vec3(0.0);
   float lid = E_LID;
   yHue = 0.0;
   yHot = 0.62 + 0.38 * uVoid;                           // (less of it against a bright sky)
@@ -522,9 +516,10 @@ vec3 world(vec2 q) {
     if (L > 0.01) {
       float t;
       float sd = sdFang(sl, vec2(0.0, r0), vec2(0.0, r0 + L), wid, 0.004, t);
-      vec3 c = yPal(2.0 * t, -L_FLOW * 2.4 * t);                      // (flow: bands of colour climb the rays)
+      vec3 c = mix(uPal[0], uPal[1], ss(0.05, 0.45, t));
       float wt = mix(wid, 0.004, t), cv = putForm(sd, wt, c, 0.75);
       if (cv > 0.0) {
+        yBend = 1.2 * cv * ss(0.45, 1.0, t);
         ribs(cv, fract(t * L / 0.060), wid * 0.12 * (1.0 - t));
         corded(cv, t * L / 0.060, sl.x / wt, wt, 0.060 / wt, mod(idx, 2.0) * 3.0 + 1.0);
         gEm += c * cv * 0.22 * rays;
@@ -570,159 +565,188 @@ vec3 world(vec2 q) {
     float dU = yArc(e, A, b + seam), dL = yArc(vec2(e.x, -e.y), A, b - seam);
     float sdA = max(dU, dL), ends = max(abs(e.x) - A, 0.0);   // the lid opening, negative inside; and how far past its corners, where there is only lid
     yB = 0.40 * (1.0 - ko * ko);                        // the ball's own curve, which the lids ride too
-    yV = (e - pe) * lie;                                // (the rings on it keep the picture's own up)
-    yV = dot(yV, yV) > 0.0 ? yV : vec2(0.0, 1e-6);
-    yR = max(length(yV), 1e-6);
     yP = IRIS * (0.25 + 0.30 * E_PUPIL);
     yW = IRIS - yP;
-    vec3 irisCol = vec3(0.0);
-    if (lid < 0.30 || yW < 45.0 * gPx) irisCol = yPaint(G_IRIS, 0.0, 0.5);      // (seen through closing lids, or from far off, it has the one paint)
 
-    if (sdA + ends < 2.0 * gPx && sdS < 0.0) {
-      // ── the ball ──
+    // what of the eye is here: its ball, the lids, the rope they are set in, or the petals that stand round it
+    bool ball = sdA + ends < 2.0 * gPx && sdS < 0.0, lids = sdS < 0.05 && ySmall(sdA, b) + ends > -0.5 * gPx, rope = abs(sdS) < 0.052 + gPx, crown = sdS > 0.03;
+    float th = 0.0, way = 0.0;                          // the bearing round the socket, and how far it is round it to a radian
+    if (sdS > -0.06) { th = atan(e.x / SOCKET.x, e.y / SOCKET.y); way = length(SOCKET * vec2(cos(th), sin(th))); }
+    if (crown) { yR = sdS; yA = (th - turn) / TAU; }
+    else {
+      yV = (e - pe) * lie;                              // (the rings on the ball keep the picture's own up)
+      yV = dot(yV, yV) > 0.0 ? yV : vec2(0.0, 1e-6);
+      yR = max(length(yV), 1e-6);
       yA = atan(yV.x, yV.y) / TAU;
+    }
+    if (ball) {
       gA = 1.0; gEm = vec3(0.0);                        // (opaque: no ray behind it shows through)
       tagBare(1.0);
       gB = gH = yB;
-      if (yR > yP - 2.0 * gPx) {                        // (deep in the pupil nothing shows but the tunnel: for most of a dive that is the whole frame)
-        // the iris; or, beyond the band that lies round it, the petals, and where they leave it bare the dome
-        bool dome = yR > IRIS + 0.080 - 2.0 * gPx;
-        yBackS = yFrontS = vec4(0.0, 0.0, 0.0, 9.0);
-        if (dome) yPetals(); else yIris(irisCol);
-        if (min(yBackS.w, yFrontS.w) > -gPx) {
-          if (dome) yDome();
-          yBead(yBl, yBx.x, yBc, yBx.y, yBx.z, yBx.w);
-          yRope(yRx.x, yRx.y, yRc, yRx.z, yRx.w, yRo);
-        }
-        // ── the sun: the fibres let go of the limbus and stream out as flames, behind
-        // the petals for the most part, and a little of their light over them ──
-        if (E_SUN > 0.003 && yR > IRIS * 0.96) {
-          float an = yA, r = yR;
-          float tongue = 0.22 + 0.50 * (0.5 + 0.5 * sin(TAU * an * 7.0 + tm * 0.9 + 1.7 * sin(TAU * an * 3.0 - tm * 0.6)));
-          float fl = (r - IRIS) / (tongue * E_SUN);                 // 0 at the limbus ... 1 at this tongue's tip
-          if (fl < 1.0) {
-            float hair = 0.5 + 0.5 * cos(TAU * (an * G_FIB * 0.5 + 0.5 * sin(r * 14.0 - tm * 5.0 + an * TAU * 5.0)));
-            hair = mix(0.5, hair * hair, G_FIBG);
-            vec3 c = mix(uPal[6], uPal[1], ss(0.0, 0.9, fl)) * (ss(1.0, 0.0, fl) * ss(IRIS * 0.96, IRIS * 1.04, r) * (0.25 + 0.75 * hair) * yHot * E_SUN);
-            gEo += c; gEm += 0.30 * c;
-          }
-        }
-        yLotus();
-        // the limbus: a dark band with its own height over the petals' roots, between two wires, and pearls set in
-        // it turning the other way (while there are none, it is a band of colour, and small eyes open along it;
-        // seen from so far off that they are too small to draw, it is a ring of gold)
-        const float RL = IRIS + 0.030;
-        float dl = abs(yR - RL) - 0.050;
-        if (dl < 0.22) {
-          vec3 band = mix(uPal[1], mix(yDark(uPal[3], 0.10), uPal[0] * 0.90, ss(1.6, 0.6, 0.024 / gPx)), ss(0.0, 0.6, G_PEARLG));
-          float cl = putLift(dl, 0.050, yB + 0.150, band, 0.75), rb = 0.024 * (0.86 + 0.40 * E_SWELL) * G_PEARLG, id;      // (beads swell with the bass)
-          gEm *= 1.0 - cl;
-          if (cl > 0.0) {
-            corded(cl, yA * 48.0 - E_SPIN * 1.4 + 64.0, (yR - RL) / (0.044 * max(1.0 - ss(0.0, 0.5, G_PEARLG), 1e-3)), 0.044, TAU * RL / 48.0 / 0.044, 14.0);
-            gild(stroke(dl + 0.012, 0.0055, gPx) * cl, 0.006);
-            vec2 l = yRing(yA, yR, RL, G_PEARLN, -E_SPIN * 2.8 - 1.5 * E_WHIRL, id);
-            yBead(l, rb, mod(id, 4.0) < 0.5 ? uPal[0] : uPal[7], id * 5.7 + 90.0, mod(id, 4.0) + 31.0, (0.30 + 0.90 * X_BEAT) * yLamps(id, G_PEARLN, -1.0));
-            float db = length(l);
-            if (db < rb * 1.25) {                                   // highs: a few of the pearls catch the light
-              float hh = hash11(id + G_SEED);
-              gEm += mix(vec3(1.0, 0.97, 0.90), uPal[0], E_SUN) * (E_GLINT * 0.8 + 0.4 * E_SUN) * glint(sin(tm * (3.0 + 5.0 * hh) + hh * 40.0), 6.0) * ss(rb * 1.25, 0.0, db);
-            }
-          }
-        }
+    }
+    // (deep in the pupil nothing shows but the tunnel: for most of a dive that is the whole frame. Then the iris, and beyond
+    // the band that lies round it the petals, and where they leave it bare the dome)
+    bool face = ball && yR > yP - 2.0 * gPx, dome = face && yR > IRIS + 0.080 - 2.0 * gPx;
+    yBackS = yFrontS = vec4(0.0, 0.0, 0.0, 9.0);
+    if (dome || crown) yPetals(crown ? way : 0.0);
 
-        // the sky on the cornea: an arc of light up and to the left, a small
-        // second light opposite (both out on the iris: never over the pupil)
-        if (yR > 0.08 && yR < IRIS) {
-          float arc = ss(0.050, 0.026, abs(yR / IRIS - 0.76)) * ss(0.105, 0.060, abs(yA + 0.115));
-          float dot2 = ss(0.036, 0.022, length(yV / IRIS - vec2(0.55, -0.57)));
-          gEm += vec3(1.0, 0.98, 0.94) * (0.30 * arc + 0.45 * dot2) * (0.62 + 1.0 * E_GLINT) * (1.0 - 0.7 * E_SUN);
+    // where on a lid this is: how far out from its edge (d), and how far along it from its middle (s: it lies above an arc
+    // of its own). The rim is a tube, and roll after roll lies out from it: the first in a colour of its own, the second a
+    // bed for the pearls, and then by turns a banded one and a strand of three
+    const float LW = 0.055, PITCH = 0.115;
+    float d = max(sdA, 0.0), dr = (d - 2.0 * LW) / PITCH, row = floor(dr), odd = mod(row, 2.0), s = 0.0, bE = dU > dL ? b + seam : b - seam;
+    bE = bE < 0.0 ? min(bE, -1e-3) : max(bE, 1e-3);
+    if (lids) {
+      float Rv = (A * A + bE * bE) / (2.0 * bE), den = (dU > dL ? e.y : -e.y) + Rv - bE;
+      s = Rv * atan(e.x / (abs(den) > 1e-4 ? den : 1e-4));
+    }
+
+    // The paint of whatever lies uppermost here, mixed once: petals, lids and rope share a place only along a hair of
+    // their edges. (Where the iris is, it is the one paint that has from far off.)
+    if (face || lids || rope || crown) {
+      vec2 ps = G_IRIS;
+      float at = 0.5;
+      if (dome || crown) {
+        bool front = yFrontS.w < 0.5 * gPx;
+        ps = front ? G_FRONT : G_BACK;
+        at = (front ? yFrontS.y : yBackS.y) / (crown ? CROWN : max(front ? G_PETN.y : G_PETN.x, 4.0));
+      }
+      if (lids) { ps = dr < 0.0 ? G_RIM : row < 0.5 ? G_ROLL : vec2(2.0 + odd); at = min(abs(s) / A, 1.0); }
+      if (rope) { ps = G_ROPE; at = abs(th) / PI; }
+      yOwn = yPaint(ps, at);
+    }
+    if (face && min(yBackS.w, yFrontS.w) > -gPx) {
+      if (dome) yDome(); else yIris();
+      if (yBx.x > 0.3 * gPx) yBead(yBl, yBx.x, yBc, yBx.y, yBx.z, yBx.w);
+      if (yRx.y > 0.3 * gPx) yRope(yRx.x, yRx.y, yRc, yRx.z, yRx.w, yRo);
+    }
+    yBx = vec4(1e-5);
+    // ── the sun: the fibres let go of the limbus and stream out as flames, behind
+    // the petals for the most part, and a little of their light over them ──
+    if (E_SUN > 0.003 && face && yR > IRIS * 0.96) {
+      float an = yA, r = yR;
+      float tongue = 0.22 + 0.50 * (0.5 + 0.5 * sin(TAU * an * 7.0 + tm * 0.9 + 1.7 * sin(TAU * an * 3.0 - tm * 0.6)));
+      float fl = (r - IRIS) / (tongue * E_SUN);                 // 0 at the limbus ... 1 at this tongue's tip
+      if (fl < 1.0) {
+        float hair = 0.5 + 0.5 * cos(TAU * (an * G_FIB * 0.5 + 0.5 * sin(r * 14.0 - tm * 5.0 + an * TAU * 5.0)));
+        hair = mix(0.5, hair * hair, G_FIBG);
+        vec3 c = mix(uPal[6], uPal[1], ss(0.0, 0.9, fl)) * (ss(1.0, 0.0, fl) * ss(IRIS * 0.96, IRIS * 1.04, r) * (0.25 + 0.75 * hair) * yHot * E_SUN);
+        gEo += c; gEm += 0.30 * c;
+      }
+    }
+    if (dome || crown) yLotus();
+    if (face) {
+      // the limbus: a dark band with its own height over the petals' roots, between two wires, and pearls set in
+      // it turning the other way (while there are none, it is a band of colour, and small eyes open along it;
+      // seen from so far off that they are too small to draw, it is a ring of gold)
+      const float RL = IRIS + 0.030;
+      float dl = abs(yR - RL) - 0.050;
+      if (dl < 0.22) {
+        vec3 band = mix(uPal[1], mix(yDark(uPal[3], 0.10), uPal[0] * 0.90, ss(1.6, 0.6, 0.024 / gPx)), ss(0.0, 0.6, G_PEARLG));
+        float cl = putLift(dl, 0.050, yB + 0.150, band, 0.75), rb = 0.024 * (0.86 + 0.40 * E_SWELL) * G_PEARLG, id;      // (beads swell with the bass)
+        gEm *= 1.0 - cl; yBend *= 1.0 - cl;
+        if (cl > 0.0) {
+          corded(cl, yA * 72.0 - E_SPIN * 2.1 + 64.0, (yR - RL) / (0.044 * max(1.0 - ss(0.0, 0.5, G_PEARLG), 1e-3)), 0.044, TAU * RL / 72.0 / 0.044, 14.0);
+          gild(stroke(dl + 0.012, 0.0055, gPx) * cl, 0.006);
+          yBl = yRing(yA, yR, RL, G_PEARLN, -E_SPIN * 2.8 - 1.5 * E_WHIRL, id);
+          yBc = mod(id, 4.0) < 0.5 ? uPal[0] : uPal[7];
+          yBx = vec4(rb, id * 5.7 + 90.0, mod(id, 4.0) + 31.0, (0.30 + 0.90 * X_BEAT) * yLamps(id, G_PEARLN, -1.0));
+          float db = length(yBl);
+          if (db < rb * 1.25) {                                     // highs: a few of the pearls catch the light
+            float hh = hash11(id + G_SEED);
+            gEm += mix(vec3(1.0, 0.97, 0.90), uPal[0], E_SUN) * (E_GLINT * 0.8 + 0.4 * E_SUN) * glint(sin(tm * (3.0 + 5.0 * hh) + hh * 40.0), 6.0) * ss(rb * 1.25, 0.0, db);
+          }
         }
       }
-      if (yR < yP) gB = yB + IRIS * 0.24 * sqrt(1.0 - yR * yR / (IRIS * IRIS));
-      if (yR - yP < gPx) yPupil(yP - yR, clamp(0.5 - (yR - yP) / gPx, 0.0, 1.0));
+
+      // the sky on the cornea: an arc of light up and to the left, a small
+      // second light opposite (both out on the iris: never over the pupil)
+      if (yR > 0.08 && yR < IRIS) {
+        float arc = ss(0.050, 0.026, abs(yR / IRIS - 0.76)) * ss(0.105, 0.060, abs(yA + 0.115));
+        float dot2 = ss(0.036, 0.022, length(yV / IRIS - vec2(0.55, -0.57)));
+        gEm += vec3(1.0, 0.98, 0.94) * (0.55 * arc + 0.60 * dot2) * (0.62 + 1.0 * E_GLINT) * (1.0 - 0.7 * E_SUN);
+      }
     }
+    if (ball && yR < yP) gB = yB + IRIS * 0.24 * sqrt(1.0 - yR * yR / (IRIS * IRIS));
+    if (ball && yR - yP < gPx) yPupil(yP - yR, clamp(0.5 - (yR - yP) / gPx, 0.0, 1.0));
 
     // ── the lids: rolls of ribbed candy that follow the opening and lie over everything ──
+    float cl = 0.0, round_ = 0.0;
     if (sdA > -0.60 && sdS < 0.05) {
-      float sh = 0.50 + 0.50 * ss(0.0, 0.24, -sdA);                // their shadow on the ball
+      float sh = 0.66 + 0.34 * ss(0.0, 0.16, -sdA);                // their shadow on the ball
       gCol *= sh; gDim *= sh;
-      float cl = 1.0;
-      if (sdA < gPx) cl = cover(-ySmall(sdA, b) - ends, 0.08);     // (shut, they leave no hair of an opening)
-      if (cl > 0.0) {
-        const float LW = 0.055, PITCH = 0.115;
-        float d = max(sdA, 0.0);
-        // this lid's own frame: it lies above an arc of its own
-        vec2 m = dU > dL ? e : vec2(e.x, -e.y);
-        float bE = dU > dL ? b + seam : b - seam;
-        bE = bE < 0.0 ? min(bE, -1e-3) : max(bE, 1e-3);
-        float Rv = (A * A + bE * bE) / (2.0 * bE);
-        float den = m.y + Rv - bE;
-        float s = Rv * atan(m.x / (abs(den) > 1e-4 ? den : 1e-4));  // arc length along the lid from its middle
-        // the rim, a tube of the palette's metal, and roll after roll out from it: the first in a colour of its
-        // own, the second a bed for the pearls, and then by turns a banded one and a rope of three strands
-        float dr = (d - 2.0 * LW) / PITCH, row = floor(dr), odd = mod(row, 2.0);
-        bool rim = dr < 0.0, bed = row == 1.0, rope = row > 2.0 && odd > 0.5;
-        float flow = -L_FLOW * (1.3 * abs(s) + (rim ? 0.0 : 0.9 * row));                      // (flow: colour runs along the rolls to the corners, roll after roll out of step)
-        float v = rim ? d / LW - 1.0 : 2.0 * fract(dr) - 1.0, w = rim ? LW : 0.5 * PITCH, up = rim ? LW : 0.036, pitch = rim ? 0.060 : rope ? 0.090 : 0.074;
-        float i = s / pitch + (rim ? E_SPIN * 2.0 : (odd * 3.2 - 1.6) * E_SPIN + row * 0.37) + 642.0 + (rope ? 0.70 * v + 0.35 * v * v * v : 0.0);
-        float round_ = bed ? 0.0 : sqrt(max(1.0 - v * v, 0.0));
-        vec3 lc = bed ? yDark(uPal[3], 0.05) : yPaint(rim ? vec2(0.0) : row < 0.5 ? G_ROLL : vec2(2.0 + odd), flow, min(abs(s) / A, 1.0)) * (1.0 + 0.25 * odd);
-        if (rope && mod(i, 3.0) < 1.0) lc = uPal[7];
-        lay(lc * (1.0 - 0.30 * E_SUN), 0.52 + 0.48 * round_, cl);
-        gB = mix(gB, 0.40 + yB + up * round_, cl);
-        gH = mix(gH, gB, cl);
-        gGl = mix(gGl, 0.72, cl);
-        gEm *= 1.0 - cl;
-        tagBare(cl);
-        if (gWorn) { gEdge = mix(gEdge, bed ? 0.0 : ss(0.45, 1.0, abs(v)), cl); gTag.w = mix(gTag.w, bed ? 0.0 : 0.6, cl); }
-        gA = 1.0;
-        if (!bed) {
-          ribs(cl, fract(i), 0.26 * up);
-          if (!rope) corded(cl, i, v, w, pitch / w, rim ? 2.0 : mod(row, 4.0) * 3.0 + 1.0);
-        } else {                                                  // the pearls, creeping along the lid: and every third is an eye
-          float pa = s / PITCH + E_SPIN * 0.9, i = floor(pa), third = mod(i, 3.0), id = i + (dU > dL ? 0.0 : 137.0);
-          vec2 l = vec2(pa - i - 0.5, dr - 1.5) * PITCH;
-          vec3 tint = third < 0.5 ? vec3(1.0, 0.97, 0.92) : third < 1.5 ? uPal[4] : uPal[7];
-          yBead(l, 0.44 * PITCH, tint, id * 3.7, mod(i, 6.0) + 10.0, third < 0.5 ? 0.0 : (0.20 + 0.70 * X_BEAT) * walk(i / 3.0));
-          if (third < 0.5 && gCraft == C_INLAY) { gCraft = C_IRIS; gWork = vec4((l - 0.016 * yLook(id)) / 0.031, 0.031, 0.10 + 0.4 * mod(i, 2.0)); gCell = 0.2; }
-          else gEm += tint * 0.18 * yBeat * ss(0.44 * PITCH, 0.40 * PITCH, length(l));   // (they take the kick as light)
-        }
-        // lashes: cones standing out from the rim, longest over the middle of the eye
-        if (G_LASH > 0.01 && d < 0.50) {
-          const float LP = 0.21;
-          float li = floor(s / LP + 0.5);
-          float lx = li * LP / A;
-          float len = 0.42 * G_LASH * ss(0.0, 0.5, 1.0 - abs(lx) / 0.92) * ss(0.6, 1.5, 0.034 / gPx);
-          len *= ss(0.98, 0.80, length(vec2(li * LP, bE * (1.0 - lx * lx) + 0.05 + len) / SOCKET));   // (they end where the lids do)
-          if (len > 0.002) {
-            float t;
-            float ra = 0.040 * ss(0.0, 0.10, len);
-            float sd = sdFang(vec2(s - li * LP, d), vec2(0.0, 0.05), vec2(0.06 * len * clamp(li, -4.0, 4.0), 0.05 + len), ra, 0.12 * ra, t);
-            vec3 c = yPal(4.0 + 2.0 * t, -L_FLOW * 1.8 * t);
-            float wt = max(ra * mix(1.0, 0.12, t), 1e-5);
-            float cv = putLift(ySmall(sd, ra), wt, 0.48 + yB, c, 0.70);
-            if (cv > 0.0) {
-              ribs(cv, fract(t * len / 0.036), 0.10 * ra);
-              corded(cv, t * len / 0.036, (s - li * LP) / wt, wt, 0.036 / wt, 8.0);
-              burn(cv, c, t, ra, 0.20 + 1.20 * X_HIGH);          // (their tips burn on the highs)
-            }
-          }
-        }
-        // light: the seam between lids nearly shut, brightest where the pupil
-        // is behind it; and the sun in the iris pouring out over the rolls
-        if (lid < 0.30) gEm += mix(irisCol, uPal[7], 0.30) * (ss(0.30, 0.0, lid) * exp(-d / 0.040) * (0.34 + 0.50 * exp(-(s - pe.x) * (s - pe.x) / 0.09))) * cl;
-        if (E_SUN > 0.0) gEm += mix(uPal[6], uPal[0], ss(0.0, 0.5, d)) * E_SUN * yHot * 0.26 * exp(-d * 2.4) * (0.30 + 0.70 * round_) * cl;
+      cl = sdA < gPx ? cover(-ySmall(sdA, b) - ends, 0.08) : 1.0;  // (shut, they leave no hair of an opening)
+      yBx.x *= 1.0 - cl;
+    }
+    if (cl > 0.0) {
+      float kin = floor(G_SEED * 0.3999);                         // (0 ... 3: which pattern its rim has, and whose turn it is on the rolls, is this eye's own)
+      bool rim = dr < 0.0, bed = row == 1.0, twist = row > 2.0 && odd > 0.5;
+      float v = rim ? d / LW - 1.0 : 2.0 * fract(dr) - 1.0, w = rim ? LW : 0.5 * PITCH, up = rim ? LW : 0.036, pitch = rim ? 0.060 : twist ? 0.090 : 0.066;
+      float i = s / pitch + (rim ? E_SPIN * 2.0 : (odd * 3.2 - 1.6) * E_SPIN + row * 0.37) + 642.0 + (twist ? 0.70 * v + 0.35 * v * v * v : 0.0);
+      round_ = bed ? 0.0 : sqrt(max(1.0 - v * v, 0.0));
+      vec3 lc = bed ? yDark(uPal[3], 0.05) : yOwn * (1.0 + 0.25 * odd);
+      if (twist && mod(i, 3.0) < 1.0) lc = uPal[7];
+      lay(lc * (1.0 - 0.30 * E_SUN), 0.52 + 0.48 * round_, cl);
+      gB = mix(gB, 0.26 + yB + up * round_, cl);
+      gH = mix(gH, gB, cl);
+      gGl = mix(gGl, 0.72, cl);
+      gEm *= 1.0 - cl;
+      tagBare(cl);
+      if (gWorn) { gEdge = mix(gEdge, bed ? 0.0 : ss(0.30, 0.95, abs(v)), cl); gTag.w = mix(gTag.w, bed ? 0.0 : 0.6, cl); }
+      gA = 1.0;
+      yBend = mix(yBend, bed ? 0.0 : (twist ? -1.0 : 1.0) * min(s * s / (A * A), 1.2), cl);        // (their paint turns toward the corners)
+      if (!bed) {
+        ribs(cl, fract(i), 0.26 * up);
+        if (!twist) corded(cl, i, v, w, pitch / w, rim ? 4.0 + 7.0 * kin : mod(row + kin, 4.0) * 3.0 + 1.0);
+      } else {                                                    // the pearls, creeping along the lid: and every third is an eye
+        float pa = s / PITCH + E_SPIN * 0.9, i = floor(pa), third = mod(i, 3.0);
+        yBl = vec2(pa - i - 0.5, dr - 1.5) * PITCH;
+        yBc = third < 0.5 ? vec3(1.0, 0.97, 0.92) : third < 1.5 ? uPal[4] : uPal[7];
+        yBx = vec4(0.44 * PITCH, (i + (dU > dL ? 0.0 : 137.0)) * 3.7, third < 0.5 ? -0.01 - 2.0 * mod(i, 2.0) : mod(i, 6.0) + 10.0, third < 0.5 ? 0.0 : (0.20 + 0.70 * X_BEAT) * walk(i / 3.0));
+        gEm += yBc * 0.18 * yBeat * sign(third) * ss(0.44 * PITCH, 0.40 * PITCH, length(yBl));    // (they take the kick as light)
       }
     }
+    // the pearl that lies here, on the limbus or a lid
+    if (yBx.x > 0.3 * gPx) yBead(yBl, yBx.x, yBc, yBx.y, yBx.z, yBx.w);
+    if (cl > 0.0) {
+      // lashes: cones standing out from the rim, longest over the middle of the eye
+      if (G_LASH > 0.01 && d < 0.50) {
+        const float LP = 0.21;
+        float li = floor(s / LP + 0.5);
+        float lx = li * LP / A;
+        float len = 0.42 * G_LASH * ss(0.0, 0.5, 1.0 - abs(lx) / 0.92) * ss(0.6, 1.5, 0.034 / gPx);
+        len *= ss(0.98, 0.80, length(vec2(li * LP, bE * (1.0 - lx * lx) + 0.05 + len) / SOCKET));   // (they end where the lids do)
+        if (len > 0.002) {
+          float t;
+          float ra = 0.040 * ss(0.0, 0.10, len);
+          float sd = sdFang(vec2(s - li * LP, d), vec2(0.0, 0.05), vec2(0.06 * len * clamp(li, -4.0, 4.0), 0.05 + len), ra, 0.12 * ra, t);
+          float wt = max(ra * mix(1.0, 0.12, t), 1e-5);
+          float cv = putLift(ySmall(sd, ra), wt, 0.34 + yB, uPal[4], 0.70);
+          if (cv > 0.0) {
+            yBend = mix(yBend, 1.7 * t, cv);
+            ribs(cv, fract(t * len / 0.036), 0.10 * ra);
+            corded(cv, t * len / 0.036, (s - li * LP) / wt, wt, 0.036 / wt, 28.0);
+            burn(cv, uPal[4], t, ra, 0.20 + 1.20 * X_HIGH);        // (their tips burn on the highs)
+          }
+        }
+      }
+      // light: the seam between lids nearly shut, brightest where the pupil
+      // is behind it; and the sun in the iris pouring out over the rolls
+      if (lid < 0.30) gEm += mix(uPal[6], uPal[7], 0.30) * (ss(0.30, 0.0, lid) * exp(-d / 0.040) * (0.34 + 0.50 * exp(-(s - pe.x) * (s - pe.x) / 0.09))) * cl;
+      if (E_SUN > 0.0) gEm += mix(uPal[6], uPal[0], ss(0.0, 0.5, d)) * E_SUN * yHot * 0.26 * exp(-d * 2.4) * (0.30 + 0.70 * round_) * cl;
+    }
+    // the rope they are set in
     if (sdS > -0.30) {
-      throwShadow(-0.052 - sdS, 0.06, 0.5);
-      ySocket(e, sdS);
+      if (sdS < 0.0) throwShadow(-0.052 - sdS, 0.06, 0.5);
+      yRope(sdS, 0.052, yOwn, th / TAU * 180.0 + E_SPIN * 1.7 + 640.0, max(way, 1.0) * TAU / 180.0, 6.0);
     }
   }
-  if (gWave > 0.0) {                                       // the ring of a kick runs every colour it crosses round to the one across from it, and back
-    float a = PI * ss(0.05, 0.80, gWave), cs = cos(a);
-    gCol = max(gCol * cs - 0.577 * sin(a) * (gCol.brg - gCol.gbr) + dot(gCol, vec3(0.3333)) * (1.0 - cs), 0.0);
-  }
+  if (gCraft == C_IRIS && yWho.z > 0.0) gWork.xy -= yWho.z * yFollow(yWho.x, yWho.y);
+  // No colour sits still. Each thing's paint is turned a little along it (yBend), rings of another hue leave the pupil one
+  // after another and run out over the whole figure, and the ring of a kick takes every colour it crosses round to the one
+  // across from it, and back.
+  float a = PI * ss(0.05, 0.80, gWave) + yBend + 0.60 * ss(0.0, 0.2, L_FLOW) * sin(TAU * (0.55 * far - 0.05 * tm)), cs = cos(a *= 1.0 - gMetal);
+  gCol = max(gCol * cs - 0.577 * sin(a) * (gCol.brg - gCol.gbr) + dot(gCol, vec3(0.3333)) * (1.0 - cs), 0.0);
   gCol *= mix(0.74, 1.0, uVoid);                           // (under a bright sky its paint is deeper, or it would wash out)
   gA *= show; gEm *= show;
   return shade(bg);
@@ -754,13 +778,13 @@ function saccade(t, axis) {
   return a + (fixation(i + 1, axis) - a) * smooth(0, 0.34, f);
 }
 
-// Which palette slots a face paints with: iris, back petals, front petals, the lids' first roll.
+// Which palette slots a face paints with: iris, back petals, front petals, the lids' first roll and their rim, the rope round the socket.
 const PAINTS = [
-  4, 1, 5, 1,       // a cool iris in a hot and fresh lotus
-  5, 2, 6, 1,       // a fresh iris, deep petals tipped bright
-  1, 4, 6, 2,       // a hot iris: the wrathful one
-  0, 2, 4, 1,       // a warm iris, a cat's
-  4, 6, 1, 2,       // cool, in a bright and hot lotus
+  [4, 1, 5, 1, 6, 2],       // a cool iris in a hot and fresh lotus
+  [5, 2, 6, 1, 4, 0],       // a fresh iris, deep petals tipped bright
+  [1, 4, 6, 2, 0, 1],       // a hot iris: the wrathful one
+  [0, 2, 4, 1, 5, 3],       // a warm iris, a cat's
+  [4, 6, 1, 3, 0, 1],       // cool, in a bright and hot lotus
 ];
 
 // How a face's ball may be laid: in rings, or wound into a spiral of three arms or six, one way or the other
@@ -773,7 +797,7 @@ function face(seed, j, g) {
   for (let i = 0; i < 8; i++) r();
   const R = (lo, hi) => lo + (hi - lo) * r();
   g.fill(0);
-  g[0] = Math.floor(R(0, 8));                      // palette shift: the bead ring, the tunnel, the aureole
+  g[0] = Math.floor(R(0, 8));                      // palette shift: the beads round the pupil, the lids of the ball's eyes, the aureole
   g[1] = 4 * Math.floor(R(3, 5.99));               // petals in the back row: 12, 16 or 20
   g[2] = r() < 0.65 ? g[1] : 4 * Math.floor(R(3, 5.99));   // …and the front row: mostly a true lotus, row between row
   g[3] = R(0.44, 0.58);                            // petal length
@@ -788,17 +812,20 @@ function face(seed, j, g) {
   g[19] = 2 * Math.floor(R(4, 6.99));              // satellites: 8, 10 or 12
   g[20] = R(0, 10);                                // seed
   g[22] = R(0, 2.4);                               // sky: day → sunset → dusk
-  const p = 4 * Math.floor(R(0, PAINTS.length / 4 - 0.001));
-  g[23] = PAINTS[p]; g[25] = PAINTS[p + 1]; g[27] = PAINTS[p + 2]; g[29] = PAINTS[p + 3];
+  const p = PAINTS[Math.floor(R(0, PAINTS.length - 0.001))];
+  g[23] = p[0]; g[25] = p[1]; g[27] = p[2]; g[29] = p[3]; g[34] = p[4]; g[36] = p[5];
   g[31] = COILS[Math.floor(R(0, COILS.length - 0.001))];
   return g;
 }
+
+// Where the genome keeps them, first slot and second side by side.
+const PAINTED = [23, 25, 27, 29, 34, 36];
 
 // A count cannot drift. What it counts folds away (its size runs to zero), the
 // count changes unseen, and it unfolds again: each in its own part of the morph.
 function renew(g, a, b, f, count, size, at) {
   g[count] = f < at ? a[count] : b[count];
-  g[size] = a[count] === b[count] ? 1 : smooth(0.02, 0.20, Math.abs(f - at));
+  g[size] = a[count] === b[count] ? 1 : smooth(0.015, 0.12, Math.abs(f - at));
 }
 
 /**
@@ -822,7 +849,7 @@ function morph(seed, kind, mu, g, mem) {
   renew(g, a, b, f, 8, 9, 0.38);                                  // beads
   renew(g, a, b, f, 10, 11, 0.62);                                // pearls
   g[16] = s;                                                      // paints: from a's slot to b's
-  for (let i = 23; i < 31; i += 2) { g[i] = a[i]; g[i + 1] = b[i]; }
+  for (const i of PAINTED) { g[i] = a[i]; g[i + 1] = b[i]; }
   // the ball's rings are wound, or unwound, by a front that runs out over it
   g[31] = a[31]; g[32] = b[31];
   g[33] = a[31] === b[31] ? -1 : -0.6 + 2.4 * clamp((f - 0.20) / 0.60, 0, 1);

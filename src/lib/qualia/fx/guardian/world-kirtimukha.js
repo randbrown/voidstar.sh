@@ -100,7 +100,8 @@ vec3 kBackdrop(vec2 q, vec2 v, vec3 skyTop, vec3 skyLow) {
     float tw = 0.5 + 0.5 * sin(uTime * (1.0 + 4.0 * h) + h * 40.0);
     col += vec3(1.0, 0.92, 0.80) * ss(0.07, 0.0, length(fract(g) - 0.5 - o * 0.7)) * step(0.72, h) * tw * dark;
   }
-  if (KE_RAD > 0.003) col = sunburst(col, v, KE_RAD);
+  float wave = KE_RAD + KE_WHEEL > 0.003 ? glassWave(r) : 0.0;
+  if (KE_RAD > 0.003) col = sunburst(col, v, KE_RAD, wave);
   if (KE_WHEEL > 0.003) {
     // A wheel of light opening behind the head like a flower: spirals wound one way and the other, and in every mesh between
     // them a petal of coloured glass with a lamp behind it, eyed like a peacock's feather. They leave the head small, travel
@@ -112,7 +113,8 @@ vec3 kBackdrop(vec2 q, vec2 v, vec3 skyTop, vec3 skyLow) {
     float rim = 0.10 + 1.65 * KE_WHEEL, open = max(ss(rim, 1.22 * KE_WHEEL, rc), 1e-3);
     vec2 k = vec2(abs(c.x + c.y), c.x - c.y) / open;                      // the place in it: from its midrib … outward
     float px = 2.0 * gPx * N / (TAU * r * open);                         // a pixel, in petals
-    float f = pow(k.x * 1.12, 1.5) + pow(abs(k.y + 0.24 * k.x - 0.02), 1.5);   // (0 in its middle, round at the root, pointed at the tip)
+    vec2 m1 = vec2(k.x * 1.12, abs(k.y + 0.24 * k.x - 0.02));
+    float f = dot(m1, sqrt(m1));                                         // (0 in its middle, round at the root, pointed at the tip)
     vec3 pane = vivid(candy(ring), GOLD), eye = candy(ring + 3.0), thread = GOLD * 0.75;
     // the barbs fan out from the root (gone before they are finer than the pixels)
     float barb = 0.5 + 0.5 * cos(TAU * 11.0 * k.x / (k.y + 1.75));
@@ -120,16 +122,22 @@ vec3 kBackdrop(vec2 q, vec2 v, vec3 skyTop, vec3 skyLow) {
     vec3 light = pane * pane * lamp * mix(1.0, 0.45 + 0.85 * barb, ss(0.055, 0.025, px));
     float soft = 1.7 * px;
     light = mix(light, eye * eye * 0.10, within(f - 0.30, soft));
-    light = mix(light, eye * eye * (0.30 + 0.70 * exp(-dot(k, k) * 12.0)), within(f - 0.17, soft));
+    float g = exp(-dot(k, k) * 12.0), g3 = g * g * g;
+    light = mix(light, eye * eye * (0.30 + 0.70 * g), within(f - 0.17, soft));
     light += thread * (stroke(f - 0.30, 0.030, soft) * 0.8 + stroke(f - 0.70, 0.040, soft) * 0.8);
-    light += vec3(1.0, 0.93, 0.80) * exp(-dot(k, k) * 110.0) * (0.35 + 1.6 * uAudio.z);
-    light *= within(f - 0.75, soft) * (0.75 + 1.1 * glassWave(r)) * (0.45 + 0.55 * ss(0.55, 1.0, r));
-    // (it stands before the mandala, which goes dark behind it as far as it has opened, and no further)
-    float up = ss(0.0, 0.30, KE_WHEEL);
-    gVeil = up * ss(rim + 0.12, 0.62 * rim, r);
-    col = col * (1.0 - gVeil) + light * up;
+    light += vec3(1.0, 0.93, 0.80) * g3 * g3 * g3 * (0.35 + 1.6 * uAudio.z);
+    float glass = within(f - 0.75, soft);
+    light *= glass * (0.75 + 1.1 * wave) * (0.45 + 0.55 * ss(0.55, 1.0, r));
+    // (the lead between them is dark; toward the rim it is gone, and what lies behind shows between the last petals)
+    gVeil = KE_WHEEL * max(glass, ss(0.10 + 1.35 * KE_WHEEL, 1.05 * KE_WHEEL, r));      // (and it hides the mandala so)
+    col = mix(col, light, gVeil);
   }
   return col;
+}
+// (it is worked out last, and only where the face leaves it to be seen)
+vec3 kBehind(vec2 q, vec2 v, vec3 skyTop, vec3 skyLow) {
+  if (gA >= 1.0) return vec3(0.0);
+  return kBackdrop(q, v, skyTop, skyLow);
 }
 
 // Where the big features sit: shared by the features and by the skin, whose
@@ -164,11 +172,11 @@ vec2 kNest(vec2 p) {
   a = dot(p - a, p - a) < dot(p - b, p - b) ? a : b;
   return a + vec2(0.0, kEc.y);
 }
-// How far out the skin's line through p lies: from the nearest feature, and from the nearest eye that has opened in it; drawn
-// aside, when the skin lives, by the whirl round the eyes. arm: see whirl().
-float kLine(vec2 p, out float arm) {
+// How far out the skin's line through p lies: from the nearest feature (this alone: room), and from the nearest eye that has
+// opened in it; drawn aside, when the skin lives, by the whirl round the eyes. arm: see whirl().
+float kLine(vec2 p, out float arm, out float room) {
   float d = kField(p);
-  arm = 0.0;
+  arm = 0.0; room = d;
   if (KE_EYES > 0.0) d = smin(d, length(p - kNest(p)) - 0.056 + 0.30 * (1.0 - woken(p, 0.5, 0.0)) + 0.25 * ss(0.05, 0.0, d), 0.05);
   if (KE_LIVE > 0.0) {
     arm = whirl(p - kEc, kEr, KE_WIND);
@@ -228,7 +236,7 @@ vec3 world(vec2 q) {
   float ae = -0.5 * PI + a1;
   kCc = sc + (Rs - kCr) * vec2(cos(ae), sin(ae));
 
-  vec3 bg = kBackdrop(q, fa - Mn, skyTop, skyLow);
+  vec2 sky = fa - Mn;                                                     // (what stands behind the face does not sway with it)
   if (KE_LIVE > 0.0) { fa = waves(fa, E_THROAT - vec2(0.0, KDY), 0.012 * KE_LIVE * (1.0 + KE_BURST)); f = vec2(f.x < 0.0 ? -fa.x : fa.x, fa.y); }
   kitReset();
   ripple(length(fa - kJc));                                               // a kick lands on the jewel, and its ring crosses the face from there
@@ -360,20 +368,26 @@ vec3 world(vec2 q) {
   }
 
   // ── the skull: a broad mask, its skin ribbed round the features ──
+  // (Where the eyes or the living skin draw its lines out wide, each parts into more: how wide that is, two neighbouring places
+  // tell. A fourth place is the middle of the eye that may open here: how much room the features leave it.)
+  float d = 0.0, arm = 0.0, steep = 0.0, room = 0.0;
+  vec2 nest = kNest(fa);
+  if (!gullet && min(sdSkull, KE_EYES > 0.0 ? sdJ : 1.0) < 0.0) {
+    float e = 2.0 * gPx;
+    for (int i = 0; i < (KE_EYES > 0.0 ? 4 : KE_LIVE > 0.0 ? 3 : 1); i++) {
+      float a, free, x = kLine(i == 3 ? nest : fa + e * vec2(i == 1 ? 1.0 : 0.0, i == 2 ? 1.0 : 0.0), a, free);
+      if (i == 0) { d = x; arm = a; } else if (i == 3) room = free; else steep += sq((x - d) / e);
+    }
+  }
   throwShadow(sdSkull, 0.10, 0.50);                                       // (the skull's, on the mane, the ears and the jaw)
   if (sdSkull < 0.25 * gWide) {
     vec3 skin = mix(candy(3.0, 0.0), candy(2.0, 0.0), 0.5 + 0.5 * sin(fa.y * 5.0 + tm * 0.2)) * 0.42;
     float cv = putDome(sdSkull, hk, 0.0, 0.42, skin, 0.4);
     gEm *= 1.0 - cv;
     if (sdSkull < 0.0 && !gullet) {
-      // (where the eyes or the living skin draw its lines out wide, each parts into more: how wide that is, two neighbouring places tell)
-      float d = 0.0, arm = 0.0, steep = 0.0, wide = 1.0, e = 2.0 * gPx;
-      for (int i = 0; i < (KE_EYES + KE_LIVE > 0.0 ? 3 : 1); i++) {
-        float a, x = kLine(fa + e * vec2(i == 1 ? 1.0 : 0.0, i == 2 ? 1.0 : 0.0), a);
-        if (i == 0) { d = x; arm = a; } else steep += sq(x - d);
-      }
+      float wide = 1.0;
       if (KE_EYES + KE_LIVE > 0.0) {
-        wide = 1.0 / clamp(sqrt(steep) / e, 0.2, 4.0);
+        wide = 1.0 / clamp(sqrt(steep), 0.2, 4.0);
         gDim *= 1.0 + KE_LIVE * (0.30 + 0.35 * arm);
         gH += KE_LIVE * 0.010 * arm;
       }
@@ -387,14 +401,14 @@ vec3 world(vec2 q) {
     }
   }
   if (KE_EYES > 0.0 && !gullet && min(sdSkull, sdJ) < 0.0) {
-    // the hundred eyes, as large as the room between the features lets each of them be
-    vec2 c = kNest(fa), n = floor((c - vec2(0.0, kEc.y)) / KNEST * 2.0 + 0.5);
-    float own = n.x + n.y * 37.0 + 400.0, h = hash11(own * 1.9 + 4.0), wake = woken(c, h, 0.0), k;
+    // the hundred eyes, as large as the features and the skull's edge let each of them be
+    vec2 n = floor((nest - vec2(0.0, kEc.y)) / KNEST * 2.0 + 0.5), o = abs(nest - vec2(0.0, 0.10)) / vec2(0.62 * W, 0.54);
+    float own = n.x + n.y * 37.0 + 400.0, h = hash11(own * 1.9 + 4.0), wake = woken(nest, h, 0.0), k;
     if (wake > 0.0) {
-      float in_ = -sdSuper(c - vec2(0.0, 0.10), vec2(0.62 * W, 0.54), 2.8, k);
-      if (in_ < 0.0) in_ = min(-in_, -sdEll(c - Jc, Jr, k));                // (…on the jaw, below the skull's edge)
-      float r = min(0.040 + 0.014 * h, min(in_ - 0.008, kField(c) + 0.026)) * ss(0.0, 0.5, wake);
-      if (r > 0.004) waking(fa - c, r, wake, own, candy(n.x + 2.0 * n.y + 16.0, 0.0), vec2(0.62 * step(0.01, c.x), 0.40));
+      float in_ = 0.54 * (1.0 - pow(dot(o * o, o), 1.0 / 3.0));             // (very nearly: how far inside the skull's edge)
+      if (in_ < 0.0) in_ = min(-in_, -sdEll(nest - Jc, Jr, k));             // (…on the jaw, below that edge)
+      float r = min(0.040 + 0.014 * h, min(in_ - 0.008, room + 0.026)) * ss(0.0, 0.5, wake);
+      if (r > 0.004) waking(fa - nest, r, wake, own, candy(n.x + 2.0 * n.y + 16.0, 0.0), vec2(0.62 * step(0.01, nest.x), 0.40));
     }
   }
 
@@ -447,7 +461,7 @@ vec3 world(vec2 q) {
     float on = 9.0 * KE_RUN, s = t * a1 * Rs / 0.030 - on;                 // (when the skin lives it pours: rib after rib off the sweep and into the coil's heart)
     // (flow: a rainbow runs down the sweep, rib by rib, and on into the coil)
     float flow = -L_FLOW * 0.16 * floor(s + on);
-    float cv = putForm(sd, mix(0.024, 0.038, t), mix(rich(5.0, flow), rich(6.0, flow), step(0.5, fract(s * 0.5))), 0.8);
+    float cv = putForm(sd, mix(0.024, 0.038, t), rich(5.0 + step(0.5, fract(s * 0.5)), flow), 0.8);
     if (cv > 0.0) {
       float wt = mix(0.024, 0.038, t);
       ribs(cv, fract(s), 0.011);
@@ -457,7 +471,7 @@ vec3 world(vec2 q) {
     sd = sdArc(fa, kCc, ae, 5.3, kCr, kCr * 0.26, 0.038, 0.011, t);
     s = pastRoot(t, fa, kCc, ae, 5.3, kCr) * 5.3 * kCr * 0.63 / 0.027 - on;
     flow = -L_FLOW * 0.16 * (a1 * Rs / 0.030 + floor(s + on));
-    cv = putForm(sd, mix(0.038, 0.011, t), mix(rich(6.0, flow), rich(5.0, flow), step(0.5, fract(s * 0.5))), 0.8);
+    cv = putForm(sd, mix(0.038, 0.011, t), rich(6.0 - step(0.5, fract(s * 0.5)), flow), 0.8);
     if (cv > 0.0) {
       float wt = mix(0.038, 0.011, t);
       ribs(cv, fract(s), 0.010 * (1.0 - 0.6 * t));
@@ -514,74 +528,30 @@ vec3 world(vec2 q) {
     inlaid(putLift(length(tip) - tr, tr, 0.49, candy(1.0, 0.0), 0.9), tip, tr, 0.0);
   }
 
-  // ── eyes: round and staring, under brows of flame ──
+  // ── eyes: round and staring, each in its socket; and between them, in the forehead, the jewel: a faceted stone, which opens into an eye ──
   {
-    float a = 0.128 * KG_EYE;
-    vec2 e = fa - kEc;
-    float er = length(e);
+    vec2 e = fa - kEc, v = fa - kJc + vec2(1e-7, 0.0);
+    float a = 0.128 * KG_EYE, er = length(e), r = length(v), R = kJr;
+    float shut = 1.0 - ss(0.0, 0.6, KE_EYE3);                             // the jewel: 1 a stone … 0 an open eye
+    float blaze = KE_RAD * (1.0 - 0.75 * KE_DOOR) + 0.8 * KE_WHEEL;      // (over the open door it only glows: the eye there has the stage)
+    vec3 jc = vivid(candy(4.0, 0.0), hue(KG_IRIS + 0.33));
+    bool stone = r < R + gPx;
     if (er < kEr * 1.8) {
       // the socket: a boss ringed with beads (it leans with the skull, at a height of its own: the nose may reach under it)
       skinned(putLift(er - kEr, a * 0.40, 0.385 - 0.25 * e.x, rich(4.0, 0.0) * 0.50, 0.5), er - tm * 0.004 - 0.144 * KE_RUN, 0.012, 2.0);
+    }
+    bool set = r < R * 1.34;                                              // (inside the jewel's setting: a dome of its own, ringed as the socket is)
+    if (r < R * 1.8) skinned(putDome(r - R * 1.34, r / (R * 1.34), 0.40, R * 0.55, mix(rich(6.0, 0.0), candy(0.0, 0.0), 0.3) * 0.62, 0.6), R * 1.34 - r, 0.010, 5.0);
+    if (set || er < kEr * 1.8) {
       float creep = (KE_SPIN + 2.5 * KE_RUN) * 2.0;
-      putBeads(e, kEr * 0.985, 24.0, kEr * 0.105, creep, 0.5, 5.0, 0.30 + 0.90 * X_BEAT);
-      if (KE_EYES > 0.0) {
+      putBeads(set ? v : e, set ? R * 1.17 : kEr * 0.985, set ? 18.0 : 24.0, set ? R * 0.115 : kEr * 0.105, set ? KE_SPIN * 2.0 : creep, set ? 1.0 : 0.5, set ? 1.0 : 5.0,
+               0.30 + 0.90 * X_BEAT + (set ? 0.8 * blaze : 0.0));
+      if (KE_EYES > 0.0 && !set) {
         vec2 c;
         float own = ringBead(e, kEr * 0.985, 24.0, creep, c), h = hash11(own * 1.9 + 4.0), wake = woken(kEc + c, h, kEr * 0.235);
         if (wake > 0.0) waking(e - c, kEr * mix(0.105, 0.20 + 0.035 * h, ss(0.0, 0.5, wake)), wake, own + 155.0, candy(own * 0.5 + 5.0, 0.0), vec2(0.62, 0.40));
       }
-      // both eyes look the same way: the left one lives in a mirrored frame, so its x is turned back
-      drawEye(rot(e, -(0.06 + 0.10 * KE_ANGER)), a, a * min(0.09 + 1.08 * KE_EYE, 0.85),
-              KE_GAZE * vec2(f.x < 0.0 ? -0.22 : 0.22, 0.16), KG_IRIS, 0.15 + 0.5 * beat, 2.0);
-    }
-    if (er < kEr * 4.2) {
-      // The brow: a heavy ribbed ridge, low at the nose and high at the temple, that cuts across the
-      // top of the eye (the glare), with flames standing on it, taller toward the temple and swept back.
-      float ag = KE_ANGER;
-      vec2 Pi = a * vec2(-1.32, 0.70 - 0.36 * ag), ch = a * vec2(1.58, 1.10 + 0.14 * ag) - Pi;   // its inner end, and the chord to its outer end
-      float hl = 0.5 * length(ch), sag = 0.30 * a, Rb = (hl * hl + sag * sag) / (2.0 * sag);
-      vec2 bq = e - Pi - 0.5 * ch + vec2(-ch.y, ch.x) / (2.0 * hl) * (Rb - sag);                 // the point from the centre of its arc
-      float sw = -2.0 * asin(clamp(hl / Rb, 0.0, 1.0)), a0 = atan(ch.x, -ch.y) - 0.5 * sw;
-      float sPar = (mod(atan(bq.y, bq.x + 1e-7) - a0 + PI, TAU) - PI) / sw;  // 0 at the nose … 1 at the temple
-      float len = -sw * Rb, v = length(bq) - Rb, bw = 0.048 * KG_EYE;
-      if (sPar > -0.6 && sPar < 1.9 && v > -bw * 2.0) {
-        // flames first, so the ridge covers their roots
-        float cell = len / 4.0, vv = max(v, 0.0);
-        float sp = sPar * len - 0.62 * vv - 0.012 * sin(vv * 34.0 - tm * 2.6);
-        float fi = clamp(floor(sp / cell), 0.0, 3.0);
-        float hgt = KG_BROW * a * (0.80 + 0.46 * fi) * (1.0 + 0.35 * ag + 0.15 * beat);
-        float t = clamp(v / hgt, 0.0, 1.0);
-        float fw = 0.50 * cell * (1.0 - t * t) + 0.003;                   // a flame: full, then drawn to a point
-        float flow = -L_FLOW * (1.6 * t + 0.7 * fi);                      // (flow: colour climbs them, flame after flame)
-        // (they stand across the skull's rim, before the mane and the horns: at a height of their own)
-        float cv = putLift(length(vec2(sp - (fi + 0.5) * cell, v - hgt * t)) - fw, fw, 0.44, mix(candy(6.0, flow), candy(1.0, flow), ss(0.10, 0.85, t)), 0.8);
-        if (cv > 0.0) {
-          ribs(cv, fract(t * hgt / 0.026), fw * 0.16);
-          corded(cv, t * hgt / 0.026, (sp - (fi + 0.5) * cell) / fw, fw, 0.026 / fw, fi + 6.0);
-          burn(cv, candy(1.0, flow), t, fw, 0.20 + 0.90 * X_HIGH);
-        }
-        float tc = clamp(sPar, 0.0, 1.0);
-        float wr = bw * mix(1.0, 0.62, tc), bs = clamp(sPar, -0.3, 1.3) * len / 0.024 + tm * 0.3;   // (its ribs go on to the very ends)
-        flow = -L_FLOW * 2.8 * tc;                                        // (…and runs out along the ridge)
-        cv = putLift(length(bq - Rb * vec2(cos(a0 + sw * tc), sin(a0 + sw * tc))) - wr, wr, 0.52, mix(candy(6.0, flow), candy(0.0, flow), 0.5 + 0.5 * sin(bs * 1.5)), 0.8);
-        if (cv > 0.0) {
-          ribs(cv, fract(bs), wr * 0.30);
-          corded(cv, bs + 640.0, v / wr, wr, 0.024 / wr, 12.0);
-        }
-      }
-    }
-  }
-
-  // ── the jewel: a faceted stone in the forehead, which opens into an eye ──
-  {
-    vec2 v = fa - kJc + vec2(1e-7, 0.0);
-    float r = length(v), R = kJr;
-    if (r < R * 1.8) {
-      skinned(putDome(r - R * 1.34, r / (R * 1.34), 0.40, R * 0.55, mix(rich(6.0, 0.0), candy(0.0, 0.0), 0.3) * 0.62, 0.6), R * 1.34 - r, 0.010, 5.0);
-      float shut = 1.0 - ss(0.0, 0.6, KE_EYE3);                           // 1: a stone … 0: an open eye
-      float blaze = KE_RAD * (1.0 - 0.75 * KE_DOOR) + 0.8 * KE_WHEEL;    // (over the open door it only glows: the eye there has the stage)
-      putBeads(v, R * 1.17, 18.0, R * 0.115, KE_SPIN * 2.0, 1.0, 1.0, 0.30 + 0.90 * X_BEAT + 0.8 * blaze);
-      vec3 jc = vivid(candy(4.0, 0.0), hue(KG_IRIS + 0.33));
-      if (r < R + gPx) {
+      if (stone) {
         // the stone: a table and two tiers of facets, turning slowly
         float cv = clamp(0.5 - (r - R) / gPx, 0.0, 1.0);
         float i1, i2, n = KG_FACET, cs = cos(PI / n);
@@ -601,15 +571,62 @@ vec3 world(vec2 q) {
           gTag = mix(gTag, vec4(0.62, 0.0, 0.8, 0.5), cv);
         }
         gEm += (jc * (0.16 + (0.42 * blaze + 0.20 * beat) * hgt) * hgt + vec3(1.0, 0.95, 0.85) * tw) * cv * (0.12 + 0.88 * shut);
-        // …and the eye inside it (on the axis: drawn unmirrored, or a sideways glance would split its pupil)
-        if (KE_EYE3 > 0.01) {
-          float a3 = R * 0.86 * (1.0 - shut);
-          drawEye(vec2(f.x, v.y), a3, a3 * (0.14 + 0.48 * KE_EYE3), KE_GAZE * vec2(0.14, 0.10), KG_IRIS + 0.33, 0.15 + 0.35 * KE_RAD + 0.25 * beat, 4.0);
-        }
       }
-      // the blaze: over the whole stone, or round the eye once it has opened
-      gEm += jc * ss(1.75 * R, 0.90 * R, r) * mix(ss(0.60 * R, 1.30 * R, r), mix(0.35, 1.0, ss(0.70 * R, 1.10 * R, r)), shut) * blaze * 0.34 * gA;
     }
+    if (stone ? KE_EYE3 > 0.01 : er < kEr * 1.8) {
+      // the eyes. Both look the same way: the left one lives in a mirrored frame, so its x is turned back
+      vec2 at = rot(e, -(0.06 + 0.10 * KE_ANGER)), gz = KE_GAZE * vec2(f.x < 0.0 ? -0.22 : 0.22, 0.16);
+      float b = min(0.09 + 1.08 * KE_EYE, 0.85), ih = KG_IRIS, lit = 0.15 + 0.5 * beat, lid = 2.0;
+      if (stone) {
+        // …and the one inside the stone (on the axis: drawn unmirrored, or a sideways glance would split its pupil)
+        at = vec2(f.x, v.y); gz = KE_GAZE * vec2(0.14, 0.10);
+        a = R * 0.86 * (1.0 - shut); b = 0.14 + 0.48 * KE_EYE3; ih += 0.33; lit = 0.15 + 0.35 * KE_RAD + 0.25 * beat; lid = 4.0;
+      }
+      drawEye(at, a, a * b, gz, ih, lit, lid);
+      a = 0.128 * KG_EYE;
+    }
+    if (er < kEr * 4.2) {
+      // The brow: a heavy ribbed ridge, low at the nose and high at the temple, that cuts across the
+      // top of the eye (the glare), with flames standing on it, taller toward the temple and swept back.
+      // (it runs under the jewel's setting: in_ is how far in there a point lies)
+      float ag = KE_ANGER, in_ = R * 1.34 - r;
+      vec2 Pi = a * vec2(-1.32, 0.70 - 0.36 * ag), ch = a * vec2(1.58, 1.10 + 0.14 * ag) - Pi;   // its inner end, and the chord to its outer end
+      float hl = 0.5 * length(ch), sag = 0.30 * a, Rb = (hl * hl + sag * sag) / (2.0 * sag);
+      vec2 bq = e - Pi - 0.5 * ch + vec2(-ch.y, ch.x) / (2.0 * hl) * (Rb - sag);                 // the point from the centre of its arc
+      float sw = -2.0 * asin(clamp(hl / Rb, 0.0, 1.0)), a0 = atan(ch.x, -ch.y) - 0.5 * sw;
+      float sPar = (mod(atan(bq.y, bq.x + 1e-7) - a0 + PI, TAU) - PI) / sw;  // 0 at the nose … 1 at the temple
+      float len = -sw * Rb, up = length(bq) - Rb, bw = 0.048 * KG_EYE;
+      if (sPar > -0.6 && sPar < 1.9 && up > -bw * 2.0) {
+        // flames first, so the ridge covers their roots
+        float cell = len / 4.0, vv = max(up, 0.0);
+        float sp = sPar * len - 0.62 * vv - 0.012 * sin(vv * 34.0 - tm * 2.6);
+        float fi = clamp(floor(sp / cell), 0.0, 3.0);
+        float hgt = KG_BROW * a * (0.80 + 0.46 * fi) * (1.0 + 0.35 * ag + 0.15 * beat);
+        float t = clamp(up / hgt, 0.0, 1.0);
+        float fw = 0.50 * cell * (1.0 - t * t) + 0.003;                   // a flame: full, then drawn to a point
+        float flow = -L_FLOW * (1.6 * t + 0.7 * fi);                      // (flow: colour climbs them, flame after flame)
+        // (they stand across the skull's rim, before the mane and the horns: at a height of their own)
+        float cv = putLift(max(length(vec2(sp - (fi + 0.5) * cell, up - hgt * t)) - fw, in_), fw, 0.44, mix(candy(6.0, flow), candy(1.0, flow), ss(0.10, 0.85, t)), 0.8);
+        if (cv > 0.0) {
+          ribs(cv, fract(t * hgt / 0.026), fw * 0.16);
+          corded(cv, t * hgt / 0.026, (sp - (fi + 0.5) * cell) / fw, fw, 0.026 / fw, fi + 6.0);
+          burn(cv, candy(1.0, flow), t, fw, 0.20 + 0.90 * X_HIGH);
+        }
+        float tc = clamp(sPar, 0.0, 1.0);
+        float wr = bw * mix(1.0, 0.62, tc), bs = clamp(sPar, -0.3, 1.3) * len / 0.024 + tm * 0.3;   // (its ribs go on to the very ends)
+        flow = -L_FLOW * 2.8 * tc;                                        // (…and runs out along the ridge)
+        cv = putLift(max(length(bq - Rb * vec2(cos(a0 + sw * tc), sin(a0 + sw * tc))) - wr, in_), wr, 0.52, mix(candy(6.0, flow), candy(0.0, flow), 0.5 + 0.5 * sin(bs * 1.5)), 0.8);
+        if (cv > 0.0) {
+          ribs(cv, fract(bs), wr * 0.30);
+          corded(cv, bs + 640.0, up / wr, wr, 0.024 / wr, 12.0);
+        }
+        // (the setting stands above it, and shades it)
+        float k = 1.0 - 0.30 * exp(min(in_, 0.0) / 0.06) * step(in_, 0.0);
+        gCol *= k; gDim *= k;
+      }
+    }
+    // the blaze: over the whole stone, or round the eye once it has opened
+    gEm += jc * ss(1.75 * R, 0.90 * R, r) * mix(ss(0.60 * R, 1.30 * R, r), mix(0.35, 1.0, ss(0.70 * R, 1.10 * R, r)), shut) * blaze * 0.34 * gA;
   }
 
   // ── the door ──
@@ -659,29 +676,26 @@ vec3 world(vec2 q) {
       if (Ls > 0.004 && d < Ls + p) {
         float pb = p * 0.74;
         float ph = KE_FLOW * 1.6 + 0.5 * mod(ci, 2.0);                    // the pearls run down the strand
-        float bi = floor(d / pb - ph);
-        float yc = (bi + 0.5 + ph) * pb;                                  // this pearl's depth
-        float rb = pb * 0.47 * ss(-0.5 * pb, 0.6 * pb, yc) * ss(Ls, Ls - 1.2 * pb, yc);
+        float bi = floor(d / pb - ph), rd = p * 0.46 * ss(0.0, 0.05, Ls), wake = 0.0;
+        bool drop = d > Ls - 0.5 * rd;                                    // (at its end hangs a drop)
+        float yc = drop ? Ls + 0.5 * rd : (bi + 0.5 + ph) * pb;           // this pearl's depth
+        float rb = drop ? rd : pb * 0.47 * ss(-0.5 * pb, 0.6 * pb, yc) * ss(Ls, Ls - 1.2 * pb, yc);
+        if (KE_EYES > 0.0 && !drop) {
+          // (every second pearl wakes with the skin, and swells over its neighbours)
+          float b2 = 2.0 * floor((d / pb - ph) * 0.5 + 0.25), y2 = (b2 + 0.5 + ph) * pb;
+          float w2 = woken(vec2(xc, f.y + d - y2), hash11(b2 * 1.31 + ci * 7.7 + 900.0), 0.0);
+          float r2 = pb * mix(0.47, 0.64, ss(0.0, 0.5, w2)) * ss(-0.5 * pb, 0.6 * pb, y2) * ss(Ls, Ls - 1.2 * pb, y2);
+          if (w2 > 0.0 && length(vec2(x - xc, d - y2)) < r2 + gPx) { bi = b2; yc = y2; rb = r2; wake = w2; }
+        }
         if (rb > pb * 0.04) {
-          // (every third pearl of a strand is a lamp, and the kicks walk them down it)
-          vec3 bc = candy(bi + ci * 3.0, 0.0);
-          float dc = length(vec2(x - xc, d - yc));
-          lamp(inlaid(tagBead(putOrn(dc - rb, rb, bc, 0.9), bi * 1.31 + ci * 7.7, rb), vec2(x - xc, yc - d), rb, ci + mod(bi, 3.0) * 4.0), bc, dc / rb, rb,
-               (0.25 + 0.90 * X_BEAT) * walk(bi / 3.0));
+          vec3 bc = candy(drop ? 7.0 : bi + ci * 3.0, 0.0);
+          vec2 l = vec2(x - xc, yc - d);
+          float dc = length(l), own = drop ? ci * 5.3 + 0.5 : bi * 1.31 + ci * 7.7;
+          float cb = tagBead(putOrn(dc - rb, rb, bc, 0.95), own, rb);
+          // (every third pearl of a strand is a lamp, and the kicks walk them down it; so is each drop)
+          if (wake > 0.0) lidded(cb, l, rb, wake, own + 900.0, vec2(0.62 * min(ci, 1.0), 0.40));
+          else lamp(inlaid(cb, l, rb, ci + (drop ? 23.0 : mod(bi, 3.0) * 4.0)), bc, dc / rb, rb, drop ? 0.30 + 0.60 * X_BEAT : (0.25 + 0.90 * X_BEAT) * walk(bi / 3.0));
         }
-        if (KE_EYES > 0.0) {
-          // (every second pearl wakes with the skin)
-          bi = 2.0 * floor((d / pb - ph) * 0.5 + 0.25);
-          yc = (bi + 0.5 + ph) * pb;
-          float own = bi * 1.31 + ci * 7.7 + 900.0, wake = woken(vec2(xc, f.y + d - yc), hash11(own), 0.0);
-          rb = pb * mix(0.47, 0.64, ss(0.0, 0.5, wake)) * ss(-0.5 * pb, 0.6 * pb, yc) * ss(Ls, Ls - 1.2 * pb, yc);
-          if (wake > 0.0 && rb > pb * 0.04) waking(vec2(x - xc, yc - d), rb, wake, own, candy(bi + ci * 3.0, 0.0), vec2(0.62 * min(ci, 1.0), 0.40));
-        }
-        // the drop at the end
-        float rd = p * 0.46 * ss(0.0, 0.05, Ls), dd = length(vec2(x - xc, d - Ls - rd * 0.5));
-        vec3 dc = candy(7.0, 0.0);
-        float cb = inlaid(tagBead(putOrn(dd - rd, rd, dc, 1.0), ci * 5.3 + 0.5, rd), vec2(x - xc, Ls + rd * 0.5 - d), rd, ci + 23.0);
-        if (rd > 0.0) lamp(cb, dc, dd / rd, rd, 0.30 + 0.60 * X_BEAT);
       }
     }
   }
@@ -705,7 +719,8 @@ vec3 world(vec2 q) {
     }
   }
 
-  return shade(bg);
+  openEye();
+  return shade(kBehind(q, sky, skyTop, skyLow));
 }
 `;
 
@@ -843,12 +858,12 @@ export default {
     const blink = 1 - Math.pow(Math.max(0, Math.sin(t * 0.61 + 0.3)), 40);
     e[3] = clamp(0.55 + 0.25 * Math.sin(t * 0.29) + 0.20 * kick, 0.05, 1) * blink;               // eyes
     // The set-pieces, one per kind:
-    //   0 the glory: the jewel opens into an eye and blazes, beams stand behind the head, the mane flares into a full aureole;
+    //   0 the glory: the jewel opens into an eye and blazes, a sun of glass rises behind the head, the mane flares into a full aureole;
     //                as it sinks back a wave runs out from the jewel, and all over the skin and down the beard a hundred eyes open
     //   1 the wheel: a wheel of lit glass petals opens behind the head and eyes leave the face to circle it; the jewel burns as a stone,
     //                and the skin comes alive: its lines stream and wind round the eyes
     //   2 the fan: the mane spreads like a peacock's tail and an eye opens on every tongue, the jewel's among them
-    //   3 the door: the face parts down its middle, and an eye as high as the face looks out; beams stand behind it all
+    //   3 the door: the face parts down its middle, and an eye as high as the face looks out; the sun stands behind it all
     const glory = kind === 0 ? piece * env(u, 0.16, 0.36, 0.60, 0.74) : 0;
     const wheel = kind === 1 ? piece * env(u, 0.16, 0.38, 0.60, 0.74) : 0;
     const fan = kind === 2 ? piece * env(u, 0.16, 0.36, 0.60, 0.74) : 0;

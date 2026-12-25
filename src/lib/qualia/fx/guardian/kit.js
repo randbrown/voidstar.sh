@@ -221,6 +221,7 @@ void wear(float cov, float sd, float r, float gloss) {
 // How high a pillow stands at sd (1 on top; r: how wide its round edge is). At its outline it is upright, but no
 // more so than a pixel can tell.
 float pillow(float sd, float r) {
+  r = max(r, 1e-5);
   float t = max(-sd, 0.0) / r, e = 0.5 * gPx / r;
   t = min(sqrt(t * t + e * e), 1.0);
   return sqrt(t * (2.0 - t));
@@ -393,6 +394,7 @@ float beadRing(vec2 v, float R, float n, float rb, float flow, out float idx) {
   float a = atan(v.x, v.y) / TAU * n + flow;
   idx = floor(a);
   gBead = vec2((a - idx - 0.5) * (TAU * R / n), length(v) - R);
+  idx = mod(idx + 0.5, n) - 0.5;                                           // (a bead keeps its number all the way round)
   return length(gBead) - rb;
 }
 // Concentric rows of beads filling the plane round the origin.
@@ -443,7 +445,7 @@ float inlaid(float c, vec2 l, float r, float own) {
   return c;
 }
 float corded(float c, float i, float v, float w, float len, float own) {
-  if (c >= 0.5) { gCraft = C_CORD; gWork = vec4(i, v, w, own); gCell = len; gRib.z = w * len; }
+  if (c >= 0.5 && w > 0.0) { gCraft = C_CORD; gWork = vec4(i, v, w, own); gCell = len; gRib.z = w * len; }
   return c;
 }
 float skinned(float c, float d, float pitch, float own, float plain) {
@@ -666,7 +668,7 @@ void inlay(vec2 l, float r, float own) {
     float f = k * cos((fract(a) - 0.5) * TAU / n), t = 0.44;               // (the table's edge)
     float g = min(1.0, (0.92 - f) / (0.92 - t));
     gH = mix(gH, gH - r * sqrt(max(1.0 - k * k, 0.0)) * 0.80 + r * 0.62 * g, show * within(k - 0.80, px));
-    float lit = mix(1.25, 0.55 + 0.95 * hash11(floor(a) + own), ss(t - px, t + px, f)), in_ = within(k - 0.80, px) * show;
+    float lit = mix(1.25, 0.55 + 0.95 * hash11(mod(floor(a) + 0.5, n) + own), ss(t - px, t + px, f)), in_ = within(k - 0.80, px) * show;
     vec3 stone = gCol / max(gDim, 0.2);
     stone = mix(stone / max(max(stone.r, stone.g), max(stone.b, 0.08)), stone, 0.35);
     setIn(stone * lit, in_, 0.0);
@@ -911,7 +913,7 @@ void throat(vec2 tv, float cc, float inset, float flow, float sym) {
   float disc = uDisc;
   float lr = log(tr);
   float farK = 1.0 - clamp((lr - log(disc)) / (log(0.30) - log(disc)), 0.0, 1.0);   // 1 at the far end
-  float ang = atan(tv.x, -tv.y) / TAU;
+  float ang = atan(tv.x, 1e-7 - tv.y) / TAU;
   vec3 swirl = hue(abs(ang) * 2.0 + lr * 0.40 - uTime * 0.05);
   vec3 wall = mix(vec3(0.26, 0.02, 0.07), swirl * 0.60, 0.25 + 0.45 * farK);
   wall *= 0.40 + 0.60 * ss(0.0, 0.06, inset);
@@ -930,14 +932,14 @@ void throat(vec2 tv, float cc, float inset, float flow, float sym) {
     vec2 l = vec2(fract(ta) - 0.5, fract(fl) - 0.5) * LS * tr;
     float rb = 0.40 * LS * tr;
     vec3 bc = candy(ring, 0.0) * mix(0.55, 1.05, farK);
-    float cb = inlaid(tagBead(putOrn(max(length(l) - rb, rb * 0.6 - inset), rb, bc, 0.9), ring * 7.3 + floor(ta), rb), l, rb, mod(ring, 5.0) + 40.0);
+    float cb = inlaid(tagBead(putOrn(max(length(l) - rb, rb * 0.6 - inset), rb, bc, 0.9), ring * 7.3 + mod(floor(ta) + 0.5, NB), rb), l, rb, mod(ring, 5.0) + 40.0);
     if (cb * L_EMIS > 0.0) gEm += bc * cb * (L_EMIS * 0.55 * farK * ss(16.0, 5.0, onScreen(rb)));     // (the beads nearest the light take it up, while they are small)
     // …and seed pearls in the gaps
     float ring2 = floor(fl + 0.5);
     float tb = ang * NB + fract(ring2 * 0.31) * sym + 0.5 * mod(ring2, 2.0) + 0.5;
     l = vec2(fract(tb) - 0.5, fract(fl + 0.5) - 0.5) * LS * tr;
     rb = 0.17 * LS * tr;
-    tagBead(putOrn(max(length(l) - rb, rb - inset), rb, candy(7.0, 0.0) * mix(0.6, 1.2, farK), 1.0), ring2 * 5.1 + floor(tb) + 300.0, rb);
+    tagBead(putOrn(max(length(l) - rb, rb - inset), rb, candy(7.0, 0.0) * mix(0.6, 1.2, farK), 1.0), ring2 * 5.1 + mod(floor(tb) + 0.5, NB) + 300.0, rb);
   }
   // the light at the far end (the next world, once it is big enough to draw)
   float dg = ss(disc + gPx, disc - gPx, tr);
@@ -979,13 +981,15 @@ export const PETAL_RINGS = 16;
  * toward.
  *
  * Four rings make a wheel: a coil; great petals over smaller ones, two rings
- * deep, with a gem in each or an eye; a string of beads; two rows of scales.
- * Four wheels are the whole.
+ * deep and hollow as a hand held out, with a gem in each or an eye; a string
+ * of beads, large and small by turns; two rows of scales. Four wheels are the
+ * whole. Every gem burns with a band of the music, and lights the petal it
+ * lies in.
  *
  * A pixel asks what lies uppermost in its own ring, and lays that one thing.
  * So its paint call and its crafts are written out here, as small as they can
- * be: a second copy of the kit's would make every world's program a quarter
- * longer to build.
+ * be: a second copy of the kit's would make every world's program far longer
+ * to build.
  * @param desc the world's descriptor (its anchor and its reach are built into the program)
  */
 export function mandala(desc) {
@@ -1019,55 +1023,61 @@ float mandala(vec2 q, vec2 p) {
   }
   wave = min(wave, 1.0);
   kitReset();
-  gTurn = 2.5 * L_WAVE * wave;                               // (they turn the palette on their crest)
 
-  float ring = log(r) * K - uGround.y, at = atan(v.x, v.y) * K;
+  float ring = log(r) * K - uGround.y, at = atan(v.x, r > 1e-5 ? v.y : 1.0) * K;
   float wheel = floor(ring * 0.25), y = ring - 4.0 * wheel;
   wheel = mod(wheel, 4.0);
   float way = 2.0 * mod(wheel, 2.0) - 1.0, turn = way * uGround.z;               // (a wheel turns against its neighbours)
 
   // ── what lies uppermost ──
   vec3 form;                         // how far inside its outline we are, how far in its edge is round, how high it stands
-  vec3 dye;                          // its paint: which colour, 0 a bright one … 1 a deep one, how light
+  vec3 dye;                          // its paint: which colour, 0 clear … 1 deep, how light
   float craft = 0.0;                 // what is worked into it
   vec4 on = vec4(0.0, 0.0, 1.0, 0.0); // the place on it, its size, its own number
   vec3 rib = vec3(0.0, 0.0, 1.0);    // the ribs across it, as in gRib
-  float wire = 1.0, seed = 1.0;      // how far off a wire of gold is, and a seed
+  float wire = 1.0;                  // how far off a wire of gold is
+  vec3 bead = vec3(1.0, 0.0, 0.03);  // …and a pearl of it: the place from its centre, its radius
   float shade_ = 1.0;                // how far off it is whatever lies over it
-  float lit = 0.0;                   // how brightly a gem burns
+  float lit = 0.0, aura = 0.0;       // how brightly a gem burns, and how much of its light falls here
   if (y < 0.5) {
-    // the coil
-    float u = 4.0 * y - 1.0, i = (at - turn) * 3.0 + 0.9 * u, odd = mod(floor(i), 2.0);
-    form = vec3(0.25 * (1.0 - abs(u)), 0.25, 0.28);
+    // the coil (its strands bend over it, as on any rope)
+    float u = 4.0 * y - 1.0, i = (at - turn) * 3.0 + u * (0.6 + 0.4 * u * u), odd = mod(floor(i), 2.0);
+    form = vec3(0.25 * (1.0 - abs(u)), 0.25, 0.34);
     dye = vec3(wheel + 1.0 + 2.0 * odd, 1.0 - 0.25 * odd, 1.0 + 0.4 * odd);
-    craft = C_CORD; on = vec4(i, u, 0.25, 0.0); rib = vec3(i, 0.08, 0.333);
+    craft = C_CORD; on = vec4(i, u, 0.25, 0.0); rib = vec3(i, 0.10, 0.333);
   } else if (y < 3.0) {
     // the petals: d0 inside a great one, d1 inside the one set into it, d2 inside the one behind
-    float t = (at + turn) * 0.5, id = floor(t + 0.5), side = (t - id) * 2.0, x = abs(side);
+    float t = (at + turn) * 0.5, id = floor(t + 0.5), side = (t - id) * 2.0, x = abs(side), odd = mod(id, 2.0);
     float d0 = lotusPetal(x, y - 1.25, 0.525, 1.495), d1 = lotusPetal(x, y - 1.12, 0.56, 1.12), d2 = lotusPetal(1.0 - x, y - 1.05, 0.525, 1.495);
-    float lift = 0.22 * ss(0.6, 2.6, y), e = length(vec2(x, y - 1.20)), own;
+    float lift = 0.42 * ss(0.4, 2.7, y), e = length(vec2(x, y - 1.20)), own;
     if (d0 > 0.0) {
       shade_ = y - 0.5;
+      lift -= 0.32 * ss(0.10, 0.80, lotusPetal(sqrt(x * x + 0.008), y - 1.25, 0.525, 1.495));   // (it is hollow, and round at the midrib: no crease)
       float along = atan(y - 1.25, x + 0.525) * (1.385 / 0.15) + 16.0 - 0.4 * way * uTime;       // (its cords creep round it)
       if (d0 < 0.22) {
-        form = vec3(min(d0, 0.22 - d0), 0.11, 0.24 + lift); dye = vec3(2.0 * wheel + 6.0, 0.0, 1.0);
+        form = vec3(min(d0, 0.22 - d0), 0.11, 0.24 + lift); dye = vec3(wheel + 2.0, 0.0, 1.2);
         craft = C_CORD; on = vec4(along, d0 / 0.11 - 1.0, 0.11, 0.0); rib = vec3(along, 0.035, 0.15);
       } else if (d1 <= 0.0) {
         own = floor(d0 / 0.07);
-        form = vec3(d0 - 0.22, 0.11, 0.24 + lift); dye = vec3(2.0 * wheel + 3.0 * own, mod(own, 3.0) < 0.5 ? 0.3 : 1.0, 1.0);
+        form = vec3(d0 - 0.22, 0.11, 0.24 + lift); dye = vec3(wheel + own, mod(own, 3.0) < 0.5 ? 0.2 : 1.0, 1.0);
         craft = C_YARN; on = vec4(d0 / 0.07, 1.7 * along, 0.07, own);
-      } else if (e >= 0.38) {
-        form = vec3(d1, 0.30, 0.24 + lift); dye = vec3(wheel, 1.0, 1.0);
-        rib = vec3((y - 0.75 * x) / 0.16, 0.03, 0.16); wire = d1 - 0.05;
-        float sx = x < 0.15 ? x : x - 0.30;
-        seed = length(vec2(sx, (fract(rib.x) - 0.5) * 0.16 + 0.75 * sx)) - 0.036;
       } else {
-        // the gem in its heart: in every other wheel it is an eye's lid, and those close by turns, one after the other
-        // round the wheel
-        float open = way > 0.0 ? 0.40 * ss(0.012, 0.030, abs(fract(id / 12.0 + uTime * 0.07) - 0.5)) : 0.0;
-        form = vec3(0.38 - e, 0.38, 0.26 + lift); dye = vec3(2.0 * wheel + 5.0, 0.0, 1.0);
-        craft = C_GEM; on = vec4(side, y - 1.20, 0.38, 0.0); lit = spec(mod(id, 12.0) / float(NSPEC - 1));
-        if (x < open) { form.x = min(form.x, open - x); dye.x -= 1.0; craft = C_IRIS; }
+        dye = vec3(wheel + odd, 1.0, 1.0); lit = spec(mod(id, 12.0) / float(NSPEC - 1));
+        if (e >= 0.40) {
+          // its hollow: ribs either side of a row of pearls, and the gem lights them, one in three the brightest: that
+          // light runs outward along them
+          form = vec3(d1, 0.08, 0.32 + lift);
+          rib = vec3((y - 0.75 * x) / 0.16, 0.045, 0.16); wire = d1 - 0.05;
+          aura = sq(ss(1.10, 0.30, e)) * (0.55 + 0.75 * glint(cos(TAU * (abs(rib.x - 7.5) / 3.0 - 0.25 * uTime)), 2.0));
+          bead = vec3(x, (fract((e - 0.395) / 0.175) - 0.5) * 0.175, 0.030 + 0.045 * ss(1.0, 0.4, e));
+        } else {
+          // the gem in its heart: in every other wheel it is an eye's lid, and those close by turns, one after the other
+          // round the wheel
+          float open = way > 0.0 ? 0.40 * ss(0.012, 0.030, abs(fract(id / 12.0 + uTime * 0.07) - 0.5)) : 0.0;
+          form = vec3(0.40 - e, 0.08, 0.40 + lift); dye.y = 0.0;
+          craft = C_GEM; on = vec4(side, y - 1.20, 0.40, id);
+          if (x < open) { form.x = min(form.x, open - x); craft = C_IRIS; }
+        }
       }
     } else if (y < 2.5) {
       shade_ = min(y - 0.5, -d0);
@@ -1077,48 +1087,48 @@ float mandala(vec2 q, vec2 p) {
       if (d2 < 0.12) { form.x = min(form.x, d2); craft = C_GOLD; rib = vec3(12.0 * y, 0.012, 0.0833); }
       if (d2 < 0.0) { form = vec3(0.1, 0.1, 0.0); dye = vec3(wheel + 1.0, 1.0, 0.10); craft = 0.0; }
     } else {
-      // the string of beads
+      // the string of beads: a large one and a small by turns, and pearls of gold round the small
       shade_ = -d0;
-      float t2 = at - turn, i = floor(t2);
-      vec2 l = vec2(t2 - i - 0.5, y - 2.75);
-      float large = 0.23 - length(l), little = 0.085 - length(vec2(0.5 - abs(l.x), abs(l.y) - 0.10));
-      i = mod(i, 2.0);
-      form = vec3(0.1, 0.1, 0.0); dye = vec3(wheel + 1.0, 1.0, 0.10); rib = vec3(12.0 * t2, 0.03, 0.0833); wire = abs(l.y) - 0.235;
-      if (little > 0.0) { form = vec3(little, 0.085, 0.03); craft = C_GOLD; rib.y = 0.0; }
+      float t2 = (at - turn) * 2.0, i = mod(floor(t2), 2.0), rb = 0.235 - 0.075 * i;
+      vec2 l = vec2((fract(t2) - 0.5) * 0.5, y - 2.75);
+      float large = rb - length(l), little = 0.055 - length(vec2(abs(l.x) - 0.165, abs(l.y) - 0.185)) - 1.0 + i;
+      form = vec3(0.1, 0.1, 0.0); dye = vec3(wheel + 1.0, 1.0, 0.10); wire = abs(l.y) - 0.24;
+      if (little > 0.0) { form = vec3(little, 0.055, 0.08); craft = C_GOLD; }
       if (large > 0.0) {
-        form = vec3(large, 0.23, 0.05); dye = vec3(2.0 * wheel + 4.0 * i, 0.0, 1.0);
-        craft = C_INLAY; on = vec4(l, 0.23, 3.0 * i + wheel); rib.y = 0.0; wire = 1.0;
+        form = vec3(large, rb, 0.05); dye = vec3(wheel + floor(t2), 0.0, 1.1);
+        craft = C_INLAY; on = vec4(l, rb, 3.0 * i + wheel); wire = 1.0;
       }
     }
   } else {
     // the scales: a row, and where none of it is, the row behind
-    float up = y - 3.0, row = floor(up * 2.0), t = at + turn + 0.5 * row;
+    float up = y - 3.16, row = floor(up * 2.0), t = at + turn + 0.5 * row;
     vec2 l = vec2(fract(t) - 0.5, up - 0.5 * row);
-    shade_ = up;
-    if (dot(l, l) > 0.25) { shade_ = min(up, length(l) - 0.5); row += 1.0; l = vec2(fract(t + 0.5) - 0.5, up - 0.5 * row); }
+    if (dot(l, l) > 0.25) { row += 1.0; l = vec2(fract(t + 0.5) - 0.5, up - 0.5 * row); }
+    shade_ = min(min(y - 3.0, 1.5 * (4.0 - y)), length(vec2(0.5 - abs(l.x), l.y + 0.5)) - 0.5);   // (the band, the coil, the row before)
     float e = length(l), fan = length(l + vec2(0.0, 0.52)) / 11.0;
     if (e < 0.16) {
-      form = vec3(0.16 - e, 0.16, 0.10); dye = vec3(2.0 * wheel + 2.0 + row, 0.0, 1.0); craft = C_INLAY; on = vec4(l, 0.16, 5.0 + row);
+      form = vec3(0.16 - e, 0.16, 0.10); dye = vec3(wheel + row + 3.0, 0.0, 1.1); craft = C_INLAY; on = vec4(l, 0.16, 5.0 + row);
     } else {
       form = vec3(min(0.5 - e, abs(0.42 - e)), 0.08, 0.02 + 0.36 * e); dye = vec3(wheel + row + 1.0, 1.0, 1.0);
       rib = vec3(atan(l.x, l.y + 0.52) * 11.0 + 32.0, 0.03, fan); wire = e - 0.25;
-      seed = length(vec2((fract(rib.x) - 0.5) * fan, e - 0.345)) - 0.024;
-      if (e > 0.42) { craft = C_GOLD; rib *= vec3(3.0, 0.4, 0.333); wire = seed = 1.0; }
+      bead = vec3((fract(rib.x) - 0.5) * fan, e - 0.345, 0.028);
+      if (e > 0.42) { craft = C_GOLD; rib *= vec3(3.0, 0.4, 0.333); wire = bead.x = 1.0; }
     }
   }
 
   // ── it is laid ──
-  // Its paint is one of the palette's, or one of the four deep ones among them (weighed, not looked up: to read an
-  // array at a place of its own for every pixel is slow to build), each gliding into the next. In half dark a mixed
-  // colour is mud, so the grey is taken out of it; and gold is all the white there is.
-  vec4 near = 1.0 - smoothstep(0.28, 0.72, abs(mod(dye.x + 0.5 * uFlow - vec4(0.0, 1.0, 2.0, 3.0) + 2.0, 4.0) - 2.0));
+  // Its paint is one of the palette's four deep colours, each gliding into the next; a gem's is the bright one of the same
+  // number, which stands out against the deep one whatever the palette, and it counts twice, as colour does in glass that
+  // the light goes through both ways. (They are weighed, not looked up: to read an array at a place of its own for every
+  // pixel is slow to build.) In half dark a mixed colour is mud, so the more it is mixed the more of its grey is taken out.
+  vec4 near = 1.0 - smoothstep(0.28, 0.72, abs(mod(dye.x + 0.5 * uFlow + 1.25 * L_WAVE * wave + L_FLOW * y - vec4(0.0, 1.0, 2.0, 3.0) + 2.0, 4.0) - 2.0));
   vec3 deep = uPal[1] * near.x + uPal[2] * near.y + uPal[3] * near.z + uPal[4] * near.w;
-  vec3 bright = candy(dye.x, L_FLOW * 2.0 * y), col = mix(bright, deep, dye.y);
+  vec3 bright = uPal[7] * near.x + uPal[5] * near.y + uPal[6] * near.z + uPal[0] * near.w, col = craft == C_GEM ? bright * bright : deep;
   float light = dot(col, vec3(0.30, 0.55, 0.15)), gold = craft == C_GOLD ? 1.0 : 0.0;
-  float top = max(max(col.r, max(col.g, col.b)), 1e-3), low = 0.5 * min(col.r, min(col.g, col.b));
+  float top = max(max(col.r, max(col.g, col.b)), 1e-3), low = (1.25 - 0.75 * dot(near, near)) * min(col.r, min(col.g, col.b));
   col = (col - low) / (top - low);
   col *= mix(vec3(top), 0.40 + 0.60 * col, dye.y) * dye.z;
-  col = mix(col, GOLD, max(gold, ss(0.28, 0.42, low / top) * (1.0 - dye.y))) * mix(0.35, 1.0, ss(0.0, 0.30, shade_));
+  col = mix(col, GOLD, gold) * mix(0.35, 1.0, ss(0.0, 0.30, shade_));
   // …and it is put down as putLift() would, on ground that is clean.
   float k = min(form.x / form.y, 1.0), prof = sqrt(k * (2.0 - k));
   gDim = 0.56 + 0.44 * prof;
@@ -1130,8 +1140,9 @@ float mandala(vec2 q, vec2 p) {
   gRib = vec3(fract(rib.x), rib.y * s * ss(2.0, 5.0, rib.z / px), rib.z * s);
 
   // ── and worked ──
-  float in_ = within(seed, px) * ss(2.5, 4.5, 0.03 / px), up = 0.03 * ss(0.0, -0.03, seed);      // what is set in, and how far it stands up
-  float au = stroke(wire, 0.014, px), fine = 0.014;                                              // what of it is gold, and how fine a wire
+  float in_ = 0.0, up = 0.0;                                                                     // what is set in, and how far it stands up
+  float ball = length(bead.xy) / bead.z, held = ss(1.0, 2.5, bead.z / px), fine = 0.014;         // (a pearl too small to see is not there; how fine a wire is)
+  float au = max(stroke(wire, fine, px), within((ball - 1.0) * bead.z, px) * held);              // what of it is gold
   if (craft == C_CORD) {
     // lozenges and bands between two wires, by turns
     float hl = 0.5 * rib.z, x = abs(gRib.x - 0.5) * rib.z, odd = mod(floor(on.x), 2.0);
@@ -1139,12 +1150,12 @@ float mandala(vec2 q, vec2 p) {
     in_ = within(d, px) * seen; up = 0.10 * on.z * ss(0.0, -0.2 * hl, d);
     fine = 0.06 * hl; au = stroke(d, fine, px) * seen;
   } else if (craft == C_YARN) {
-    // twisted cords, and one in four a wire of gold
+    // twisted cords, one of them a wire of gold
     float x = 2.0 * (on.x - on.w) - 1.0, seen = ss(0.5, 0.2, px / on.z);
     float round_ = mix(0.7, roundOf(x, 0.5 * on.z * s), seen), ply = glint(cos(TAU * (on.y + 0.4 * x)), 2.0) * ss(0.12, 0.06, px / on.z);
     float dark = (0.42 + 0.58 * round_) * (1.0 - 0.22 * ply);
     gCol *= dark; gDim *= dark; gH += on.z * (0.4 * round_ - 0.10 * ply) * s;
-    au = step(0.75, hash11(on.w * 1.7 + 2.0 * wheel)) * 0.85 * seen;
+    au = on.w == 4.0 ? 0.85 * seen : 0.0;
   } else if (craft != 0.0 && craft != C_GOLD) {
     vec2 l = on.xy / on.z;
     float x = length(l), a = atan(l.x, l.y + 1e-7), e = px / on.z;
@@ -1154,28 +1165,48 @@ float mandala(vec2 q, vec2 p) {
       in_ = within(d, px) * seen; up = 0.12 * on.z * ss(0.0, -0.2 * on.z, d);
       fine = 0.04 * on.z; au = max(stroke(d, fine, px), within((x - 0.22) * on.z, px)) * seen;
     } else {
-      // a setting of gold pearls, and the gem in it, cut, and lit from inside by a band of the spectrum
+      // a setting of gold pearls on a dark ground…
       a = a / TAU * 8.0 + 8.0;
-      float d = length(vec2((fract(2.0 * a) - 0.5) * 0.353, x - 0.90)) / 0.10, pearl = sqrt(max(1.0 - d * d, 0.0));
-      au = within((0.79 - x) * on.z, px); fine = 0.0;
-      gDim *= mix(1.0, 0.25 + 0.75 * pearl, au); gH += 0.16 * on.z * pearl * au * s;
+      float d = length(vec2((fract(2.0 * a) - 0.5) * 0.342, x - 0.86)) / 0.13, pearl = sqrt(max(1.0 - d * d, 0.0));
+      float set = within(0.74 - x, e), even = ss(0.05, 0.12, e);                 // (too fine to be seen one by one, they are a band of gold)
+      au = set * mix(within((d - 1.0) * 0.13, e), 0.7, even); fine = 0.0;
+      gDim *= mix(1.0, mix(0.18 + 0.82 * pearl, 0.6, even), set); gCol *= mix(1.0, 0.15, set); gH += (0.13 * pearl - 0.08 * set) * on.z * s;
+      gTag.xy = vec2(fract(floor(2.0 * a) * 0.3125 + on.w / 2.4 + 0.01), set * ss(2.0, 4.0, 0.13 / e));   // (they twinkle, each in its turn)
       if (craft == C_GEM) {
-        // (eight facets round its table, and eight more that show through it from below, each catching the light by turns)
-        float table = x * cos((fract(a) - 0.5) * TAU / 8.0);
-        vec2 cut = vec2(1.28, 0.90) + vec2(0.34, 0.45) * sin(2.4 * vec2(mod(floor(a + 0.5), 8.0), floor(a)) + uTime * vec2(0.6, -0.4) + wheel);
-        gCol *= mix(1.0, mix(cut.x, cut.y, ss(0.42 - e, 0.42 + e, table)), 1.0 - au);
-        gEm = sq(1.0 - au) * gCol * gCol / sq(max(gDim, 0.2)) * (0.25 + 1.6 * lit) * ss(0.9, 0.0, x) * (1.0 - 0.35 * L_NEON);
+        // …and the gem in it: eight facets round its table, and a star that shows in it from below, each ray with a light
+        // side and a dark one. A facet turned from the light is not greyer but deeper in its colour. (Too small for
+        // facets, it is one drop of that colour.)
+        x /= 0.74; e /= 0.74;
+        float mid = fract(a) - 0.5, f = x * cos(mid * TAU / 8.0), star = mix(0.20, 0.62, sq(2.0 * mid)), crown = ss(-e, e, f - 0.56);
+        float ray = 1.30 + 0.40 * clamp(mid * x / e, -1.0, 1.0);
+        float cut = mix(mix(0.62, ray, ss(e, -e, x - star)), 0.92 + 0.34 * sin(2.4 * floor(a) + 0.6 * uTime + wheel), crown);
+        cut = mix(0.95, cut, ss(0.20, 0.08, e));
+        gH += 0.55 * on.z * s * min(1.0, (1.10 - f) / 0.54) * (1.0 - set);
+        gCol *= mix(cut * mix(vec3(1.0), col, clamp(1.8 * (1.0 - cut), 0.0, 1.0)), vec3(1.0), set);
+        gEdge = max(gEdge, 0.8 * (1.0 - set) * max(stroke(f - 0.56, 0.03, e), stroke(x - star, 0.02, e) * (1.0 - crown)));
+        gEm = gCol * ((1.0 - set) * (0.20 + 1.1 * lit) * cut);
+      } else {
+        // …or an eye, as round as one
+        float globe = sqrt(max(1.0 - sq(x / 0.74), 0.0));
+        gDim *= mix(0.35 + 0.65 * globe, 1.0, set); gH += 0.55 * on.z * s * globe;
       }
     }
   }
-  if (gRib.y > 0.0) carve();
-  // (what is set in is light in a dark thing, and deep in a light one)
-  setIn(mix(mix(bright, vec3(1.0, 0.94, 0.82), 0.8), deep * 0.7, ss(0.30, 0.45, light)), in_, up * s * in_);
+  if (held > 0.0 && ball < 1.0) {
+    float dome = sqrt(1.0 - ball * ball);
+    gDim = mix(gDim, 0.4 + 0.6 * dome, held); gH += (0.3 + 0.7 * dome) * bead.z * held * s;
+  } else if (gRib.y > 0.0) carve();
+  // (what is set in is enamel: in a dark thing the bright colour of its number, in a light one the deep colour across the
+  // palette from its own; and it glimmers, for in half dark a warm colour without a light of its own is brown)
+  vec3 enamel = mix(1.25 * bright * bright, uPal[3] * near.x + uPal[4] * near.y + uPal[1] * near.z + uPal[2] * near.w, ss(0.44, 0.54, light));
+  setIn(enamel, in_, up * s * in_);
+  gEm += enamel * (0.6 * in_ * gDim);
   gild(au, 0.03 * s * ss(1.2, 4.0, fine / px));
+  gEm += (gCol + 0.18 * bright * gDim) * (aura * (0.15 + 0.9 * lit) * (1.0 - au));
   if (craft == C_IRIS) {
     // (upright, wherever on the ring it is, and looking about)
     vec2 o = v / r, l = mat2(o.y, o.x, -o.x, o.y) * on.xy - 0.045 * vec2(sin(uTime * 0.53 + wheel), cos(uTime * 0.41 + 2.0 * wheel));
-    iris(l / 0.25, 0.25 * s, 0.13 * wheel + 0.4, 0.4 + 0.5 * wave);
+    iris(l / 0.22, 0.22 * s, 0.13 * wheel + 0.4, 0.4 + 0.5 * wave);
   }
 
   // Rings too fine to draw fade into bands of their colours, and lie flat: all that is seen of the next world's
@@ -1184,9 +1215,11 @@ float mandala(vec2 q, vec2 p) {
   gCol = mix(mix(uPal[2], uPal[5], mod(floor(y), 2.0)) * 0.45, gCol, drawn);
   gH = mix(BACK, gH, drawn); gEdge *= drawn; gMetal *= drawn; gEm *= drawn;
   gEm += gCol * (0.9 * wave * wave);
-  // It lies in half dark, darkest in the pool the figure stands in, and the rings of a kick are light running over it.
+  // It lies in half dark, darkest in the pool the figure stands in; one side of it is the lighter, and which that is goes
+  // slowly round. Gold catches what light there is. The rings of a kick are light running over it.
   float off = r * ${f(1 / (desc.reach || 1))};                     // (in radii of the figure)
-  return min((0.40 + 0.57 * wave) * mix(0.18, 1.0, ss(0.55, 2.0, off)) * shut * (1.0 + 0.35 * L_NEON), 1.0);
+  float sweep = 1.0 + 0.30 * dot(v / r, vec2(cos(X_RIM), sin(X_RIM)));
+  return min((0.34 * sweep + 0.56 * wave) * (1.0 + 0.5 * gMetal) * mix(0.24, 1.0, ss(0.65, 1.90, off)) * shut * (1.0 + 0.20 * L_NEON), 1.0);
 }
 `;
 }

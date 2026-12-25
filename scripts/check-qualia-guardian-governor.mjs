@@ -106,7 +106,11 @@ function venue(v) {
   quiet({ hz: 60, full: 6, seconds: 900 }, 'a GPU with time to spare keeps full detail');
   quiet({ hz: 144, full: 11.1, free: true, seconds: 300 }, 'ninety frames a second on a 144 Hz display are enough');
   quiet({ hz: 50, full: 8, seconds: 300 }, 'a 50 Hz output is not a slow GPU');
-  for (const hz of [30, 25, 24]) quiet({ hz, full: 8, seconds: 600 }, `a ${hz} Hz output is not a slow GPU: the opening shows the display's pace`);
+  // (an opening slower than forty frames a second may be a slow output or a page still loading: one look at the bottom tells)
+  for (const hz of [30, 25, 24]) {
+    const r = venue({ hz, full: 8, seconds: 4 * HOUR });
+    assert.ok(r.changes.length === 2 && r.scale === 1 && r.under(1) < 5, `a ${hz} Hz output is not a slow GPU: one short look down in four hours (${told(r)})`);
+  }
 
   // the display's pace not known (the opening was not seen): one look at the bottom and back, once
   const unseen = venue({ hz: 30, full: 8, seconds: 4 * HOUR, hidden: (t) => t < 4 });
@@ -136,7 +140,14 @@ function venue(v) {
   assert.ok(thick.scale === 0.72 && thick.changes.length === 1, `dives with hardly a second between them: a look carries across them, and a weak GPU is still found (${told(thick)})`);
   const small = venue({ hz: 60, px: 618 * 1372, full: 200, seconds: 600 });
   assert.ok(small.scale === 0.42 && small.changes[0].t < small.first + 15 && small.frameMs < 17.5, `a phone's GPU, on a small canvas of fine pixels: far down, as soon, and it holds the pace there (${told(small)})`);
+  // a page still busy loading while the opening plays: its frames come slowly, and are not the display's pace
+  for (const load of [17, 30]) for (const secs of [2, 4, 7, 12]) for (const full of [6, 25, 36, 80]) {
+    const v = { hz: 60, full, seconds: 300 }, calm = venue(v), r = venue({ ...v, stall: (t) => (t < secs ? load : 0) });
+    assert.ok(r.frameMs < calm.frameMs * 1.05 && r.scale === calm.scale, `a start on a page that is busy for ${secs} s ends where a quiet one does (world ${full} ms, ${load} ms more a frame: ${r.frameMs.toFixed(1)} ms at ${r.scale}, not ${calm.frameMs.toFixed(1)} at ${calm.scale}; ${told(r)})`);
+    if (full === 6) assert.ok(r.under(0.85) < 5 && r.under(1) < 40, `and a GPU with time to spare hardly notices (${told(r)})`);
+  }
   const g30 = venue({ hz: 30, full: 47, seconds: 600 });
+  assert.ok(g30.under(0.72) < 9, `it is there at once, not level by level, and looks at the bottom once more (${told(g30)})`);
   assert.ok(g30.scale === 0.72 && g30.frameMs < 34, `a weak GPU on a 30 Hz output gives up detail and holds the 30 (${g30.frameMs.toFixed(1)} ms at ${g30.scale})`);
 
   // a phone: a small canvas, and a screen that shows half as much again each way. (full: ms for 1080p's pixels; this
@@ -190,7 +201,8 @@ function venue(v) {
   assert.ok(Math.abs(slower.yard - 33.3) < 2 && slower.scale === 1, `a display that slows down: within the minute the yardstick is its pace (${slower.yard.toFixed(1)} ms; ${told(slower)})`);
   const slowerOn = venue({ hz: (t) => (t < 120 ? 60 : 30), full: 6, seconds: 900 });
   assert.ok(slowerOn.scale === 1 && slowerOn.changes.length <= 5 && slowerOn.changes.every((c) => c.t < 300), `one look, checked once, and no more (${told(slowerOn)})`);
-  const faster = quiet({ hz: (t) => (t < 120 ? 30 : 60), full: 6, seconds: 180 }, 'a display that speeds up changes nothing');
+  const faster = venue({ hz: (t) => (t < 120 ? 30 : 60), full: 6, seconds: 180 });
+  assert.ok(faster.scale === 1 && faster.changes.every((c) => c.t < 20), `a display that speeds up changes nothing (${told(faster)})`);
   assert.ok(faster.mem.disp < 18, `and the yardstick follows it (${faster.mem.disp.toFixed(1)} ms)`);
   const ratchet = venue({ hz: (t) => (t < 10 ? 60 : 50), full: (t) => (t > 600 && t < 640 ? 45 : 8), seconds: 1500 });
   assert.ok(ratchet.at(599) === 1 && ratchet.at(640) < 1 && ratchet.at(820) === 1 && ratchet.scale === 1, `after a moment on a faster display, detail given up for a heavy passage still comes back (${told(ratchet)})`);
@@ -266,10 +278,18 @@ function venue(v) {
     assert.ok(r.scale === 1 && worst < most, `five seconds of doubled frames every ${every / 60} minutes: full detail again within minutes, each time (${worst.toFixed(0)} s below it at the worst; ${told(r)})`);
   }
 
-  // made again while the page is busy: the opening reads the display slower than it is. What was proved is
-  // void, but no detail is handed back on that reading
+  // busy twice, the second time before it is back up from the first: a look that is due just as the page is free again
+  // compares good frames with good ones, and must not take the display's own pace for the best it can do
+  for (const from of [20, 40, 45, 60, 85]) for (const len of [58, 82, 106]) {
+    const r = venue({ hz: 60, full: 9, seconds: from + len + 900, seed: 3, timing: (i, ms, t) => ((t >= 10 && t < 16) || (t >= from && t < from + len) ? ms * 2 : ms) });
+    assert.ok(r.scale === 1, `doubled frames from 10 to 16 s, and for ${len} s from ${from} s: full detail again a quarter of an hour on (${told(r)})`);
+  }
+
+  // made again while the page is busy: the opening's frames come slower than the display shows them, and what was known
+  // of it stands. The load is like any that passes: a step down at the most, undone within the minute
   const busyAgain = venue({ hz: 60, full: 25, seconds: HOUR, again: [300], stall: (t) => (t >= 302 && t < 310 ? F : 0) });
-  assert.ok(busyAgain.at(330) === 0.72 && busyAgain.scale === 0.72 && busyAgain.frameMs < 17.5, `made again under load, a weak GPU keeps the level that holds (${told(busyAgain)})`);
+  assert.ok(busyAgain.at(375) === 0.72 && busyAgain.under(0.5, 300) === 0 && busyAgain.scale === 0.72 && busyAgain.frameMs < 17.5, `made again under load, a weak GPU has the level that holds a minute on (${told(busyAgain)})`);
+  assert.ok(busyAgain.mem.disp < 17.5, `and the display's pace is what it was (${busyAgain.mem.disp.toFixed(1)} ms)`);
 
   // a look down that found nothing does not make it deaf for an hour: a GPU that runs short later is heard
   for (const [why, v] of [['a busy page', { hz: 60, stall: (t) => (t >= 60 && t < 300 ? 25 : 0) }], ['a slower display', { hz: (t) => (t >= 60 && t < 300 ? 30 : 60) }]]) {

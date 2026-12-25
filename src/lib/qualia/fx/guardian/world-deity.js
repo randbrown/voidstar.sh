@@ -100,17 +100,28 @@ export const SKIN = /* glsl */`
 float woken(vec2 c, float h, float r);                                 // c: a bead's centre on the face; h: its chance (0 … 1); r: how large its eye grows → 0 a bead … 1 an eye wide awake
 float wokenHue(float h);
 
-// One bead of the skin, awake as far as the wave has woken it. l: the place from its centre, upright on the face; r: its radius,
-// as far as it has swollen; own: its number; col: its paint; look: how far it may look aside and up.
+// A bead just laid (cv: its coverage), awake as far as the wave has woken it. l: the place from its centre, upright on the face;
+// r: its radius, as far as it has swollen; own: its number; look: how far it may look aside and up. The eye in it is only noted
+// here, as a craft is, and opens at the end, if nothing has been laid over it (see openEye()); until then its metal counts how
+// much of it the edges of what lies beside it leave to be seen.
+const float C_EYE = 9.0;
+vec2 gLook;
+void lidded(float cv, vec2 l, float r, float wake, float own, vec2 look) {
+  wake *= ss(0.30, 0.13, gPx / r);                                     // (one too small to hold an eye stays a bead)
+  gEm *= 1.0 - cv * ss(0.0, 0.3, wake);                                // (if it was a lamp, it goes out)
+  if (cv >= 0.5) { gCraft = C_EYE; gWork = vec4(l / r, r, wake); gCell = own; gLook = look; gMetal = 1.0; }
+}
+// …and one laid with it. col: its paint.
 void waking(vec2 l, float r, float wake, float own, vec3 col, vec2 look) {
-  float cv = tagBead(putOrn(length(l) - r, r, col, 0.85), own, r);
-  if (cv > 0.0) {
-    vec2 k = l / r;                                                    // from here on in its own radii
-    float px = gPx / r;
-    wake *= ss(0.30, 0.13, px);                                        // (one too small to hold an eye stays a bead)
+  lidded(tagBead(putOrn(length(l) - r, r, col, 0.85), own, r), l, r, wake, own, look);
+}
+void openEye() {
+  if (gCraft == C_EYE) {
+    vec2 k = gWork.xy, look = gLook;                                   // (the place in it, in its own radii)
+    float r = gWork.z, wake = gWork.w, own = gCell, cv = gMetal, px = gPx / r;
     float shrink = 1.0 - ss(0.10, 0.55, wake);
-    if (length(k) < shrink) inlaid(cv, l, r * shrink, own);
-    gEm *= 1.0 - cv * ss(0.0, 0.3, wake);                              // (if it was a lamp, it goes out)
+    gCraft = 0.0; gMetal = 0.0;
+    if (length(k) < shrink) inlaid(1.0, k * r, r * shrink, own);
     if (wake > 0.3) {
       float h1 = hash11(own * 3.7 + 1.0), h2 = hash11(own * 5.3 + 2.0);
       // it blinks, each when it likes
@@ -119,7 +130,7 @@ void waking(vec2 l, float r, float wake, float own, vec3 col, vec2 look) {
       // d: how far outside the opening between the lids (an almond, nearly as wide as the bead)
       float d = (abs(k.y) - op * (1.0 - sq(k.x / 0.88))) / sqrt(1.0 + sq(2.0 * op * k.x / 0.774));
       float side = within(abs(k.x) - 0.88, px) * cv, in_ = within(d, px) * side * ss(0.0, 0.08, op);
-      if (d > 0.0 && length(k) >= shrink) skinned(cv, d * r, 0.15 * r, own);   // (creases in the lids)
+      if (d > 0.0 && length(k) >= shrink) skinned(1.0, d * r, 0.15 * r, own);   // (creases in the lids)
       lay(mix(vec3(1.0, 0.97, 0.92), vec3(0.98, 0.70, 0.66), ss(0.45, 0.95, length(k)) * 0.7), gDim * (0.50 + 0.50 * ss(0.0, 0.30, -d)), in_);
       gGl = mix(gGl, 1.0, in_);
       gH -= 0.10 * r * ss(0.0, 0.10, -d) * in_;                        // the ball lies under its lids
@@ -140,7 +151,7 @@ void waking(vec2 l, float r, float wake, float own, vec3 col, vec2 look) {
 float ringBead(vec2 v, float R, float n, float flow, out vec2 c) {
   float id = 2.0 * floor((atan(v.x, v.y) / TAU * n + flow) * 0.5 + 0.25), a = (id + 0.5 - flow) / n * TAU;
   c = R * vec2(sin(a), cos(a));
-  return id;
+  return mod(id + 0.5, n) - 0.5;
 }
 
 // Two arms wound round an eye like those of a whirl: -1 between two of them … 1 on one. v: the point from the eye's
@@ -161,8 +172,12 @@ vec2 waves(vec2 p, vec2 throatAt, float big) {
 export const SUN = /* glsl */`
 // Coloured glass wants a colour: where the palette has only a pale one to give (c), another stands in for it.
 vec3 vivid(vec3 c, vec3 other) { return mix(other, c, ss(0.35, 0.60, max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)))); }
-// The palette's colour i for a body that lies in the shade: a pale one would turn grey there, so another steps in for it.
-vec3 rich(float i, float ph) { return vivid(candy(i, ph), candy(i + 3.0, ph)); }
+// The palette's colour i (see candy()) for a body that lies in the shade: the pearl, its eighth, would turn grey there, and the
+// deep one, its third, stands in for it.
+vec3 rich(float i, float ph) {
+  float pearl = 1.0 - ss(0.28, 0.72, abs(mod(floor(i) + uG[0] + uFlow + ph + gTurn - 3.0, 8.0) - 4.0));   // (how much of colour i is pearl)
+  return candy(i, ph) + (uPal[2] - uPal[7]) * pearl;
+}
 // The ripple every kick sends out through the glass: how bright it is, r out from the middle.
 float glassWave(float r) {
   vec4 d = r - 0.45 - 1.4 * uKick;
@@ -171,12 +186,12 @@ float glassWave(float r) {
 // The sun: rays of coloured glass with a lamp behind them, long blades and, before the gaps between them, shorter flames that
 // waver. They shoot out from behind the head as it comes up, and chevrons run out along them. (Large shapes, and dark ones:
 // what stands before them is all small and bright.) v: the point from its middle, mirrored; up: how far it has risen (0 … 1);
-// col: the sky it stands in.
-vec3 sunburst(vec3 col, vec2 v, float up) {
+// wave: the kicks' ripple there; col: the sky it stands in.
+vec3 sunburst(vec3 col, vec2 v, float up, float wave) {
   const float N = 12.0;                                                // of either kind, all the way round
   float r = length(v), at = atan(v.x + 1e-7, v.y) / TAU * N + uTime * 0.035, cell = TAU * r / N, px = 1.5 * gPx;
-  float lamp = 0.62 * exp(-0.35 * r) * (1.0 + 1.5 * dot(col, vec3(0.33))), wave = glassWave(r);   // (in a bright sky it burns brighter)
-  up = ss(0.0, 0.85, up);
+  float lamp = 0.92 * exp(-0.42 * r) * (0.60 + 0.40 * up) * (1.0 + 1.5 * dot(col, vec3(0.33)));   // (in a bright sky it burns brighter)
+  up = ss(0.0, 0.50, up);                                              // (half risen it has all its reach, and grows brighter from there)
   col += GLOW * exp(-r * r * 3.0) * up * 0.55;
   for (int k = 0; k < 2; k++) {
     float fk = float(k), i = floor(at + 0.5 * (1.0 - fk)), R = mix(0.30, k == 0 ? 1.80 : 1.30, up);
@@ -185,6 +200,7 @@ vec3 sunburst(vec3 col, vec2 v, float up) {
     if (w <= 0.0 || on <= 0.0) continue;
     vec3 pane = vivid(candy(i * 3.0 + 4.0 * fk), GOLD);
     pane *= pane;
+    pane *= 1.0 + 1.3 * min(pane.r, pane.g);                           // (yellow glass lets more light through: dim, it would be brown)
     // two facets that meet in a ridge, chevrons across both, a stud in every one, and the glass darker towards its rim
     float run = r * 4.0 - uTime * 0.30, y = s / w, c = abs(fract(run - 0.35 * abs(y)) - 0.5);
     float fine = ss(0.50, 0.15, 4.0 * px), band = within(c - 0.17, 4.0 * px) * fine;
@@ -192,6 +208,7 @@ vec3 sunburst(vec3 col, vec2 v, float up) {
     float stud = length(vec2(s, (fract(run - 0.5) - 0.5) / 4.0)) - min(0.016, 0.30 * w);
     light = mix(light, GOLD * (0.25 + 0.55 * ss(0.0, -0.016, stud)), within(stud, px) * fine);
     light *= 1.0 - 0.55 * ss(-0.030, 0.0, abs(s) - w);
+    gVeil = max(gVeil, on);                                            // (it stands before the mandala)
     col = mix(col, light * (0.80 + 1.4 * wave) + col * 0.20, on);
   }
   return col;
@@ -469,8 +486,6 @@ vec3 background(vec2 q, float fx, vec3 skyTop, vec3 skyLow, vec2 sun) {
     float tw = 0.5 + 0.5 * sin(uTime * (1.0 + 4.0 * h) + h * 40.0);
     col += vec3(1.0, 0.92, 0.80) * ss(0.07, 0.0, d) * step(0.72, h) * tw * dark;
   }
-  // the sun, behind the third eye
-  if (E_RAD > 0.003) col = sunburst(col, vec2(abs(fx), q.y) - sun, E_RAD);
   // far hills
   float m = HZ + 0.035 + 0.075 * noise2(vec2(q.x * 1.9 + G_SEED * 7.0, 1.0)) + 0.025 * noise2(vec2(q.x * 6.3, 3.0));
   col = mix(col, mix(skyLow, skyTop * 0.8 + vec3(0.10, 0.06, 0.16) * (1.0 - 0.85 * uVoid), 0.62), ss(gPx, -gPx, q.y - m));
@@ -500,7 +515,18 @@ vec3 background(vec2 q, float fx, vec3 skyTop, vec3 skyLow, vec2 sun) {
       col = mix(col, candy(floor(ma * 16.0) + 4.0) * 1.6, web * fade * E_MANDALA * 0.8);
     }
   }
+  // the sun, behind the third eye: the hills stand before it, and in the void, where there are none, it is seen whole
+  float seen = max(ss(-gPx, gPx, q.y - m), uVoid);
+  if (E_RAD > 0.003 && seen > 0.0) {
+    vec2 v = vec2(abs(fx), q.y) - sun;
+    col = mix(col, sunburst(col, v, E_RAD, glassWave(length(v))), seen);
+  }
   return col;
+}
+// (it is worked out last, and only where the figure leaves it to be seen)
+vec3 behind(vec2 q, float fx, vec3 skyTop, vec3 skyLow, vec2 sun) {
+  if (gA >= 1.0) return vec3(0.0);
+  return background(q, fx, skyTop, skyLow, sun);
 }
 
 // Where the big features sit: shared by the features themselves and by the
@@ -508,7 +534,6 @@ vec3 background(vec2 q, float fx, vec3 skyTop, vec3 skyLow, vec2 sun) {
 vec2  gDc, gMc, gMr, gEc, gW1, gW2;
 float gDr, gRm, gR1, gR2, gNw;
 
-const vec2 HEAD_AT = vec2(0.0, -0.08);
 const vec2 NOSE_A = vec2(0.0, 0.16), NOSE_B = vec2(0.0, -0.205);          // its root, between the brows, and its tip
 float sdNose(vec2 c, out float t) { return sdFang(c, NOSE_A, NOSE_B, 0.036, 0.086 * gNw, t); }
 // The head: an egg whose lower half a face can draw to a point or square off.
@@ -581,9 +606,6 @@ vec3 world(vec2 q) {
   vec2 Dc = gDc, Mc = gMc, Mr = gMr;
   float Dr = gDr;
   if (E_LIVE > 0.0) { fa = waves(fa, E_THROAT, 0.012 * E_LIVE * (1.0 + E_BURST)); f = vec2(f.x < 0.0 ? -fa.x : fa.x, fa.y); }
-
-  // (none is needed where the head is sure to stand before it)
-  vec3 bg = length((fa - HEAD_AT) / vec2(0.62 * G_HEADW, 0.74)) < 0.80 ? vec3(0.0) : background(q, f.x, skyTop, skyLow, Dc);
 
   kitReset();
   ripple(length(fa - Dc));                                                // a kick lands on the third eye, and its ring crosses the face from there
@@ -737,7 +759,7 @@ vec3 world(vec2 q) {
   }
 
   // ── head: a dome, skinned in creeping rows of beads ──
-  vec2 Hc = HEAD_AT;
+  vec2 Hc = vec2(0.0, -0.08);
   vec2 Hr = vec2(0.62 * G_HEADW, 0.74);
   if (length((fa - Hc) / Hr) < 1.6) {
     float hk;
@@ -1033,10 +1055,10 @@ vec3 world(vec2 q) {
     float ba = atan(bv.x, bv.y);
     // (its tail lifts off the arc and runs out to a point; toward the nose it thins, and meets the other; the dome lies over it)
     float span = 0.47, lift = br - Rb - 0.055 * G_EYE * ss(0.12, span, ba);
-    float bw = 0.044 * G_EYE * (1.0 - 0.6 * ss(0.1, span, -ba)) * sqrt(clamp(1.0 - ba / span, 0.0, 1.0)) * (1.0 + 0.3 * ss(0.0, 0.2, ba));
+    float bw = 0.044 * G_EYE * (1.0 - 0.6 * ss(0.1, span, -ba)) * sqrt(clamp(1.0 - ba / span, 1e-6, 1.0)) * (1.0 + 0.3 * ss(0.0, 0.2, ba));
     float bs = ba * 9.0 + tm * 0.3;
     float flow = -L_FLOW * 4.0 * ba;                                       // (flow: colour runs out along the brow)
-    float cv = putLift(max(max(abs(lift) - bw, (-ba - span) * br), Dr - dr), bw, min(0.46 - 0.30 * (fa.x - gEc.x), 0.49), mix(candy(6.0, flow), candy(0.0, flow), 0.5 + 0.5 * sin(bs * 2.0)), 0.75);
+    float cv = putLift(max(max(abs(lift) - bw, (abs(ba) - span) * br), Dr - dr), bw, min(0.46 - 0.30 * (fa.x - gEc.x), 0.49), mix(candy(6.0, flow), candy(0.0, flow), 0.5 + 0.5 * sin(bs * 2.0)), 0.75);
     if (cv > 0.0) {
       ribs(cv, fract(bs), bw * 0.30);
       corded(cv, bs + 640.0, lift / bw, bw, Rb / 9.0 / bw, 12.0);
@@ -1106,6 +1128,8 @@ vec3 world(vec2 q) {
     }
   }
 
+  openEye();
+  vec3 bg = behind(q, f.x, skyTop, skyLow, Dc);
   // (what the mirror line shows is a little darker, and cooler, than what stands above it)
   if (refl > 0.5) { vec3 wet = vec3(0.80, 0.78, 0.92); gCol *= wet; gEm = gEm * wet + 0.03 * (1.0 - uVoid); gEo *= wet; bg *= wet; }
   return shade(bg);
