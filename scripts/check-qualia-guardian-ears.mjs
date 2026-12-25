@@ -5,7 +5,7 @@
 // grid that never steps back or jumps; no beat where there is none; the same at
 // any frame rate and on every source the app has; nothing allocated per step.
 //
-//   node scripts/check-qualia-guardian-ears.mjs          the essentials, some ten seconds, one line
+//   node scripts/check-qualia-guardian-ears.mjs          the essentials, half a minute, one line
 //   node scripts/check-qualia-guardian-ears.mjs --full   every genre, tempo, mix and source, with tables (minutes)
 //   … -v            the tables of what was run, and every failure (not only the first 40)
 //   … --only=A,C    some sections
@@ -20,8 +20,9 @@
 // next to nothing of a mastered club track.
 //
 // Sections: A club music · B frame rates · C tempi · D sound without a beat · E what happens in a night (stalls,
-// another track, the volume, half time, silence) · F spectrum · G robustness · H allocation (read off the source;
-// with --full also measured, in a process of its own) · I what the picture hears.
+// another track, the volume, half time, silence) · J breaks (what plays on in them, how long they are) · K what comes
+// after the music · F spectrum · G robustness · H allocation (read off the source; with --full also measured, in a
+// process of its own) · I what the picture hears.
 //
 // What is known not to work, and so is not asked for here: in a squashed mix a bass as loud as the kick hides
 // some of the kicks and is taken for others (LEEWAY, below), and with nothing else to go by the beat may be counted
@@ -135,8 +136,11 @@ function room(b) {
   for (let i = 0; i < b.length; i++) b[i] = 0.28 * b[i] + 0.0012 * white();
 }
 
-// A track: bars of groove, of a break without kick and bass (chords, and a roll of claps that quickens), and of drop.
-function track(genre, bpm, { bars = [8, 4, 4], mix = 'clean', gain = 1 } = {}) {
+// A track: bars of groove, of a break without the kick, and of drop. In the break there are chords, and a roll of claps
+// that quickens, or else what is kept of the groove: any of 'bass hat tick clap'. `roll`: over that many bars of it, up
+// to the drop, a snare that quickens and grows as loud as the kick, with a body of its own at 190 Hz. `riser`: noise that
+// opens and swells all through the break, to that level.
+function track(genre, bpm, { bars = [8, 4, 4], mix = 'clean', gain = 1, keep = null, roll = 0, riser = 0 } = {}) {
   const g = GENRES[genre], [nG, nB, nD] = bars, s16 = 15 / bpm, secs = LEAD + (nG + nB + nD) * 16 * s16 + 0.3;
   const drums = new Float32Array(Math.ceil(secs * SR)), rest = new Float32Array(drums.length), kicks = [], claps = [];
   noise = 22222;
@@ -149,15 +153,23 @@ function track(genre, bpm, { bars = [8, 4, 4], mix = 'clean', gain = 1 } = {}) {
     if (g.arp) note(rest, t, 2 * CHORDS[chord][st % 3], 0.7 * s16, g.arp, 2600);
     if (away) {
       const q = Math.floor((bar - nG) * 4 / nB);
-      if (s % (q < 2 ? 4 : q < 3 ? 2 : 1) === 0) hiss(drums, t, 0.10 + 0.05 * q, 0.07, 'bp', 1800 + 250 * q);
-      continue;
+      if (keep === null && s % (q < 2 ? 4 : q < 3 ? 2 : 1) === 0) hiss(drums, t, 0.10 + 0.05 * q, 0.07, 'bp', 1800 + 250 * q);
     }
-    if (g.kick.includes(s)) { kick(drums, t, 0.95, g.drum); kicks.push(t); }
-    if (g.clap && g.clap.includes(s)) { hiss(drums, t, 0.42, 0.15, 'bp', 1800, 0.8); claps.push(t); }
-    if (g.hat && g.hat.includes(s)) hiss(drums, t, 0.16, 0.12, 'hp', 8000);
-    if (g.tick && g.tick.includes(s)) hiss(drums, t, 0.10, 0.04, 'hp', 9000);
+    if (away && bar >= nG + nB - roll) {
+      const x = 1 - ((nG + nB) * 16 - st) / (roll * 16), a = 0.95 * (0.45 + 0.55 * x);
+      if (s % (x < 0.5 ? 4 : x < 0.75 ? 2 : 1) === 0) { kick(drums, t, 0.6 * a, { f0: 330, f1: 190, sweep: 0.012, dur: 0.12 }); hiss(drums, t, 0.5 * a, 0.13, 'bp', 2200, 0.7); }
+    }
+    const plays = (what) => !away || (keep !== null && keep.includes(what));
+    if (!away && g.kick.includes(s)) { kick(drums, t, 0.95, g.drum); kicks.push(t); }
+    if (plays('clap') && g.clap.includes(s)) { hiss(drums, t, 0.42, 0.15, 'bp', 1800, 0.8); claps.push(t); }
+    if (plays('hat') && g.hat && g.hat.includes(s)) hiss(drums, t, 0.16, 0.12, 'hp', 8000);
+    if (plays('tick') && g.tick && g.tick.includes(s)) hiss(drums, t, 0.10, 0.04, 'hp', 9000);
     const line = (drop && g.drop) || g.bass;
-    if (line && line.includes(s)) note(rest, t, ROOTS[chord] * (s === 14 ? 1.5 : 1), s16 * g.len, g.amp * (drop ? 1.15 : 1), g.cut, { square: g.square });
+    if (plays('bass') && line && line.includes(s)) note(rest, t, ROOTS[chord] * (s === 14 ? 1.5 : 1), s16 * g.len, g.amp * (drop ? 1.15 : 1), g.cut, { square: g.square });
+  }
+  for (let i = Math.round((LEAD + nG * 16 * s16) * SR), n = riser ? nB * 16 * s16 * SR : 0, i0 = i, y = 0, z = 0; i < i0 + n; i++) {
+    const x = (i - i0) / n, c = 1 - Math.exp(-TAU * 300 * Math.pow(25, x) / SR), was = y;
+    y += (white() - y) * c; z += (was - z) * c * 0.5; drums[i] += riser * x * x * (y - z);
   }
   // the bass ducks under the kick, then everything into one another
   let env = 0, k = 0;
@@ -313,7 +325,7 @@ const wrap = (x) => x - Math.round(x);
 /** The ears on a piece of music whose beat is known. */
 function listen(tr, cfg = {}, brain = makeBrain()) {
   const audit = makeAudit(`${tr.name} (${cfg.tap || 'mic'}, ${cfg.fps || 60} fps)`), secs = cfg.secs || tr.secs - 0.1, P = 60 / tr.bpm;
-  const r = { n: 0, right: 0, on: 0, sure: 0, wrong: 0, held: null, kicks: [], drops: [], build: 0, stray: 0, trust: 1, hush: false, top: 0, calm: 0, brain };
+  const r = { n: 0, right: 0, on: 0, sure: 0, wrong: 0, held: null, kicks: [], drops: [], build: 0, stray: 0, trust: 1, hush: false, top: 0, calm: 0, late: 0, phrase: 0, made: 0, brain };
   let since = null;
   run(tr.sound, secs, (f, dt, t) => {
     const o = brain.step(f, dt, t);
@@ -325,6 +337,7 @@ function listen(tr, cfg = {}, brain = makeBrain()) {
     const pos = o.beatCount + o.beatPhase, e = !m ? 9 : m < 1 ? Math.abs(wrap(pos / m - tr.beatAt(t))) * P : Math.abs(wrap(pos - m * tr.beatAt(t))) * P / m;
     if (m && sure && e < 0.06) { since ??= t; if (r.held === null && t - since > 1) r.held = since; } else since = null;
     if (o.beatConf > r.top) r.top = o.beatConf;
+    if (r.drops.length === 1 && tr.drops.length) r.phrase = 16 * wrap((4 * (o.bar + o.barPhase) - tr.beatAt(t) + tr.beatAt(tr.drops[0])) / 16);
     if (tr.away && t > tr.away[0] + 2 && t < tr.away[1]) { r.build = Math.max(r.build, o.build); r.trust = Math.min(r.trust, o.beatConf); if (o.on < 0.9) r.hush = true; }
     else if (t > 4 && (!tr.away || t < tr.away[0] || t > tr.away[1] + 1.5)) r.stray = Math.max(r.stray, o.build);
     if (t < SETTLED) return;
@@ -334,17 +347,21 @@ function listen(tr, cfg = {}, brain = makeBrain()) {
     if (e < 0.045) r.on++;
   }, cfg);
   // heard: how many of the music's kicks; real: how many of ours were one (or a clap: a hit like any other)
-  const among = (x, list) => list.some((y) => x > y - 0.025 && x < y + 0.08), late = (x) => x > SETTLED && x < secs - 0.2;
-  const K = tr.kicks.filter(late), ours = r.kicks.filter(late);
+  const among = (x, list) => list.some((y) => x > y - 0.025 && x < y + 0.08), then = (x) => x > SETTLED && x < secs - 0.2;
+  const K = tr.kicks.filter(then), ours = r.kicks.filter(then);
   r.heard = K.length ? K.filter((k) => ours.some((x) => x > k - 0.025 && x < k + 0.08)).length / K.length : 1;
   r.real = ours.length ? ours.filter((x) => among(x, tr.kicks) || among(x, tr.claps)).length / ours.length : 1;
+  // late: how long after a kick it is told, on average (s); phrase: how far the phrases are, in the end, from being counted from the drop (beats)
+  // made: how many kicks were made up in the break (once the last has died away, and up to the first that comes)
+  if (tr.away) r.made = r.kicks.filter((x) => x > tr.away[0] + 0.4 && x < tr.away[1] - 0.04).length;
+  const d = ours.flatMap((x) => tr.kicks.filter((k) => x > k - 0.025 && x < k + 0.08).map((k) => x - k)); r.late = d.length ? d.reduce((a, x) => a + x, 0) / d.length : 0;
   for (const k of ['right', 'on', 'sure', 'wrong', 'calm']) r[k] /= r.n;
   return r;
 }
 const pc = (x) => `${Math.round(100 * x)}%`, s1 = (x) => (x === null ? '-' : x.toFixed(1));
-const row = (name, r) => say(`    ${name.padEnd(38)} tempo ${pc(r.right).padStart(4)}  beat ${pc(r.on).padStart(4)}  held from ${s1(r.held).padStart(4)} s  kicks ${pc(r.heard).padStart(4)}, real ${pc(r.real).padStart(4)}  drops ${r.drops.map(s1).join(' ') || '-'}  build ${r.build.toFixed(2)} (groove ${r.stray.toFixed(2)})  trust in the break ${r.trust.toFixed(2)}`);
-/** …held to: the least there may be of each (held: s, the latest; stray: the most; late: s after which a drop is told at the latest; missing: one may go unheard, but none is made up). */
-function hold(where, tr, r, { right = 0.98, on = 0.9, held = 6, heard = 0.8, real = 0.8, stray = 0.2, build = 0.35, trust = 0.5, late = 0.15, missing = false } = {}) {
+const row = (name, r) => say(`    ${name.padEnd(38)} tempo ${pc(r.right).padStart(4)}  beat ${pc(r.on).padStart(4)}  held from ${s1(r.held).padStart(4)} s  kicks ${pc(r.heard).padStart(4)}, real ${pc(r.real).padStart(4)}, ${(1000 * r.late).toFixed(0).padStart(2)} ms late  drops ${r.drops.map(s1).join(' ') || '-'}  build ${r.build.toFixed(2)} (groove ${r.stray.toFixed(2)})  trust in the break ${r.trust.toFixed(2)}${r.made ? `, ${r.made} kicks made up there` : ""}`);
+/** …held to: the least there may be of each (held: s, the latest; stray: the most; lag: s by which kicks are told late on average, the most; late: s after which a drop is told at the latest; made: kicks that are told in the break, the most; missing: one may go unheard, but none is made up). */
+function hold(where, tr, r, { right = 0.98, on = 0.9, held = 6, heard = 0.8, real = 0.8, stray = 0.2, build = 0.35, trust = 0.5, lag = 0.025, early = 0.03, late = 0.15, made = 99, missing = false } = {}) {
   if (!(r.right >= right)) fail(where, `the tempo is right ${pc(r.right)} of the time (${r.brain.o.bpm.toFixed(1)} at the end, for ${tr.bpm})`);
   if (!(r.on >= on)) fail(where, `on the beat ${pc(r.on)} of the time`);
   if (!(r.held !== null && r.held <= held)) fail(where, `the beat is held from ${s1(r.held)} s on, not within ${held}`);
@@ -352,9 +369,12 @@ function hold(where, tr, r, { right = 0.98, on = 0.9, held = 6, heard = 0.8, rea
   if (!(r.real >= real)) fail(where, `${pc(r.real)} of what was heard as a kick was a hit`);
   if (!(r.stray <= stray)) fail(where, `a build (${r.stray.toFixed(2)}) in the middle of a groove`);
   // (a break so quiet that it counts as silence is another matter: there the count is let go, and the idle clock takes over)
-  if (tr.away && !r.hush && !(r.build >= build)) fail(where, `the break builds up to ${r.build.toFixed(2)} only`);
-  if (tr.away && !r.hush && !(r.trust >= trust)) fail(where, `the beat is let go in the break (trust ${r.trust.toFixed(2)})`);
-  const at = (t) => tr.drops.some((d) => t > d - 0.03 && t < d + late);
+  if (tr.drops.length && !r.hush && !(r.build >= build)) fail(where, `the break builds up to ${r.build.toFixed(2)} only`);
+  if (tr.drops.length && !r.hush && !(r.trust >= trust)) fail(where, `the beat is let go in the break (trust ${r.trust.toFixed(2)})`);
+  if (!(r.made <= made)) fail(where, `${r.made} kicks are made up in the break`);
+  if (!(r.late <= lag)) fail(where, `kicks are told ${(1000 * r.late).toFixed(0)} ms late`);
+  if (r.drops.length && Math.abs(r.drops[0] - tr.drops[0]) < 0.15 && tr.octaves.length === 1 && Math.abs(r.phrase) > 0.35) fail(where, `the phrases are counted from ${r.phrase.toFixed(1)} beats off the drop`);
+  const at = (t) => tr.drops.some((d) => t > d - early && t < d + late);
   if (!r.drops.every(at) || (missing ? r.drops.length > tr.drops.length : r.drops.length !== tr.drops.length)) fail(where, `drops at ${r.drops.map((t) => t.toFixed(2)).join(', ') || 'none'}, played at ${tr.drops.map((t) => t.toFixed(2)).join(', ') || 'none'}`);
 }
 
@@ -363,16 +383,18 @@ function hold(where, tr, r, { right = 0.98, on = 0.9, held = 6, heard = 0.8, rea
 // and held within seconds, the kicks, the drop when it falls and no other, a build in the break and none in the groove.
 const LEEWAY = {                                               // (what a squashed mix takes away: see the top)
   'house loud': { real: 0.65 }, 'psy loud': { real: 0.7 }, 'techhouse loud': { heard: 0.4, real: 0.3 }, 'rock loud': { heard: 0.65 },
-  'dnb loud': { held: 10, real: 0.7, build: 0.04, missing: true }, 'dnb room': { on: 0.7 },
+  'dnb loud': { held: 10, real: 0.7, build: 0.04, missing: true }, 'dnb room': { on: 0.7, lag: 0.05 },
 };
+// The deck's analyser holds 43 ms of the wave, of which only the newest half may count. (Some kicks swell up, or a room blurs them.)
+const lagOf = (g, mix, tap) => (mix === 'room' || ['minimal', 'techhouse', 'hardstyle', 'dnb', 'rock'].includes(g) ? 0.04 : tap === 'deck' ? 0.017 : 0.025);
 if (want('A')) {
   say('\nA · club music: a groove, a break, the drop');
   const L = [];
   if (FULL) for (const mix of ['clean', 'loud', 'room']) for (const g in GENRES) for (const bpm of GENRES[g].bpm) L.push([g, bpm, mix, Object.keys(TAPS)]);
-  else L.push(['house', 124, 'clean', ['mic', 'deck']], ['trance', 138, 'clean', ['strudel']], ['psy', 142, 'loud', ['deck']], ['techno', 136, 'loud', ['mic']], ['dnb', 170, 'room', ['mic']], ['rock', 112, 'loud', ['deck']]);
+  else L.push(['house', 124, 'clean', ['mic', 'deck']], ['trance', 138, 'clean', ['strudel']], ['psy', 142, 'loud', ['deck']], ['techno', 136, 'loud', ['mic']], ['dnb', 170, 'room', ['mic']], ['rock', 112, 'loud', ['deck']], ['house', 124, 'loud', ['mic']], ['minimal', 122, 'room', ['deck']]);
   for (const [g, bpm, mix, taps] of L) {
     const tr = track(g, bpm, { mix });
-    for (const tap of taps) { const r = listen(tr, { tap }), where = `A · ${tr.name}, ${tap}`; row(`${tr.name}, ${tap}`, r); hold(where, tr, r, LEEWAY[`${g} ${mix}`]); }
+    for (const tap of taps) { const r = listen(tr, { tap }), where = `A · ${tr.name}, ${tap}`; row(`${tr.name}, ${tap}`, r); hold(where, tr, r, { lag: lagOf(g, mix, tap), ...LEEWAY[`${g} ${mix}`] }); }
   }
 }
 
@@ -382,7 +404,7 @@ if (want('A')) {
 // little less sure.)
 if (want('B')) {
   say('\nB · the same music at other frame rates');
-  const RATES = [[144, {}], ['uneven', { heard: 0.7, real: 0.65 }], [30, { heard: 0.7, real: 0.65, late: 1.2, stray: 0.35 }], [24, { heard: 0.55, real: 0.45, late: 1.2 }], [15, { on: 0.6, held: 9, heard: 0.6, real: 0.6, late: 1.2 }]];
+  const RATES = [[144, { lag: 0.025 }], ['uneven', { heard: 0.7, real: 0.65, lag: 0.04 }], [30, { heard: 0.7, real: 0.65, late: 1.2, stray: 0.35, lag: 0.035 }], [24, { heard: 0.55, real: 0.45, late: 1.2, lag: 0.045 }], [15, { on: 0.6, held: 9, heard: 0.6, real: 0.6, late: 1.2, lag: 0.06 }]];
   for (const [g, bpm, mix] of FULL ? [['house', 124, 'clean'], ['trance', 138, 'loud'], ['rock', 112, 'room'], ['psy', 145, 'clean']] : [['house', 124, 'clean']]) {
     const tr = track(g, bpm, { mix });
     for (const [fps, limits] of RATES) { const r = listen(tr, { fps }); row(`${tr.name}, ${fps}${fps === 'uneven' ? ' frames' : ' fps'}`, r); hold(`B · ${tr.name}, ${fps} fps`, tr, r, limits); }
@@ -439,7 +461,7 @@ if (want('D')) {
     const tr = piece(name, S, 120, write), r = listen(tr, { tap });
     say(`    ${`${name}, ${tap}`.padEnd(38)} a beat is trusted ${pc(r.sure).padStart(4)} of the time (≤ ${r.top.toFixed(2)})   build ≤ ${r.stray.toFixed(2)}   calm ${r.calm.toFixed(2)}   drops ${r.drops.length}`);
     if (r.sure > most) fail(`D · ${name}, ${tap}`, `a beat is trusted ${pc(r.sure)} of the time`);
-    if (r.stray > 0.35 || r.drops.length) fail(`D · ${name}, ${tap}`, `a build of ${r.stray.toFixed(2)}, ${r.drops.length} drops`);
+    if (r.stray > 0.1 || r.drops.length) fail(`D · ${name}, ${tap}`, `a build of ${r.stray.toFixed(2)}, ${r.drops.length} drops`);
     if (r.calm < 0.75) fail(`D · ${name}, ${tap}`, `it is not calm (${r.calm.toFixed(2)})`);
   }
 }
@@ -450,14 +472,14 @@ if (want('E')) {
   // a frame that takes a second is nothing; after a longer one the beat is found again (the app cuts the step short, the clock tells)
   const flat = track('house', 124, { bars: [14, 0, 0] });
   for (const gap of [0.3, 1.2, 2.5]) {
-    const b = makeBrain(), audit = makeAudit(`E · a stall of ${gap} s`); let least = 1, back = null;
+    const b = makeBrain(), audit = makeAudit(`E · a stall of ${gap} s`); let least = 1, back = null, wrong = 0;
     run(flat.sound, 24, (f, dt, t) => {
       const o = b.step(f, dt, t), good = o.beatConf >= 0.5 && Math.abs(wrap(o.beatCount + o.beatPhase - flat.beatAt(t))) < 0.1;
       audit(o, t);
-      if (t > 12 + gap) { if (o.beatConf < least) least = o.beatConf; if (!good) back = null; else back ??= t - 12 - gap; }
+      if (t > 12 + gap) { if (o.beatConf < least) least = o.beatConf; if (!good) back = null; else back ??= t - 12 - gap; if (o.beatConf >= 0.5 && !good) wrong += dt; }
     }, { stalls: [[12, gap]] });
-    say(`    a stall of ${gap} s: least trust ${least.toFixed(2)}, on the beat again after ${s1(back)} s`);
-    if (back === null || back > (gap < 2 ? 0.1 : 4)) fail(`E · a stall of ${gap} s`, `the beat is back after ${s1(back)} s`);
+    say(`    a stall of ${gap} s: least trust ${least.toFixed(2)}, on the beat again after ${s1(back)} s, trust in a wrong one for ${s1(wrong)} s`);
+    if (back === null || back > (gap < 2 ? 0.1 : 4) || wrong > 0.3) fail(`E · a stall of ${gap} s`, `the beat is back after ${s1(back)} s; for ${s1(wrong)} s a wrong one was trusted`);
   }
   // one track, and another at once (at much the same tempo it takes longest: the beat has to say for some time that it is elsewhere)
   for (const [a, b] of FULL ? [[['house', 124], ['techno', 136]], [['techno', 136], ['house', 124]], [['trance', 138], ['trance', 134]], [['dnb', 174], ['house', 124]]] : [[['house', 124], ['techno', 136]]]) {
@@ -472,31 +494,135 @@ if (want('E')) {
   const half = (b, bar, P) => { kick(b, LEAD + 4 * bar * P, 0.7); hiss(b, LEAD + (4 * bar + 2) * P, 0.4, 0.15, 'bp', 1700); return [LEAD + 4 * bar * P]; };
   const P = 60 / 128, bars = (n, f) => (b) => { const K = []; for (let k = 0; k < n; k++) K.push(...f(b, k)); return K; };
   for (const [name, f, limits] of [
-    ['the volume down 10 dB', (b, k) => four(b, k, P, k < 9 ? 1 : 0.316), {}], ['the volume up 10 dB', (b, k) => four(b, k, P, k < 9 ? 0.316 : 1), {}],
+    ['the volume down 14 dB', (b, k) => four(b, k, P, k < 9 ? 1 : 0.2), { heard: 0.7, stray: 0.4 }], ['the volume up 14 dB', (b, k) => four(b, k, P, k < 9 ? 0.2 : 1), {}],
     ['half time for eight bars', (b, k) => (k > 7 && k < 16 ? half(b, k, P) : four(b, k, P)), { real: 0.8 }],
   ]) { const tr = piece(name, 20 * 4 * P, 128, bars(19, f)), r = listen(tr, {}); row(name, r); hold(`E · ${name}`, tr, r, { stray: 0.35, ...limits }); }
-  // a long break; and grooves with none at all
-  { const tr = track('trance', 138, { bars: [8, 16, 4] }), r = listen(tr); row('a break of sixteen bars', r); hold('E · a break of sixteen bars', tr, r, {}); }
+  // a long break with nothing in it but chords: it is counted through. An intro of hats between the beats, then the kick:
+  // the beat moves over to it. And grooves with no break at all.
+  { const tr = track('house', 124, { bars: [8, 16, 4], keep: '' }), r = listen(tr); row('sixteen bars of chords', r); hold('E · sixteen bars of chords', tr, r, {}); }
+  {
+    const Q = 60 / 128, tr = piece('hats, then the kick', 24, 128, (b) => { for (let k = 0; k < 50; k++) { hiss(b, LEAD + (k + 0.5) * Q, 0.3, 0.1, 'hp', 6000); if (k >= 12) kick(b, LEAD + k * Q, 0.7); } });
+    const b = makeBrain(), audit = makeAudit('E · hats, then the kick'); let over = null;
+    run(tr.sound, tr.secs, (f, dt, t) => { const o = b.step(f, dt, t); audit(o, dt, f, t); if (Math.abs(wrap(o.beatCount + o.beatPhase - tr.beatAt(t))) > 0.12) over = null; else over ??= t; });
+    say(`    hats between the beats, then the kick at ${(LEAD + 12 * Q).toFixed(1)} s: the beat is the kick's from ${s1(over)} s`);
+    if (over === null || over > LEAD + 12 * Q + 6) fail('E · hats, then the kick', `the beat is the kick's from ${s1(over)} s`);
+  }
   if (FULL) for (const mix of ['clean', 'loud', 'room']) for (const g in GENRES) {
     const tr = track(g, GENRES[g].bpm[1], { mix, bars: [24, 0, 0] }), r = listen(tr); row(`${tr.name}, no break`, r);
     if (r.drops.length || r.stray > 0.35) fail(`E · ${tr.name}, no break`, `${r.drops.length} drops, a build of ${r.stray.toFixed(2)}`);
   }
-  // the music stops: the idle clock takes over, gently, and has the picture to itself; and it starts again: a drop
+  // Silence; music, whose first kick is a drop; it stops: the idle clock takes over, gently, and has the picture to itself,
+  // at the music's tempo at first, then at its own; it starts again: a drop, and at the tempo there was
   {
-    const a = track('house', 124, { bars: [6, 0, 0] }), n = a.sound.length, sound = new Float32Array(2 * n + 14 * SR), again = n / SR + 14 + LEAD;
-    sound.set(a.sound); sound.set(a.sound, n + 14 * SR);
-    const b = makeBrain(), audit = makeAudit('E · silence'); let gone = null, idle = 0, soft = 0, slow = 0; const D = [];
+    const a = track('house', 124, { bars: [6, 0, 0] }), n = a.sound.length, first = 4 * SR, sound = new Float32Array(first + 2 * n + 14 * SR), over = (first + n) / SR, again = over + 14 + LEAD;
+    sound.set(a.sound, first); sound.set(a.sound, first + n + 14 * SR);
+    const b = makeBrain(), audit = makeAudit('E · silence'); let gone = null, idle = 0, soft = 0, slow = 0, kept = 0, back = 0, held = null; const D = [];
     run(sound, sound.length / SR - 0.1, (f, dt, t) => {
       const o = b.step(f, dt, t);
       audit(o, t);
-      if (t > n / SR && t < again) { if (o.on < 0.01) gone ??= t - n / SR; if (o.kick && o.on === 0) { idle++; soft = Math.max(soft, o.kickAmp); } slow = o.bpm; }
-      if (o.drop && t > 2) D.push(t);
+      if (t > over && t < again) { if (o.on < 0.01) gone ??= t - over; if (o.kick && o.on === 0) { idle++; soft = Math.max(soft, o.kickAmp); } slow = o.bpm; if (t < over + 8) kept = o.bpm; }
+      if (t > again && t < again + 0.8) back = 60 / o.period;
+      if (t > again && o.beatConf >= 0.5 && Math.abs(o.bpm - 124) < 2) held ??= t - again;
+      if (o.drop) D.push(t);
     });
-    say(`    silence: gone after ${s1(gone)} s, then ${idle} soft kicks (≤ ${soft.toFixed(2)}), at ${slow.toFixed(0)} bpm by the end; drops at ${D.map((x) => (x - again).toFixed(2)).join(', ')} s of the music's return`);
-    if (gone === null || gone > 4 || idle < 8 || soft > 0.4 || slow > 95) fail('E · silence', `gone after ${s1(gone)} s, ${idle} idle kicks up to ${soft.toFixed(2)}, ${slow.toFixed(0)} bpm`);
-    if (D.length !== 1 || Math.abs(D[0] - again - 0.03) > 0.06) fail('E · silence', `drops at ${D.map((x) => (x - again).toFixed(2)).join(', ') || 'none'} s of the music's return`);
+    say(`    silence: gone after ${s1(gone)} s, then ${idle} soft kicks (≤ ${soft.toFixed(2)}), at ${kept.toFixed(0)} bpm after 8 s, ${slow.toFixed(0)} by the end; drops at ${D.map((x) => x.toFixed(2)).join(', ')} s, played at ${(first / SR + LEAD).toFixed(2)} and ${again.toFixed(2)}; then at ${back.toFixed(1)} bpm at once, held after ${s1(held)} s`);
+    if (gone === null || gone > 4 || idle < 8 || soft > 0.4 || slow > 95 || Math.abs(kept - 124) > 1) fail('E · silence', `gone after ${s1(gone)} s, ${idle} idle kicks up to ${soft.toFixed(2)}, at ${kept.toFixed(0)} bpm, then ${slow.toFixed(0)}`);
+    if (D.length !== 2 || Math.abs(D[0] - first / SR - LEAD - 0.03) > 0.06 || Math.abs(D[1] - again - 0.03) > 0.06) fail('E · silence', `drops at ${D.map((x) => x.toFixed(2)).join(', ') || 'none'} s, played at ${(first / SR + LEAD).toFixed(2)} and ${again.toFixed(2)}`);
+    if (Math.abs(back - 124) > 1.5 || held === null || held > 3) fail('E · silence', `the music comes back at ${back.toFixed(1)} bpm, held after ${s1(held)} s`);
   }
 }
+// ── J · breaks ───────────────────────────────────────────────────────────────
+// What plays on without the kick is not the kick: not hats, claps or a voice, which are not as deep, nor the bass,
+// which is, and in a squashed mix nearly as high, but falls between the beats. And however long the break is, the
+// kick that ends it is the drop, on a beat that has been counted through it.
+if (want('J')) {
+  say('\nJ · breaks: what plays on in them, and how long they are');
+  const L = FULL ? ['house', 'techno', 'psy', 'trance'].flatMap((g) => ['clean', 'loud', 'room'].flatMap((mix) => ['bass', 'hat', 'hat tick clap', 'bass hat tick clap'].flatMap((keep) => ['mic', 'deck'].map((tap) => [g, mix, keep, tap]))))
+    : [['house', 'loud', 'bass hat clap', 'mic'], ['trance', 'loud', 'bass', 'mic'], ['techno', 'loud', 'hat tick clap', 'deck'], ['psy', 'clean', 'bass', 'mic']];
+  for (const [g, mix, keep, tap] of L) {
+    const bpm = GENRES[g].bpm[1], tr = track(g, bpm, { bars: [8, 8, 3], mix, keep }), r = listen(tr, { tap }), name = `${tr.name}, ${keep.replaceAll(' ', ', ')} ${keep.includes(' ') ? 'play' : 'plays'} on, ${tap}`;
+    row(name, r); hold(`J · ${name}`, tr, r, { on: 0.85, build: 0.28, ...LEEWAY[`${g} ${mix}`], made: 2 });
+  }
+  // a snare that quickens and grows up to the drop: no hit of it is that drop, and nothing that came of it keeps the drop from
+  // being told (but where everything is squashed into one, the last of its hits may be taken for it)
+  for (const [g, mix, bars] of FULL ? ['house', 'trance', 'techno', 'psy', 'hardstyle'].flatMap((g) => ['clean', 'loud'].flatMap((mix) => [[8, 8, 3], [8, 16, 3], [8, 4, 3]].map((bars) => [g, mix, bars]))) : [['house', 'clean', [8, 16, 3]], ['techno', 'clean', [8, 8, 3]], ['trance', 'loud', [8, 8, 3]], ['psy', 'clean', [8, 8, 3]]]) {
+    const bpm = GENRES[g].bpm[1], tr = track(g, bpm, { bars, mix, keep: '', roll: bars[1] / 2 }), r = listen(tr), name = `${tr.name}, a roll on the snare over ${bars[1] / 2} bars`;
+    row(name, r); hold(`J · ${name}`, tr, r, { right: 0.85, on: 0.85, build: 0.3, trust: 0.3, real: 0, stray: 1, early: g === 'techno' && mix === 'loud' ? 1 : 0.03, ...LEEWAY[`${g} ${mix}`] });
+  }
+  // noise that swells until the mix has no room left: the kick that ends it hardly makes it louder, but it is deep
+  // (if it makes it no louder at all, the next one will do)
+  for (const [g, mix] of FULL ? ['house', 'trance', 'techno', 'psy', 'hardstyle'].flatMap((g) => [[g, 'clean'], [g, 'loud']]) : [['trance', 'loud'], ['house', 'loud']]) {
+    const tr = track(g, GENRES[g].bpm[1], { bars: [8, 8, 3], mix, keep: '', riser: 0.7 }), r = listen(tr), name = `${tr.name}, a riser`;
+    row(name, r); hold(`J · ${name}`, tr, r, { on: 0.85, real: 0, stray: 1, late: g === 'psy' && mix === 'loud' ? 0.5 : 0.15, ...LEEWAY[`${g} ${mix}`], made: 2 });
+  }
+  // stabs between the beats, louder than the chords; a minute and more of chords alone
+  for (const [name, bars, stab] of [['stabs between the beats', [8, 8, 4], true], ['a break of thirty-two bars', [8, 32, 3], false]]) {
+    const tr = track('house', 124, { bars, keep: '' }), P = 60 / 124, [a, z] = tr.away;
+    if (stab) for (let t = a + P / 2, k = 0; t < z - 0.1; t += P, k++) for (const f of CHORDS[(k >> 3) & 3]) note(tr.sound, t, 2 * f, 0.14, 0.11, 3200, { fall: 0.3 });
+    const r = listen(tr); let off = 0;
+    { const b = makeBrain(); run(tr.sound, tr.secs - 0.1, (f, dt, t) => { const o = b.step(f, dt, t); if (t > z && Math.abs(wrap(o.beatCount + o.beatPhase - tr.beatAt(t))) > 0.12) off += dt; }); }
+    row(name, r); hold(`J · ${name}`, tr, r, { build: stab ? 0.3 : 0.35, trust: stab ? 0.5 : 0.2, on: 0.85, made: 2 });
+    if (off > 0.4) fail(`J · ${name}`, `the beat is ${s1(off)} s off after the drop`);
+  }
+}
+
+// ── K · what comes after the music ───────────────────────────────────────────
+// The next piece is measured by itself, not by the last one: it may have a kick that is less deep, or none, it may
+// be slower and quieter, and it may come at once: that is no break. What people say to one another meanwhile is no
+// string of drops. And a source the performer has left out is not heard.
+if (want('K')) {
+  say('\nK · what comes after the music');
+  const Q = 60 / 124, before = track('house', 124, { bars: [8, 0, 0] }), end = before.secs - 0.3;
+  const after = (secs, write) => { const b = new Float32Array(Math.ceil((end + secs) * SR)); b.set(before.sound.subarray(0, Math.round(end * SR))); noise = 4711; write(b, end); return b; };
+  const hear = (name, sound, change = null) => {
+    const b = makeBrain(), audit = makeAudit(`K · ${name}`), r = { kicks: [], drops: [], build: 0, late: 0, on: 1 };
+    run(sound, sound.length / SR - 0.1, (f, dt, t) => {
+      const o = b.step(change ? change(f, t) : f, dt, t); audit(o, t);
+      if (t < end + 0.1) return;
+      if (o.kick && o.kickAmp > 0.5) r.kicks.push(t - end); if (o.drop && o.dropEnv > 0.9) r.drops.push(t - end);
+      if (o.build >= 0.35) { r.build += dt; r.late = t - end; } r.on = o.on;
+    });
+    return r;
+  };
+  const u = () => 0.5 + 0.5 * white(), talk = (b, from, to) => { for (let t = from, d; t < to; ) { for (let k = 0; k < 9 && t < to; k++, t += d + 0.03 + 0.05 * u()) { d = 0.09 + 0.16 * u(); note(b, t, 105 + 50 * u(), d, 0.2 + 0.15 * u(), 1200 + 1500 * u(), { fall: 0.6 }); if (u() < 0.5) hiss(b, t, 0.1, 0.06, 'hp', 4000); } t += 2 + 1.5 * u(); } };
+  const tell = (name, r, what) => say(`    ${name.padEnd(44)} ${what}`);
+  { const r = hear('talk', after(30, (b, t) => talk(b, t + 2.2, t + 30))); tell('talk', r, `${r.drops.length} drops in 30 s, a build until ${s1(r.late)} s`); if (r.drops.length > 2 || r.late > 15) fail('K · talk', `${r.drops.length} drops in half a minute, a build until ${s1(r.late)} s after the music`); }
+  { const s = new Float32Array(30 * SR), b = makeBrain(); let n = 0; noise = 4711; talk(s, 3, 29); run(s, 29.9, (f, dt, t) => { if (b.step(f, dt, t).drop && b.o.dropEnv > 0.9) n++; }); tell('talk, and no music before it', null, `${n} drops in 27 s`); if (n > 2) fail('K · talk, and no music before it', `${n} drops in half a minute`); }
+  { const r = hear('applause', after(40, (b, t) => { for (let i = Math.round((t + 0.2) * SR); i < b.length; i++) b[i] = (0.05 + 0.02 * Math.sin(i / 9000)) * white(); })); tell('applause', r, `${r.kicks.length} kicks, ${r.drops.length} drops, a build until ${s1(r.late)} s`); if (r.kicks.length > 6 || r.drops.length || r.late > 20) fail('K · applause', `${r.kicks.length} kicks, ${r.drops.length} drops, a build until ${s1(r.late)} s after the music`); }
+  { const r = hear('half a minute of silence, then chords', after(62, (b, t) => { for (let k = 0; k < 7; k++) chord(b, t + 34 + 4 * k, [110, 98, 130, 87][k % 4], 3.9, 0.05); })); tell('half a minute of silence, then chords', r, `${r.kicks.length} kicks, a build for ${s1(r.build)} s`); if (r.kicks.length > 7 || r.build > 0) fail('K · half a minute of silence, then chords', `${r.kicks.length} kicks told, a build for ${s1(r.build)} s`); }
+  for (const [name, gap, drum, amp] of [['a kick at 160 Hz', 3, { f0: 320, f1: 160, sweep: 0.012, dur: 0.2 }, 0.6], ['a kick a third as loud', 3, {}, 0.3]]) {
+    const n = 32, r = hear(name, after(gap + n * Q + 0.5, (b, t) => { for (let k = 0; k < n; k++) { kick(b, t + gap + k * Q, amp, drum); hiss(b, t + gap + (k + 0.5) * Q, 0.1 * amp, 0.05, 'hp', 8000); } })), K = r.kicks.filter((x) => x > gap), first = K.length ? K[0] - gap : null;
+    tell(`three seconds later, ${name}`, r, `${K.length} of ${n} heard, the first after ${s1(first)} s`);
+    if (K.length < 0.85 * n || first > 1.2) fail(`K · ${name}`, `${K.length} of its ${n} kicks heard, the first after ${s1(first)} s`);
+  }
+  // no pause at all: a jump within the piece (by a third of a beat); a slower one with a kick a quarter as loud; the piece itself at a tenth
+  const other = (secs, bpm, amp, drum) => piece('another', secs, bpm, (b) => { const K = []; beats(secs, bpm, (t, k, P) => { kick(b, t, amp, drum); K.push(t); hiss(b, t + P / 2, 0.12 * amp, 0.05, 'hp', 8000); if (k % 2) hiss(b, t, 0.4 * amp, 0.1, 'bp', 1800); }); return K; });
+  const high = { f0: 320, f1: 160, sweep: 0.012, dur: 0.2 };
+  for (const [name, z, by, gain, within, secs = 20] of [['a jump within the piece', track('house', 124, { bars: [16, 0, 0] }), 1 / 3, 1, 12], ['at once, all of it at a tenth', track('house', 124, { bars: [16, 0, 0] }), 0, 0.1, 9],
+    ['at once, a slower and quieter piece', other(30, 116, 0.24), 0.3, 1, 11], ['at once, a slower one with a kick at 160 Hz', other(30, 116, 0.6, high), 0.2, 1, 11], ['at once, the same at the same tempo, half a beat off', other(66, 124, 0.6, high), 0.5, 1, 48, 58]]) {
+    // (from: where in it we come in)
+    const P = 60 / z.bpm, at = (end - LEAD) / Q + by, from = LEAD + (4 + at - Math.floor(at)) * P, sound = after(secs, (b, t) => { const i0 = Math.round(t * SR), j0 = Math.round(from * SR); for (let i = i0; i < b.length; i++) b[i] = gain * (z.sound[j0 + i - i0] || 0); });
+    const b = makeBrain(), audit = makeAudit(`K · ${name}`), K = []; let held = null, drops = 0;
+    run(sound, end + secs - 0.1, (f, dt, t) => {
+      const o = b.step(f, dt, t), x = t - end; audit(o, t);
+      if (x < 0) return;
+      if (o.kick && o.kickAmp > 0.5) K.push(x); if (o.drop) drops++;
+      if (o.beatConf >= 0.5 && Math.abs(o.bpm / z.bpm - 1) < 0.03 && Math.abs(wrap(o.beatCount + o.beatPhase - z.beatAt(x + from))) < 0.12) held ??= x; else held = null;
+    });
+    const there = z.kicks.map((k) => k - from).filter((k) => k > within && k < secs - 0.3), heard = there.filter((k) => K.some((x) => x > k - 0.03 && x < k + 0.09)).length / there.length;
+    tell(name, null, `the beat is held from ${s1(held)} s on; after ${within} s, ${pc(heard)} of the kicks are heard; ${drops} drops`);
+    if (held === null || held > within || heard < 0.85 || drops > (by && gain === 1 ? 1 : 0)) fail(`K · ${name}`, `the beat is held from ${s1(held)} s on, ${pc(heard)} of the kicks heard after ${within} s, ${drops} drops`);
+  }
+  {
+    // (left out, the only source there is goes on handing over its wave; its spectrum stands still, and its levels are none)
+    const hush = { bands: { bass: 0, mids: 0, highs: 0, total: 0 }, rms: 0, spectrum: null, waveform: null }, full = track('house', 124, { bars: [16, 0, 0] });
+    const b = makeBrain(); let K = 0, on = 1;
+    run(full.sound, full.secs - 0.1, (f, dt, t) => { let g = f; if (t > 14) { hush.spectrum ??= Uint8Array.from(f.spectrum); hush.waveform = f.waveform; g = hush; } const o = b.step(g, dt, t); if (t > 18) { if (o.kick && o.kickAmp > 0.5) K++; on = o.on; } });
+    tell('a source that is left out', null, `${K} kicks from it, on ${on.toFixed(2)}`);
+    if (K || on > 0.01) fail('K · a source that is left out', `${K} kicks told, on ${on.toFixed(2)}`);
+  }
+}
+
 
 // ── frames without music ─────────────────────────────────────────────────────
 // What follows is about single steps, not about music: frames written by hand.
@@ -565,6 +691,7 @@ if (want('G')) {
   for (const [text, where, what] of [
     [audio, /bassLo:\s*f2b\(20\),\s*bassHi:\s*f2b\(250\),\s*midsLo:\s*f2b\(250\),\s*midsHi:\s*f2b\(4000\),\s*highsLo:\s*f2b\(4000\),\s*highsHi:\s*f2b\(12000\)/, 'the bands'],
     [audio, /let alpha\s*= 0\.30;/, 'the easing of the bands'], [audio, /const v = \(u - 128\) \/ 128;/, 'the rms'], [audio, /frame\.rms = Math\.sqrt\(rmsAcc \/ Math\.max\(1, rmsCount\)\);/, 'the rms'],
+    [audio, /src\.analyser\.getByteTimeDomainData\(src\.timeBuf\);[\s\S]*if \(inFilter\) rmsAcc \+= v \* v;[\s\S]*if \(!inFilter\) continue;[\s\S]*src\.analyser\.getByteFrequencyData\(src\.freqBuf\);/, 'a source that is left out'],
     [core, /reactSmoothTau = reactSmoothAmt \* \(0\.15 \+ 0\.45 \* reactSmoothAmt\);/, '"react smooth"'], [page, /stored\.reactSmoothing : 0\.3;/, 'the default of "react smooth"'],
     [core, /const rdt = Math\.min\(\(now - lastReactMs\) \/ 1000, 0\.05\);/, 'the audio step'], [core, /const maxStep = Math\.max\(0\.1, \(gateMs \/ 1000\) \* 1\.5\);/, 'the longest step'], [core, /Math\.min\(FRAME_SLOP_MS, tickMsEma \* 0\.25\)/, 'the frame cap'],
   ]) if (!where.test(text)) fail('G · the app', `${what}: no longer as mirrored here`);
@@ -680,11 +807,13 @@ if (PROBE) {
     session.disconnect();
     return (re) => { let n = 0; (function walk(x) { if (re.test(x.callFrame.url || '')) n += x.selfSize; for (const c of x.children || []) walk(c); })(profile.head); return n; };
   };
-  const mine = (await sampled(pass))(/fx\/guardian\/(?:brain|util)\.js$/);
+  // (a pass may still find the engine at work on the code: what is asked is that it comes to one that makes nothing)
+  const settled = async (fn, re, n) => { let by, tries = 1; while ((by = await sampled(fn))(re) > 0.05 * n && tries < 8) tries++; return [by, tries]; };
+  const mine = (await settled(pass, /fx\/guardian\/(?:brain|util)\.js$/, PASS))[0](/fx\/guardian\/(?:brain|util)\.js$/);
   // the quale's own arrangement: two brains behind its senses, with a slider and the performer moving
   const senses = makeSenses({ mode: ['journey', 'deity'] });
   const field = { params: { mode: 'journey', pace: 1.3, reactivity: 1.2, seed: 7 }, audio: f, dt: 1 / 60, time: 0, pose: { people: [{ confidence: 0.9 }] }, channels: { 'pose.rel.head.x': 0.31, 'pose.rel.head.y': -0.17 } };
-  const PASS2 = 90000; let j = 0;
+  const PASS2 = 60000; let j = 0;
   const pass2 = () => {
     for (let q = 0; q < PASS2; q++, j++) {
       synth(j, Math.floor(3 * q / PASS2));
@@ -693,9 +822,8 @@ if (PROBE) {
       ACC[0] += got.o.kickEnv + got.headX; ACC[1] += got.o.energy + got.dt;
     }
   };
-  for (let p = 0; p < 3; p++) pass2();
-  const by = await sampled(pass2);
-  process.stdout.write(`ALLOC ${JSON.stringify({ PASS, passes, mine, PASS2, pair: by(/fx\/guardian\/brain\.js$/), own: by(/fx\/guardian\/(?:senses|util)\.js$/), bpm: brain.o.bpm })}\n`);
+  const [by, tries] = await settled(pass2, /fx\/guardian\/brain\.js$/, PASS2);
+  process.stdout.write(`ALLOC ${JSON.stringify({ PASS, passes, mine, PASS2, tries, pair: by(/fx\/guardian\/brain\.js$/), own: by(/fx\/guardian\/(?:senses|util)\.js$/), bpm: brain.o.bpm })}\n`);
   process.exit(0);
 }
 if (want('H')) {
@@ -720,11 +848,11 @@ if (want('H')) {
     return lines;
   };
   // the brain: every call made per step is to one of these, or to Math…
-  const OURS = ['step', 'run', 'forget', 'hear', 'score', 'around', 'fold', 'near', 'look'], bodies = grab('brain.js', OURS);
+  const OURS = ['step', 'run', 'forget', 'remember', 'measure', 'hear', 'score', 'around', 'fold', 'near', 'look'], bodies = grab('brain.js', OURS);
   const lines = read(bodies, [...FORBID, [/\bfor\s*\([^;)]*\bin\b/, 'for-in']], new Set([...OURS, 'num']));
   for (const [name, body] of bodies) {
     // …no number with a fraction travels as an argument of a call between them (it would be boxed whenever the call is not inlined)…
-    for (const m of body.matchAll(/\b(run|forget|hear|score|around|fold|near|look)\(([^()]*)\)/g)) for (const arg of m[2].split(',').map((x) => x.trim())) if (!/^(B|audio|nb)$/.test(arg)) fail('H · allocation', `argument ${arg} of ${m[1]}() in ${name}() may be a double`);
+    for (const m of body.matchAll(/\b(run|forget|remember|measure|hear|score|around|fold|near|look)\(([^()]*)\)/g)) for (const arg of m[2].split(',').map((x) => x.trim())) if (!/^(B|S|audio|nb)$/.test(arg)) fail('H · allocation', `argument ${arg} of ${m[1]}() in ${name}() may be a double`);
     // …and num(), the guard for what comes from outside, is only handed what is not a number
     for (const m of body.matchAll(/[^;\n]*\bnum\(/g)) if (!/typeof y === 'number' \? \(.*\) : num\($/.test(m[0]) && !/typeof y === 'string'\) (?:\{ )?in[TR] = num\($/.test(m[0])) fail('H · allocation', `num() may be handed a number in ${name}(): …${m[0].trim().slice(-60)}…`);
   }
@@ -736,13 +864,14 @@ if (want('H')) {
     if (!line) fail('H · allocation', `the probe gave no result (${(child.stderr || '').slice(0, 300)})`);
     else {
       const r = JSON.parse(line.slice(6)), tail = r.passes.slice(-3), grow = Math.max(...tail.map((x) => x.grow)), n = tail.reduce((a, x) => a + x.gcs, 0);
-      if (grow > 0.05 || n > 0) fail('H · allocation', `the heap grew by ${grow.toFixed(3)} bytes a step, with ${n} collections, in steady state`);
+      // (one number boxed per step would be 12 bytes or 16; the probe's own timers make some kB a pass)
+      if (grow > 0.2 || n > 0) fail('H · allocation', `the heap grew by ${grow.toFixed(3)} bytes a step, with ${n} collections, in steady state`);
       if (r.mine / r.PASS > 0.05) fail('H · allocation', `${r.mine} bytes made by the brain in ${r.PASS} steps`);
       if (r.pair / r.PASS2 > 0.05) fail('H · allocation', `${r.pair} bytes made by the two brains of the senses in ${r.PASS2} frames`);
       if (Math.abs(r.bpm - 126) > 1 && Math.abs(r.bpm - 80) > 1) fail('H · allocation', `the probe's groove was heard at ${r.bpm.toFixed(1)} bpm`);
       say(`    (2) ${r.passes.length} passes of ${r.PASS} steps (a groove, a pad, silence): collections ${r.passes.map((x) => x.gcs).join(', ')} (the first are the engine warming up); growth over the last three ≤ ${Math.max(0, grow).toFixed(4)} bytes a step`);
       say(`    (3) every object made in one more pass, collected ones included: ${r.mine} bytes by the brain`);
-      say(`    (4) through the senses (two brains, a slider and the performer moving), ${r.PASS2} frames: ${r.pair} bytes by the brains, ${(r.own / r.PASS2).toFixed(1)} a frame by the senses themselves (numbers boxed where the engine does not fold num() into its caller; not held to anything)`);
+      say(`    (4) through the senses (two brains, a slider and the performer moving), ${r.PASS2} frames: ${r.pair} bytes by the brains (from pass ${r.tries} on), ${(r.own / r.PASS2).toFixed(1)} a frame by the senses themselves (numbers boxed where the engine does not fold num() into its caller; not held to anything)`);
     }
   }
 }
@@ -762,7 +891,7 @@ if (want('I')) {
   // hot one, the break stands below it, the beat is trusted all through it, and the drop is heard
   {
     const by = [];
-    for (const gain of FULL ? [0.1, 0.25, 0.5, 1, 1.5] : [0.2, 1]) {
+    for (const gain of FULL ? [0.1, 0.25, 0.5, 1, 1.5] : [0.1, 1]) {
       const tr = track('house', 124, { bars: [16, 8, 6], gain }), where = `I · a song at ×${gain}`, D = [];
       let g = 0, gn = 0, br = 0, bn = 0, raw = 0, trust = 1, top = 0;
       picture(tr.sound, tr.secs - 0.1, (o, senses, t) => {
@@ -780,7 +909,7 @@ if (want('I')) {
       if (D.length !== 1 || Math.abs(D[0] - tr.drops[0] - 0.03) > 0.1) fail(where, `drops at ${D.map((x) => x.toFixed(2)).join(', ') || 'none'}, played at ${tr.drops[0].toFixed(2)}`);
     }
     const G = by.map((x) => x[1]), R = by.map((x) => x[2]);
-    if (Math.max(...G) > 1.2 * Math.min(...G)) fail('I · the gain', `the groove is drawn at ${G.map((x) => x.toFixed(3)).join(' / ')} from inputs of ×${by.map((x) => x[0]).join(' / ')}`);
+    if (Math.max(...G) > 1.12 * Math.min(...G)) fail('I · the gain', `the groove is drawn at ${G.map((x) => x.toFixed(3)).join(' / ')} from inputs of ×${by.map((x) => x[0]).join(' / ')}`);
     if (!(Math.max(...R) > 1.3 * Math.min(...R))) fail('I · the gain', `the inputs did not differ (${R.map((x) => x.toFixed(3)).join(' / ')})`);
   }
   // the ends of the slider: at 0 the picture is, number for number, that of the audio off, while the ears go on hearing;

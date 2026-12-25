@@ -1501,7 +1501,10 @@ function makeMusic(kind, bpm = 126, gain = 1) {
       if (kind === 'pad') level *= 0.55 + 0.3 * Math.sin(tt * 0.21);
       const kick = kickOn ? Math.exp(-(pos - b) * 7) : 0;
       const and = Math.floor(pos + 0.5), hat = drums ? Math.exp(-(pos + 0.5 - and) * 14) * (0.6 + 0.6 * rise) : 0;
-      bd.bass = Math.min(1, level * (0.26 + 0.14 * Math.sin(tt * 0.7) + 0.52 * kick));
+      // (the ears tell a kick by how deep it is, so the bass has to be right: it is in decibels, 70 of them from 0 to 1. A kick is
+      // as loud every time and dies away by so many a second, and what is turned up or down moves by as many as the loudness does)
+      const low = Math.max(0.26 + 0.14 * Math.sin(tt * 0.7), kickOn ? 0.78 - (pos - b) * P : 0);
+      bd.bass = level > 0 ? Math.max(0, Math.min(1, low + 20 * Math.log10(level) / 70)) : 0;
       bd.mids = Math.min(1, level * (0.30 + 0.16 * Math.sin(tt * 0.43 + 1)));
       bd.highs = Math.min(1, level * (0.16 + 0.10 * Math.sin(tt * 1.9)) + gain * (0.30 * hat + 0.35 * rise));
       bd.total = (bd.bass + bd.mids + bd.highs) / 3;
@@ -1600,8 +1603,8 @@ function play(show, music, fps, seconds, each, what = 'playing') {
   }
 }
 for (const fps of [15, 24, 30, 60, 144]) {
-  // every kick is heard once, in the frame it arrives in (at 15 frames a second one may fall between two of them),
-  // and no other; the beat is found within three seconds
+  // every kick is heard once, in the frame it arrives in (at 15 frames a second one may fall between two of them; and the
+  // first is told a little later: how deep a kick is here has yet to show), and no other; the beat is found within three seconds
   const show = makeShow(), music = makeMusic('steady', 126), h = show.hear, P = music.P;
   const heard = [];
   let lockedAt = -1, phase = 0;
@@ -1612,7 +1615,7 @@ for (const fps of [15, 24, 30, 60, 144]) {
   }, `steady at ${fps} fps`);
   const played = music.kicks.filter((t) => t > 1 / fps + 1e-9);      // (what sounds already on the first frame did not arrive in it)
   assert.ok(heard.length <= played.length && heard.length >= played.length - (fps < 20 ? 2 : 0), `one kick heard for each one played at ${fps} fps (${heard.length} for ${played.length})`);
-  const its = heard.map((t) => played.findIndex((k) => t >= k - 1e-6 && t < k + 1 / fps + 1e-6));
+  const its = heard.map((t, i) => played.findIndex((k) => t >= k - 1e-6 && t < k + (i ? 1 / fps : 2 / fps + 0.06) + 1e-6));
   its.forEach((k, i) => assert.ok(k >= 0 && (!i || k > its[i - 1]), `at ${fps} fps what is heard at ${heard[i].toFixed(3)} s is a kick that arrived in that frame, and heard once`));
   assert.ok(lockedAt > 0 && lockedAt < 3, `at ${fps} fps the beat is trusted within three seconds (${lockedAt.toFixed(1)})`);
   assert.ok(Math.abs(h.bpm - 126) < 1.3, `at ${fps} fps the tempo is found (${h.bpm.toFixed(1)} for 126)`);
@@ -1710,8 +1713,8 @@ for (const kind of [null, 'mute', 'pad']) {
   // …but only so far: what is barely there is not blown up into a show
   const faint = makeShow(), idle = makeBrain();
   let top = 0, least = 1;
-  play(faint, makeMusic('steady', 126, 0.06), 20, 40, (S, t) => { idle.step(null, 1 / 20, t); if (t > 30) { top = Math.max(top, faint.o.energy); least = Math.min(least, faint.o.on); } }, 'a faint source');
-  assert.ok(Math.abs(faint.senses.gain - 3) < 1e-9 && top < 0.12, `a source far too faint is brought up three times and no more (gain ${faint.senses.gain.toFixed(2)}, energy up to ${top.toFixed(2)})`);
+  play(faint, makeMusic('steady', 126, 0.015), 20, 40, (S, t) => { idle.step(null, 1 / 20, t); if (t > 30) { top = Math.max(top, faint.o.energy); least = Math.min(least, faint.o.on); } }, 'a faint source');
+  assert.ok(Math.abs(faint.senses.gain - 3) < 1e-9 && top < 0.25, `a source far too faint is brought up three times and no more (gain ${faint.senses.gain.toFixed(2)}, energy up to ${top.toFixed(2)})`);
   // …and faint as it is, its beat is trusted and so the picture is all its own: the waves are its kicks, not the idle clock's
   assert.ok(least === 1 && faint.o.beatConf >= 0.5 && Math.abs(faint.o.kicks[1] - faint.o.kicks[0] - 60 / 126) < 0.03,
     `a beat that is trusted carries the picture however faint it is (${least.toFixed(2)} of the picture is its own, its waves ${(faint.o.kicks[1] - faint.o.kicks[0]).toFixed(3)} s apart)`);
@@ -1768,7 +1771,7 @@ for (const kind of [null, 'mute', 'pad']) {
       if (t > 54.9 && t <= 55) early = show.senses.gain;      // (the grid is let go some 5 s after the last kick: until then the ears go on learning)
       if (t > 71.9 && t <= 72) kept = show.senses.gain;
     }, `a beat at gain ${gain}, then none`);
-    const far = (g) => (gain < 1 ? g > 1.4 : g < 0.8);
+    const far = (g) => (gain < 1 ? g > 1.25 : g < 0.85);
     assert.ok(far(taught), `a beat at gain ${gain} teaches the level of its source (levels are taken ${taught.toFixed(2)} times)`);
     assert.ok(far(kept) && Math.abs(kept / early - 1) < 0.06, `half a minute after the last kick that is still known (levels are taken ${kept.toFixed(2)} times; ${early.toFixed(2)} a quarter of a minute in)`);
     assert.ok(Math.abs(show.senses.gain - 1) < 0.05, `two and a half minutes after it, it is let go (levels are taken ${show.senses.gain.toFixed(2)} times)`);

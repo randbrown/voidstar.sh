@@ -63,9 +63,11 @@
 //               (bar and phrase slide, never jump, so that a drop, or the first
 //                kick after a break, becomes beat 1 of a phrase)
 // structure
-//   build       0..1   tension: the kick is away, the more so while highs / energy climb
-//   drop        bool   one step: the kick is back after two seconds and more without it, or
-//                      came in on a sharp step up in energy, or is the first thing out of a silence
+//   build       0..1   tension: the kick of a groove is away, the more so while highs / energy
+//                      climb (where nothing climbs, it is let go after some ten seconds)
+//   drop        bool   one step, that of the kick or up to 50 ms after it: the kick is back after two
+//                      seconds and more without it, or came in on a sharp step up in energy, or
+//                      is the first thing out of a silence
 //   dropEnv     0..1   set by a drop (1; 0.5 for the idle clock's own), decays over ~2 s
 //   dropCount   int
 //   calm        0..1   a quiet passage, or one without a beat (≈ 1 when idle)
@@ -90,7 +92,7 @@
 //     compared with itself one, two, three and four beats earlier, at every tempo
 //     from 80 to 180 (hear(), score()); where that agrees best is the tempo. One
 //     that is held is followed as it drifts, and given up only for another that
-//     has been clearly better for over a second.
+//     has been clearly better for over a second, or a little better for much longer.
 //   · the beat. The onsets of the last seconds are laid over one another bar on
 //     bar (fold()): the beat is where they stand highest (look()). The strongest
 //     of a bar's four beats counts for more than their mean, so a clap on every
@@ -98,14 +100,22 @@
 //     average over some ten seconds, the grid moves over to it.
 //   · the grid never jumps: every correction is paid off as a bounded change
 //     of speed (0.4 … 2 × nominal), so beatPhase is continuous and monotone.
-//   · kicks. A kick is a jump of the rms about as high as the last ones were. On
-//     the beat less will do, and off it, where the music has a kick on all four,
-//     it takes more: so a soft kick is told from a loud note of the bass.
-//   · breaks. Where the kicks stop, the tempo and the beat are kept as they
-//     stand, so that the drop lands on the grid. A chord that enters meanwhile is
-//     as big as a kick, but not as deep: only what is both is the kick come back.
-//     Where the hits keep coming, only smaller, the music was turned down: then
-//     they are measured against how loud it is now.
+//   · kicks. A kick is a jump of the rms about as high as the last ones were, and
+//     as deep: what is high enough is given three frames to show how low it
+//     reaches. On the beat less will do, and off it, where the music has a kick on
+//     all four, it takes more: so a soft kick is told from a loud note of the bass.
+//   · breaks. Where the kicks stop, the tempo and the beat are kept as they stand,
+//     whatever plays on between the beats, so that the drop lands on the grid. A
+//     chord that enters meanwhile is as big as a kick, but not as deep: only what
+//     is both is the kick come back, and what follows it on the beat need only be a
+//     kick again. And if a roll on the snare has been taken for it, it is known by
+//     being what it was before the break: that is the drop.
+//   · what is no break. Hits that keep coming on the beat, only smaller: the music
+//     was turned down, and they are measured against how loud it is now. Another
+//     tempo: this is another piece, its beat is looked for and its kick measured
+//     anew. Kicks as high as ever, but none of them on the beat: the music jumped,
+//     and its beat is looked for again. And what has been struck again and again
+//     for forty seconds is the kick there is now, wherever it falls.
 //
 // ── cost (node 22, one desktop core) ─────────────────────────────────────────
 // About 12 µs a step on average; one with a look at the tempo, five times a second, 45 µs.
@@ -159,7 +169,9 @@ const FIRST = 0.25, FIRST_N = 160;               // a first tempo has to score t
 const LEAST = 0.12, FOLLOW = 0.10;               // the least score of a rival, and of a tempo that is followed as it drifts…
 const LEAST_AWAY = 0.30, FOLLOW_AWAY = 0.25;     // …and while the kick is away
 const BETTER = 0.06;          // a rival has to be better by this much of what the held one lacks…
-const RIVAL_T = 1.2, RIVAL_LOST = 0.4, RIVAL_AWAY = 6;            // …for this long (s): as a rule; with no trust left; with the kick away
+const NEARLY = 0.2;           // …(down to this share of it, its time counts for less: by the square)…
+const RIVAL_T = 1.2, RIVAL_LOST = 0.4, RIVAL_AWAY = 3;            // …for this long (s): as a rule; with no trust left; with the kick away
+const OTHER = 1.02;           // a tempo this much away from the one the kick was last heard at: another piece
 const CONF_LO = 0.08, CONF_HI = 0.26;            // scores that earn no trust, and all of it
 const CONF_KEPT = 0.005;      // what trust loses at a look while the kick is away (it is halved in half a minute)
 
@@ -167,6 +179,8 @@ const CONF_KEPT = 0.005;      // what trust loses at a look while the kick is aw
 const NS = 64, NB = 16;       // a bar is folded into 64 slots, 16 to a beat
 const MOVE = 1.05;            // another quarter of the beat has to say this much more than the one that is held…
 const MOVE_N = 10, MOVE_AVG = 50;                // …on average over the last 50 looks, 10 at the least
+const SETTLE_N = 25;          // looks after a break in which the beat stays where it is: until what was heard in the break is forgotten
+const DRIFT_MAX = 0.05;       // beats by which the grid follows what plays on in a break, at the most
 const SLEW_T = 0.07;          // s: time constant of a phase correction…
 const SLEW_UP = 1.0, SLEW_DN = 0.6;              // …within these bounds on the change of speed
 
@@ -176,10 +190,19 @@ const ON_BEAT = 0.055;        // s: a kick this near the beat is on it
 const PEAK_T = 0.04;          // s in which a kick reaches its full height and depth
 const LATELY = 1.9;           // s: what counts as lately when kicks are counted
 const HIT = 1 / LATELY;       // what one kick adds to that count
-const DEEP = 0.45;            // the kick has gone: only what is this deep, against what it was, is the kick come back
-const ALIKE = 0.6, ALIKE_N = 0.8;                // hits this high against the kick, and this often: it is not gone, only lost sight of
-const REL_RISE = 0.6, REL_DEEP = 0.5, REL_N = 0.75;              // the same against how loud it is now: the music was turned down…
+const AWAY = 0.3;             // the kick has gone: this share of the kicks there are as a rule has come lately, or less
+const SHALLOW = 0.3, DEEP = 0.5;                 // a kick is this deep at the least, against what they were: as a rule; when it has been away
+const BASSY = 2;              // …and where that is not known yet, this deep against the rms (a low note is; a voice, a chord, a hiss are not)
+const WAIT = 0.05;            // s: a kick has this long to get that deep (the analyser sees it later than the wave does)
+const FAINT = 0.5;            // what is no higher than this against how loud it is on the whole is no hit
+const BACK_RISE = 0.7, BACK_LOW = 0.45, EMPTY = 0.35;            // a kick that has been away is this high at the least; or this, on the beat, where nothing has been so deep for a second
+const AGAIN_N = 4, FULLER = 0.75;                // once one is back on the beat, it is a groove again for this many beats; and maybe a fuller one, that its kick stands out of less
+const REL_RISE = 0.6, REL_DEEP = 0.8, REL_N = 0.75, REL_T = 8;   // hits like the kick against how loud it is now, this often, and before it has been away this long (s): the music was turned down…
 const QUIETER = 0.8;          // …if they are no higher than this against the kick as it was: else they are the kick itself, or a roll on the snare
+const ANEW = 40, ANEW_N = 0.4, ANEW_LEAST = 1.1; // s without the kick after which it is whatever is struck, this often against the kick and at the least
+const MOVED = 0.9, MOVED_LIKE = 0.8, MOVED_N = 5;                // off the beat, but as high as the kick is there: a kick; and five in a row like it: the beat is elsewhere
+const OLD_LIKE = 0.6, OLD_T = 20;                // less high or less deep than this against the kick there was, and it is another one; it is the kick for good once it has been for this long (s)
+const REST = 8, REST_T = 12;  // s after which a build with nothing in it but a missing kick is let go, and how fast
 
 const LUT = new Float64Array(256);               // the loudness a byte of the analyser stands for (it covers 70 dB)
 for (let i = 0; i < 256; i++) LUT[i] = Math.pow(10, (i / 255 - 1) * 70 / 20);
@@ -199,20 +222,32 @@ const AB = _i++, AM = _i++, AH = _i++, AE = _i++, LV = _i++;
 const EM = _i++, ES = _i++, HM = _i++, HS = _i++, TM = _i++, TS = _i++;
 // onsets: the spectrum's size, the bin we are in, bins heard so far and for how long, the rms last read and its average
 const NPREV = _i++, KBIN = _i++, NHEARD = _i++, HEARD = _i++, RP = _i++, RAVG = _i++;
-// tempo: period, phase, beats, the correction still to be paid off, trust; whether there is a tempo (2: one taken up again);
-// a rival and how long it has been better; looks since the beat was last moved; the tempo to go back to after a silence
-const PER = _i++, PH = _i++, CNT = _i++, PERR = _i++, CONF = _i++, HELD = _i++, RIVAL = _i++, RIVALT = _i++, LOOKS = _i++, BEFORE = _i++, LEFT = _i++;
+// tempo: period, phase, beats, the correction still to be paid off, trust; whether there is a tempo (2: one whose beat is to be
+// found again); a rival and how long it has been better; looks since the beat was last moved, those it still has to stay, and how far
+// it has drifted in a break; the tempo to go back to after a silence; the one the kick was last heard at
+const PER = _i++, PH = _i++, CNT = _i++, PERR = _i++, CONF = _i++, HELD = _i++, RIVAL = _i++, RIVALT = _i++, LOOKS = _i++, SETTLE = _i++, DRIFT = _i++;
+const BEFORE = _i++, LEFT = _i++, PKICK = _i++;
 const FOUR = _i++, GOFF = _i++, GOFFT = _i++, NBAR = _i++, NPHR = _i++, BPMS = _i++;
-// kicks: the floor a rise is measured from; the last kick's time, height and depth so far, and for how long these are still taken;
-// a kick that is waited for (its depth); how high and deep kicks are; how many there are to a second, lately and as a rule
-const FLOOR = _i++, LASTK = _i++, KPEAK = _i++, KPLOW = _i++, KPEAKT = _i++, KWAIT = _i++, KREF = _i++, KLOW = _i++, KD = _i++, KU = _i++, THERE = _i++;
-// hits like the kick: how many, when; and against how loud it is: the average, the bump we are on and whether it was a kick,
-// a kick's height and depth, how many hits have those, when, and how high and deep they are
-const LIKE = _i++, LIKET = _i++, RFAST = _i++, BUMP = _i++, BUMPK = _i++, KREL = _i++, KBAL = _i++, RLIKE = _i++, RLIKET = _i++, RRISE = _i++, RLOW = _i++;
-// structure: how established the groove is, build (and its peak, let go slowly), calm, drops, a step up in energy, the idle clock's beats
-const GM = _i++, BUILD = _i++, BHOLD = _i++, CALM = _i++, DENV = _i++, DROPT = _i++, STEPT = _i++, STEPPED = _i++, IDLEB = _i++;
+// kicks: the floor a rise is measured from; the last kick's time, height and depth so far, whether it was on the beat (1; 0; -1:
+// there was none), and for how long these are still taken; how long a kick is yet waited for (its depth), and since when
+const FLOOR = _i++, LASTK = _i++, KPEAK = _i++, KPLOW = _i++, KONB = _i++, KPEAKT = _i++, KWAIT = _i++, KFROM = _i++;
+// how loud it is just now; the rise we are on: how high, how deep, whether on the beat, whether a kick; when the last one was over
+const RFAST = _i++, BUMP = _i++, BLOW = _i++, BUMPB = _i++, BUMPK = _i++, BUMPT = _i++;
+// how high kicks are (it fades where none come up to it) and how deep; how high as a rule, on the beat; how many there are to a second,
+// lately and as a rule; how many are on the beat (0..1), and how many in a row were not; how high and deep against how loud it is;
+// and the hits that are as high and deep as that, and all there are: how many to a second. (All this is forgotten in a long silence.)
+const KREF = _i++, KLOW = _i++, KTOP = _i++, KD = _i++, KU = _i++, KON = _i++, KOFF = _i++, KREL = _i++, KBAL = _i++, RLIKE = _i++, ANY = _i++;
+// …and how high and deep those hits are; how many of its kicks are there, and for how long the kick has been away
+const RRISE = _i++, RLOW = _i++, ARISE = _i++, ALOW = _i++, THERE = _i++, GONE = _i++;
+// the kick there was before a silence, or before it was measured anew: how high, how deep; for how long something else has been the kick.
+// How deep anything has been over the last second or so; for how long yet the kick counts as back, though there have been few
+const OLDH = _i++, OLDL = _i++, OLDT = _i++, LOWS = _i++, AGAIN = _i++;
+// structure: how established the groove is; whether nothing has been a drop yet; build (and its peak, let go slowly), calm, drops,
+// a step up in energy, the idle clock's beats
+const GM = _i++, UNTOLD = _i++, BUILD = _i++, BHOLD = _i++, CALM = _i++, DENV = _i++, DROPT = _i++, STEPT = _i++, STEPPED = _i++, IDLEB = _i++;
 const KAMP = _i++, KENV = _i++, EDGEN = _i++;
 const A_D = _i++, A_R = _i++, R_E = _i++;              // arguments and result of near()
+const A_H = _i++, A_L = _i++;                          // arguments of measure()
 const NSTATE = _i;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -225,6 +260,19 @@ function forget(B) {
   const S = B.S;
   B.X.fill(0); B.R.fill(0); B.M.fill(0); B.RAW.fill(0); B.Y.fill(0); B.Z.fill(0); B.AVG.fill(0); B.PEND.fill(0); B.PENDL.fill(0);
   S[NHEARD] = 0; S[HEARD] = 0; S[HELD] = 0; S[RIVAL] = 0; S[RIVALT] = 0; S[LOOKS] = 0; S[FOUR] = 0; S[CONF] = 0;
+}
+
+// What a kick is like in the groove there has been is kept in mind, for when it comes back.
+function remember(S) {
+  if (S[OLDH] === 0 && S[GM] > 0.5) { S[OLDH] = S[KTOP]; S[OLDL] = S[KLOW]; S[OLDT] = 0; }
+}
+
+// From here on a kick is as high as S[A_H] and as deep as S[A_L] (0: that has to show). How loud it is on the whole is measured
+// anew, too; and that a kick is heard again is no drop.
+function measure(S) {
+  remember(S);
+  S[KREF] = S[KTOP] = S[A_H]; S[KLOW] = S[A_L];
+  S[RAVG] = S[RFAST]; S[DROPT] = S[NOW];
 }
 
 // nb more bins have gone by, up to bin S[KBIN]: what rose meanwhile (PEND, and
@@ -343,7 +391,7 @@ function look(B) {
   const S = B.S, SC = B.SC, BB = B.BB, Q = B.Q;
   if (S[NHEARD] < 80) return;
   score(B);
-  const away = S[THERE] < 0.3;                              // the kick has gone: the grid is kept as it is
+  const away = S[THERE] < AWAY;                             // the kick has gone: the grid is kept as it is
 
   // ── the tempo ──
   let bi = I_LO;
@@ -355,7 +403,7 @@ function look(B) {
     let x = d < 0 ? 0.5 * (a - c) / d : 0; x = x > -0.5 ? (x < 0.5 ? x : 0.5) : -0.5;
     bp *= Math.exp(STEP * x);
   }
-  let fresh = S[HELD] === 2;                                // (taken up again after a silence: the beat has to be found)
+  let fresh = S[HELD] === 2;                                // (the beat has to be found again)
   if (fresh) S[HELD] = 1;
   if (S[HELD] === 0) {
     if (bs > FIRST && S[NHEARD] > FIRST_N) { S[PER] = bp; S[HELD] = 1; fresh = true; }
@@ -363,8 +411,9 @@ function look(B) {
     const c = around(B), cs = SC[c], P = S[PER], q = bp / P;
     // (the same tempo, or its double or half: they fit equally well, and the one we have stays)
     const same = (q > 0.96 && q < 1.04) || (q > 1.92 && q < 2.08) || (q > 0.48 && q < 0.52);
-    if (!same && bs > cs + BETTER * (1 - cs) + 0.02 && bs > (away ? LEAST_AWAY : LEAST)) {
-      if (bp > S[RIVAL] * 0.96 && bp < S[RIVAL] * 1.04) S[RIVALT] += LOOK; else { S[RIVAL] = bp; S[RIVALT] = 0; }
+    const lead = (bs - cs) / (BETTER * (1 - cs) + 0.02);
+    if (!same && lead > (away ? 1 : NEARLY) && bs > (away ? LEAST_AWAY : LEAST)) {
+      if (bp > S[RIVAL] * 0.96 && bp < S[RIVAL] * 1.04) S[RIVALT] += LOOK * (lead < 1 ? lead * lead : 1); else { S[RIVAL] = bp; S[RIVALT] = 0; }
       if (S[RIVALT] > (away ? RIVAL_AWAY : S[CONF] > 0.5 ? RIVAL_T : RIVAL_LOST)) { S[PER] = bp; S[RIVALT] = 0; fresh = true; }
     } else S[RIVALT] = S[RIVALT] > LOOK ? S[RIVALT] - LOOK : 0;
     if (!fresh && c > 0 && c < NP - 1 && cs > (away ? FOLLOW_AWAY : FOLLOW)) {
@@ -376,7 +425,13 @@ function look(B) {
       }
     }
   }
-  let u = ((S[HELD] === 0 ? 0 : SC[around(B)]) - CONF_LO) / (CONF_HI - CONF_LO); u = u > 0 ? (u < 1 ? u : 1) : 0; u = u * u * (3 - 2 * u);
+  const sc = S[HELD] === 0 ? 0 : SC[around(B)];
+  if (!away) S[PKICK] = S[PER];
+  else if (S[PKICK] > 0 && sc > LEAST_AWAY && (S[PER] > S[PKICK] * OTHER || S[PER] * OTHER < S[PKICK])) {
+    S[PKICK] = S[PER]; fresh = true;
+    S[A_H] = 0; S[A_L] = 0; measure(S);
+  }
+  let u = (sc - CONF_LO) / (CONF_HI - CONF_LO); u = u > 0 ? (u < 1 ? u : 1) : 0; u = u * u * (3 - 2 * u);
   S[CONF] += (u - S[CONF]) * (u > S[CONF] ? 0.25 : away ? CONF_KEPT : 0.12);
   if (S[HELD] === 0) return;
 
@@ -391,8 +446,11 @@ function look(B) {
     S[PERR] += e - Math.round(e); S[LOOKS] = 0;
   } else {
     // how much speaks for the beat as it stands, and for one a quarter, a half and three quarters later: on
-    // average over the last looks, for at any one of them whatever was struck last stands out
-    const n = S[LOOKS] += 1, a = n < MOVE_AVG ? 1 / n : 1 / MOVE_AVG;
+    // average over the last looks, for at any one of them whatever was struck last stands out. (In a break, and until
+    // that is forgotten, nothing speaks for another: what plays on may well stand between the beats.)
+    const still = away || S[SETTLE] > 0;
+    if (away) S[SETTLE] = SETTLE_N; else if (still) S[SETTLE] -= 1;
+    const n = still ? S[LOOKS] : S[LOOKS] += 1, a = still ? 0 : n < MOVE_AVG ? 1 / n : 1 / MOVE_AVG;
     let e0 = 0, bq = 0, eb = 0;
     S[A_R] = 0.11;
     for (let j = 0; j < 4; j++) {
@@ -403,13 +461,19 @@ function look(B) {
       if (j === 0) e0 = S[R_E];
       if (Q[j] > Q[bq]) { bq = j; eb = S[R_E]; }
     }
-    if (bq > 0 && Q[bq] > MOVE * Q[0] && n >= MOVE_N && !away) {
+    if (bq > 0 && !still && Q[bq] > MOVE * Q[0] && n >= MOVE_N && S[THERE] > 0.8) {
       const e = bq / 4 + eb;
       S[PERR] += e > 0.5 ? e - 1 : e; S[LOOKS] = 0;
-    } else S[PERR] += e0 * (away ? 0.08 : 0.35);
+    } else {
+      let e = e0 * 0.35;
+      if (away) { e = S[DRIFT] + e0 * 0.08; e = (e > DRIFT_MAX ? DRIFT_MAX : e < -DRIFT_MAX ? -DRIFT_MAX : e) - S[DRIFT]; S[DRIFT] += e; } else S[DRIFT] = 0;
+      S[PERR] += e;
+    }
   }
 
-  // is there a kick on all four beats of the bar? the least of them, against the strongest rise anywhere
+  // is there a kick on all four beats of the bar? the least of them, against the strongest rise anywhere (where the
+  // kick has stopped, that stands as it was)
+  if (S[NOW] - S[LASTK] > 1.3 * S[PER]) return;
   const FZ = B.FZ;
   let mx = 1e-9, mn = 1e9;
   for (let i = 0; i < NS; i++) if (FZ[i] > mx) mx = FZ[i];
@@ -469,13 +533,14 @@ function run(B, audio) {
     // Better than that number is the wave it was taken from, and of that its end: the app smooths the rms (its "react
     // smooth", which is on unless the performer turns it off), some of its sources give a wave twice as long as
     // others, and a kick that is smeared is no jump. (A wave with nothing in it is not what a source with an rms
-    // sounds like: then the number stands.)
+    // sounds like: then the number stands. And so it does where it says that there is nothing: a source the performer
+    // has left out goes on handing over its wave, for its meter, with an rms of 0.)
     const wave = audio.waveform;
     if (wave instanceof Uint8Array) {
       const n = wave.length, from = n > WAVE ? n - WAVE : 0;
       let q = 0;
       for (let i = from; i < n; i++) { const d = wave[i] - 128; q += d * d; }
-      if (q > 0) { inR = Math.sqrt(q / (n - from)) / 128; readR = true; }
+      if (q > 0 && !(readR && inR < 0.001)) { inR = Math.sqrt(q / (n - from)) / 128; readR = true; }
     }
     // a spectrum is a list with a length that is a number (its bins are read further down: each a finite number, or empty)
     spec = audio.spectrum;
@@ -490,8 +555,9 @@ function run(B, audio) {
   const lvl = inR > 0 ? inR : 0.5 * inT;
   const present = hasSpec && lvl > RMS_ON;
   if (present) {
-    // sound after a real silence: remember for how long it has been back
-    if (S[QUIET] > HOLD + 0.5 * FADE) S[BACK] = 0; else S[BACK] += h;
+    // sound after a real silence: remember for how long it has been back. It may be another piece: how deep a kick is
+    // has to show again, and it may well be less high
+    if (S[QUIET] > HOLD + 0.5 * FADE) { remember(S); S[BACK] = 0; S[KLOW] = 0; S[KREF] *= 0.35; } else S[BACK] += h;
     S[QUIET] = 0;
   } else { S[QUIET] += h * (hasSpec ? 1 : 2.5); S[BACK] = 1e3; }
   u = (S[QUIET] - HOLD) / FADE; u = u > 0 ? (u < 1 ? u : 1) : 0;
@@ -592,8 +658,10 @@ function run(B, audio) {
   } else S[IDLEB] = 0;
   const bin = Math.floor(now / FDT), nb = bin - S[KBIN];
   S[KBIN] = bin;
-  if (S[QUIET] > FORGOTTEN) { if (S[NHEARD] > 0) forget(B); PEND.fill(0); PENDL.fill(0); S[HEARD] = 0; }
-  else {
+  if (S[QUIET] > FORGOTTEN) {
+    if (S[NHEARD] > 0) { forget(B); S.fill(0, KREF, ANY + 1); S[GM] = 0; S[OLDH] = 0; S[UNTOLD] = 1; }
+    PEND.fill(0); PENDL.fill(0); S[HEARD] = 0;
+  } else {
     // (the sound is back after a silence: at the tempo there was)
     if (S[LEFT] !== 0 && present) { S[LEFT] = 0; if (S[HELD] !== 0) { S[PER] = S[BEFORE]; S[HELD] = 2; } }
     if (nb > 0 && hear(B, nb) && present) { look(B); if (S[HELD] !== 0) S[BEFORE] = S[PER]; }
@@ -603,68 +671,110 @@ function run(B, audio) {
   // ── 7 · kicks ────────────────────────────────────────────────────────────
   // how many there are to a second: lately, and as a rule (which is learnt while they come)
   const kF = Math.exp(-h / LATELY);
-  S[KD] *= kF; S[LIKE] *= kF; S[RLIKE] *= kF;
-  const lately = S[KD];
-  let there = S[KU] > 0.1 ? lately / S[KU] : 1;      // …the one over the other: about 1 in a groove, 0 when the kick has gone
-  if (there < ALIKE && S[LIKE] > ALIKE_N * S[KU]) there = ALIKE;
+  S[KD] *= kF; S[RLIKE] *= kF; S[ANY] *= kF;
+  const lately = S[KD], there = S[KU] > 0.1 ? lately / S[KU] : 1, away = there < AWAY;      // …the one over the other: about 1 in a groove, 0 when the kick has gone
   S[THERE] = there;
-  S[KU] += (S[KD] - S[KU]) * (1 - Math.exp(-h / (there > 0.5 ? 12 : 40)));
+  S[GONE] = away ? S[GONE] + h : 0;
+  S[KU] += (S[KD] - S[KU]) * (1 - Math.exp(-h / (there > 0.5 ? 12 : 90)));
   u = (there - 0.15) / 0.4; u = u > 0 ? (u < 1 ? u : 1) : 0;
   const groove = u * u * (3 - 2 * u);
+
+  // where in the beat we are (where frames are long, what is seen in this one may have come well before it)
+  const off = (ph + S[PERR] - Math.round(ph + S[PERR])) * P, late = h > 1 / 60 ? h - 1 / 60 : 0;
+  const onBeat = conf >= 0.5 && off < ON_BEAT + late && off > -ON_BEAT;
 
   // how far the rms stands above where it last came to rest, and how loud the lowest of it is (43..140 Hz of a spectrum of 512 bins)
   const rise = r - S[FLOOR], low = hasSpec ? LUT[PREV[E[1] > 2 ? 1 : 0]] + LUT[PREV[E[1] - 1]] : 0;
   S[FLOOR] = r < S[FLOOR] ? r : S[FLOOR] + rise * (1 - Math.exp(-h / 0.06));
-  S[KREF] *= Math.exp(-h / (there > 0.3 ? 12 : 30));
+  S[KREF] *= Math.exp(-h / (away ? 120 : 12));
+  let isBack = false;
+  if (S[OLDH] > 0 && there > 0.5) { S[OLDT] += h; if (S[OLDT] > OLD_T) S[OLDH] = 0; }
   if (S[KPEAKT] > 0) {
     // the last kick, still on its way up: how high it goes, and how deep
     if (rise > S[KPEAK]) S[KPEAK] = rise;
     if (low > S[KPLOW]) S[KPLOW] = low;
+    // Is it the one there was before a silence, or before a kick was measured anew? (Its depth tells: no roll on the snare
+    // comes near it.) Then that is a drop, whatever was taken for the kick meanwhile, and a kick is again what it was.
+    if (S[OLDH] > 0 && S[KPEAK] > BACK_LOW * S[OLDH] && S[KPLOW] > DEEP * S[OLDL]) {
+      if (there < 0.25 || S[KREF] < OLD_LIKE * S[OLDH] || S[KLOW] < OLD_LIKE * S[OLDL]) { S[KREF] = S[KTOP] = S[OLDH]; S[KLOW] = S[OLDL]; S[KD] = HIT; isBack = true; }
+      S[OLDH] = 0;
+    }
     S[KPEAKT] -= h;
     if (S[KPEAKT] <= 0) {
-      S[KREF] += (S[KPEAK] - S[KREF]) * (S[KPEAK] > S[KREF] ? 0.5 : 0.2);
-      if (S[KLOW] === 0) S[KLOW] = S[KPLOW]; else if (there >= 0.3) S[KLOW] += (S[KPLOW] - S[KLOW]) * 0.15;
+      const top = S[KPEAK], deep = S[KPLOW];
+      S[KREF] += (top - S[KREF]) * (top > S[KREF] ? 0.5 : 0.2);
+      if (S[KLOW] === 0) S[KLOW] = deep; else if (!away) S[KLOW] += (deep - S[KLOW]) * (deep > S[KLOW] ? 0.15 : 0.02);
+      // where nearly all are on the beat, and then five in a row as high as ever are not, the beat is looked for again
+      if (S[KONB] > 0) {
+        S[KOFF] = 0; S[KON] += (1 - S[KON]) * 0.1;
+        if (there > 0.6) S[KTOP] += (top - S[KTOP]) * (S[KTOP] === 0 ? 1 : 0.1);
+      } else if (S[KONB] === 0) {
+        if (top > MOVED_LIKE * S[KTOP]) S[KOFF] += 1;
+        if (S[KON] > 0.8 && S[KOFF] >= MOVED_N) { S[HELD] = 2; S[KOFF] = 0; }
+        if (S[KOFF] < 2) S[KON] -= S[KON] * 0.1;
+      }
     }
   }
 
-  // Turned down (or another, quieter piece): what a kick was against the loudness then, these hits are against the
-  // loudness now, and they come as often. Then that is how high and how deep a kick is from here on.
+  // every rise, once it is over: is it a hit, and is it one like the kick?
   S[RFAST] += (r - S[RFAST]) * (1 - Math.exp(-h / 1.2));
-  if (jump > 0) { if (rise > S[BUMP]) S[BUMP] = rise; } else if (S[BUMP] > 0) {
-    const rel = S[BUMP] / (S[RFAST] + 0.002), bal = low / (r + 0.002);
+  if (jump > 0) {
+    if (S[BUMP] === 0) { S[BUMPB] = onBeat || conf < 0.5 ? 1 : 0; S[BLOW] = 0; }
+    if (rise > S[BUMP]) S[BUMP] = rise;
+    if (low > S[BLOW]) S[BLOW] = low;
+  } else if (S[BUMP] > 0) {
+    if (low > S[BLOW]) S[BLOW] = low;
+    const top = S[BUMP], deep = S[BLOW], rel = top / (S[RFAST] + 0.002), bal = deep / (r + 0.002);
     if (S[BUMPK] > 0) {
       if (S[KREL] === 0) { S[KREL] = rel; S[KBAL] = bal; }
-      else if (there >= 0.3) { S[KREL] += (rel - S[KREL]) * 0.15; S[KBAL] += (bal - S[KBAL]) * 0.15; }
+      else if (!away) { S[KREL] += (rel - S[KREL]) * 0.15; S[KBAL] += (bal - S[KBAL]) * 0.15; }
     }
-    if (rel > REL_RISE * S[KREL] && bal > REL_DEEP * S[KBAL] && now - S[RLIKET] > KICK_GAP) {
-      S[RLIKET] = now; S[RLIKE] += HIT;
-      S[RRISE] += (S[BUMP] - S[RRISE]) * 0.4; S[RLOW] += (low - S[RLOW]) * 0.4;
-      // (and the first that is heard again is no drop)
-      if (there < 0.5 && S[RLIKE] > REL_N * S[KU] && S[RRISE] < QUIETER * S[KREF]) { S[KREF] = S[RRISE]; S[KLOW] = S[RLOW]; S[DROPT] = now; }
+    if (top > FAINT * S[RFAST] + 0.004 && now - S[BUMPT] > KICK_GAP) {
+      S[BUMPT] = now; S[ANY] += HIT;
+      v = HIT / S[ANY]; S[ARISE] += (top - S[ARISE]) * v; S[ALOW] += (deep - S[ALOW]) * v;
+      if (S[BUMPB] > 0 && rel > REL_RISE * S[KREL] && bal > REL_DEEP * S[KBAL]) {
+        S[RLIKE] += HIT;
+        v = HIT / S[RLIKE]; S[RRISE] += (top - S[RRISE]) * v; S[RLOW] += (deep - S[RLOW]) * v;
+      }
+      // Turned down: what a kick was against the loudness then, these hits are against the loudness now, and they come as often,
+      // on the beat. Or nothing like the kick has come for long, but something else has all the while: that is the kick there is now.
+      if (there < 0.5 && S[GONE] < REL_T && S[RLIKE] > REL_N * S[KU] && S[RRISE] < QUIETER * S[KREF]) { S[A_H] = S[RRISE]; S[A_L] = S[RLOW]; measure(S); }
+      if (S[GONE] > ANEW && S[ANY] > ANEW_N * S[KU] && S[ANY] > ANEW_LEAST) { S[A_H] = S[ARISE]; S[A_L] = S[ALOW]; S[GONE] = 0; measure(S); }
     }
     S[BUMP] = 0; S[BUMPK] = 0;
   }
 
-  // a kick is a jump of the rms about as high as the last ones were; on the beat less will do
-  // (and where frames are long, it may have come well before the one it is seen in)
+  // a kick is a jump of the rms about as high as the last ones were; on the beat less will do. Off it, where there is a kick
+  // on all four, it takes more (but what is as high as the kick is as a rule will do, if there is none on the beat meanwhile)…
   let realKick = false;
-  const off = (ph + S[PERR] - Math.round(ph + S[PERR])) * P, late = h > 1 / 60 ? h - 1 / 60 : 0;
-  const onBeat = conf >= 0.5 && off < ON_BEAT + late && off > -ON_BEAT;
-  let thr = conf >= 0.5 ? (onBeat ? 0.4 : S[FOUR] > 0.5 ? 1.4 : 0.72) : 0.6;
-  if (there < 0.3 && thr < 0.7) thr = 0.7;
+  const between = conf >= 0.5 && !onBeat && S[FOUR] > 0.5;
+  let thr = conf >= 0.5 ? (onBeat ? 0.4 : between ? 1.4 : 0.72) : 0.6;
+  // (one that has been away has to be nearly as high as ever, unless there was nothing deep before it: noise that swells up to
+  // the drop may have left it no room to be louder. Those that come after it are a groove's again)
+  if (S[AGAIN] > 0) S[AGAIN] -= h;
+  const gone = away && S[AGAIN] <= 0, bare = gone && onBeat && S[LOWS] < EMPTY * S[KLOW];
+  v = S[LOWS] * Math.exp(-h); S[LOWS] = low > v ? low : v;
+  if (gone && thr < BACK_RISE) thr = bare ? BACK_LOW : BACK_RISE;
   thr *= S[KREF];
-  if (rise > ALIKE * S[KREF] && rise > 0.1 * S[RAVG] + 0.004 && jump > 0.7 * ALIKE * S[KREF] && S[KREF] > 0 && low > DEEP * S[KLOW] && now - S[LIKET] > KICK_GAP) { S[LIKET] = now; S[LIKE] += HIT; }
+  if (between && there < 0.6 && S[KTOP] > 0 && thr > MOVED * S[KTOP]) thr = MOVED * S[KTOP];
+  // …and it is deep, too: that is waited for, a frame or three (where it is not known yet how deep a kick is here, it is taken for one then)
+  const waited = S[KWAIT] > 0;
   S[KWAIT] -= h;
-  // (while the kick is away, its depth is waited for: a frame or three)
-  if (present && rise > thr && jump > 0.7 * thr && rise > 0.25 * S[RAVG] + 0.004 && now - S[LASTK] > KICK_GAP && S[KPEAKT] <= 0) S[KWAIT] = there < 0.3 ? (h < 0.03 ? 0.05 : 1.7 * h) : 1e-9;
-  if (S[KWAIT] > 0 && (there >= 0.3 || low > DEEP * S[KLOW])) {
+  if (S[KPEAKT] <= 0) {
+    if (!waited) { S[KPEAK] = 0; S[KFROM] = now; }
+    if (present && rise > thr && jump > 0.7 * thr && rise > (conf >= 0.5 && (!gone || bare) ? 0.25 : FAINT) * S[RAVG] + 0.004 && now - S[LASTK] > KICK_GAP) S[KWAIT] = h < 0.03 ? WAIT : 1.7 * h;
+    if (S[KWAIT] > 0 && rise > S[KPEAK]) S[KPEAK] = rise;                  // (by the time it is told it may be on its way down)
+  }
+  if (S[KWAIT] > 0 ? low > (S[KLOW] > 0 ? (gone ? DEEP : SHALLOW) * S[KLOW] : BASSY * r) : waited && S[KLOW] === 0) {
     realKick = true;
-    S[LASTK] = now; S[KPEAK] = rise; S[KPLOW] = low; S[KPEAKT] = PEAK_T; S[KWAIT] = 0; S[BUMPK] = 1;
+    S[LASTK] = S[KFROM]; S[KPLOW] = low; S[KPEAKT] = PEAK_T; S[KWAIT] = 0; S[BUMPK] = 1;
+    S[KONB] = conf >= 0.5 ? (onBeat ? 1 : 0) : -1;
+    if (gone && onBeat) { S[AGAIN] = AGAIN_N * P; S[KREF] *= FULLER; }
     if (S[KREF] === 0) S[KREF] = rise;
     S[KD] += HIT;
     if (conf >= 0.5) S[GM] += (1 - S[GM]) * 0.1;     // a groove is established by some ten kicks on a grid
   }
-  if (there < 0.3) S[GM] *= Math.exp(-h / 90);       // …and remembered through the longest breaks
+  if (away) S[GM] *= Math.exp(-h / 300);             // …and remembered through the longest breaks
 
   // ── 8 · structure ────────────────────────────────────────────────────────
   const trendH = (S[HM] - S[HS]) / (S[HS] + 0.08), trendT = (S[TM] - S[TS]) / (S[TS] + 0.08);
@@ -674,8 +784,9 @@ function run(B, audio) {
   const fall = u * u * (3 - 2 * u);
   u = (0.4 - there) / 0.38; u = u > 0 ? (u < 1 ? u : 1) : 0;
   const sustain = u * u * (3 - 2 * u);
-  v = 0.12 + 0.33 * sustain + 0.70 * climb;
-  let buildT = on * (S[GM] < 0.5 ? 2 * S[GM] : 1) * (1 - groove) * (1 - 0.8 * fall) * (v < 1 ? v : 1);
+  // (that the kick is away says less and less where nothing else happens: the piece may be over. And without a beat there is no build)
+  v = 0.12 + 0.33 * sustain * (S[GONE] > REST ? Math.exp((REST - S[GONE]) / REST_T) : 1) + 0.70 * climb;
+  let buildT = on * (S[GM] < 0.5 ? 2 * S[GM] : 1) * (conf < 0.5 ? 2 * conf : 1) * (1 - groove) * (1 - 0.8 * fall) * (v < 1 ? v : 1);
   // idle has its own slow swell, so "a drop" still happens now and then with the sound off
   let vDrop = false;
   if (idleW > 0) {
@@ -690,14 +801,15 @@ function run(B, audio) {
   let bhold = S[BHOLD] - h / 1.5;
   if (build > bhold) bhold = build;
 
-  // a real kick is a drop if it lands on a sharp step up in (bass-weighted) energy, is the first
-  // thing out of a silence, or is the kick of a groove come back after two seconds and more without it
+  // a real kick is a drop if it lands on a sharp step up in (bass-weighted) energy, is the first thing
+  // out of a silence (and a low one; and once, unless there has been a groove since: somebody who speaks
+  // and pauses is no string of drops), or is the kick of a groove come back after two seconds and more without it
   if (S[STEPT] > 0) S[STEPT] -= h;
   if (S[EM] > 1.8 * (S[ES] + 0.03) && S[EM] - S[ES] > 0.10 && on > 0.5) { if (S[STEPPED] === 0) { S[STEPPED] = 1; S[STEPT] = 0.8; } } else S[STEPPED] = 0;
   let drop = false, dropAmp = 0;
   const refr = P * 8 > 4 ? P * 8 : 4;                // s between drops
-  if (realKick && now - S[DROPT] > refr && now > 1.5) {
-    if (S[BACK] < 0.35 || S[STEPT] > 0 || (S[GM] > 0.5 && lately < 0.5 * HIT && (there < 0.25 || (there < 0.55 && bhold >= 0.30)))) { drop = true; dropAmp = 1; }
+  if (isBack) { if (now - S[DROPT] > 1) { drop = true; dropAmp = 1; } } else if (realKick && S[OLDH] === 0 && now - S[DROPT] > refr && now > 1.5) {
+    if ((S[BACK] < 0.35 && low > BASSY * r && (S[GM] > 0.5 || S[UNTOLD] > 0)) || S[STEPT] > 0 || (S[GM] > 0.5 && lately < 0.5 * HIT && (there < 0.25 || (there < 0.55 && bhold >= 0.30)))) { drop = true; dropAmp = 1; }
   }
   if (vDrop && !drop) { drop = true; dropAmp = 0.5 * idleW; }
   S[DENV] *= Math.exp(-h / DROP_T);
@@ -705,7 +817,7 @@ function run(B, audio) {
   if (drop) {
     if (dropAmp > S[DENV]) S[DENV] = dropAmp;
     // (a groove has to go on after its drop, or the next kick is none)
-    if (dropAmp === 1) { S[DROPT] = now; S[STEPT] = 0; S[GM] *= 0.6; bhold = 0; anchor = true; }
+    if (dropAmp === 1) { S[DROPT] = now; S[STEPT] = 0; S[UNTOLD] = 0; S[GM] *= 0.6; bhold = 0; anchor = true; }
   }
   S[BHOLD] = bhold;
 
@@ -867,7 +979,7 @@ export function makeBrain() {
     S.fill(0); B.ringT.fill(-1e6); B.specR.fill(0); B.edges.fill(0); B.PREV.fill(0); B.Q.fill(0);
     forget(B);
     S[PER] = P_IDLE; S[BPMS] = 60 / P_IDLE;
-    S[LASTK] = -1e6; S[LIKET] = -1e6; S[RLIKET] = -1e6; S[DROPT] = -1e6;
+    S[LASTK] = -1e6; S[BUMPT] = -1e6; S[DROPT] = -1e6; S[UNTOLD] = 1;
     S[QUIET] = 1e3; S[BACK] = 1e3;
     S[IN_DT] = NaN; S[IN_T] = NaN;
     o.dt = 0;
