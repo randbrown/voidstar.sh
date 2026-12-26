@@ -68,6 +68,9 @@ That's it. UI controls are generated from `params`. Persistence is automatic. Th
 - **`autoPhase: { steps: [...] }`** — declares the topbar `phase` button's behaviour (one partial
   param dict applied per interval). Omit it and the button reads "phase n/a".
 - **`maxDpr`** — per-quale DPR cap on top of the global 1.5× (heavy raymarchers declare `1.0`).
+  A quale that governs its own internal resolution may declare more (Guardian: `2.25`): on a small
+  dense screen (a phone) it then gets a finer canvas, up to 1080p's worth of pixels, unless the
+  performer has set a cap (`qualia.perf.dpr`).
 - **`autoPick: false`** — opts the quale out of every *automatic* picker (auto-cycle,
   `randomQuale()`, the audience vote ballot); explicit selection (dropdown, `quale()`,
   next/prev) still reaches it. The [`null`](./fx/null.js) quale — the blank default that
@@ -162,6 +165,11 @@ five.
 // toggle — on/off button
 { id: 'audioBindBass', label: 'bass→pulse', type: 'toggle',
   default: true }
+
+// … or, with `momentary`, a key: `true` does something once and the quale puts
+// it back to `false` itself (`qualia.setParam`). Audience phones show a button.
+{ id: 'dive', label: 'dive now', type: 'toggle',
+  momentary: true, default: false }
 
 // select — dropdown
 { id: 'palette', label: 'palette', type: 'select',
@@ -293,7 +301,7 @@ import { lmToCanvas, getMirror, getRotation } from '../video.js';
 
 | Concern | Owner |
 |---|---|
-| DPR scaling (cap 1.5×) | `core.js` — `resize(w, h, dpr)` is called with backing-buffer pixels already scaled |
+| DPR scaling (cap 1.5×, see `maxDpr`) | `core.js` — `resize(w, h, dpr)` is called with backing-buffer pixels already scaled |
 | Param UI generation | `ui.js` — built from your `params` schema |
 | Param persistence | `presets.js` + `core.js` — saved per-fx in localStorage automatically |
 | FX switching / canvas recreation | `core.js` — calls your `dispose()` then a fresh `create()` |

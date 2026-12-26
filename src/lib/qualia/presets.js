@@ -45,6 +45,9 @@ export function loadFxParams(fxId) {
   catch { return null; }
 }
 export function saveFxParams(fxId, params) {
+  // A debounced save of this fx that is still waiting holds older values: it
+  // must not land on top of these.
+  if (_fxSavePending?.fxId === fxId) _fxSavePending = null;
   try { localStorage.setItem(fxParamsKey(fxId), JSON.stringify(params)); } catch {}
 }
 
@@ -53,8 +56,8 @@ export function saveFxParams(fxId, params) {
 // JSON.stringify + localStorage.setItem PER call — a CC knob ride or a pattern
 // driving qualia.setParam (~50–100 msg/s) landed a blocking storage write per
 // message on the main thread, exactly the jank that starves the Strudel
-// cyclist. Coalesce to one write ~250 ms after the last change; flush on fx
-// swap / page hide so nothing is lost.
+// cyclist. Coalesce to at most one write every 250 ms; flush on fx swap / page
+// hide so nothing is lost.
 let _fxSaveTimer = null;
 let _fxSavePending = null; // { fxId, params } — latest only
 export function saveFxParamsDebounced(fxId, params) {

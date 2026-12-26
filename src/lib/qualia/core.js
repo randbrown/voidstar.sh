@@ -27,6 +27,10 @@ import { computeChannels, resolveParams, makeChannelSnapshot, modWeightKey } fro
 import { WebGLRenderer, LinearSRGBColorSpace } from 'three';
 
 const DEFAULT_DPR_CAP = 1.5;
+// How far a quale that asks for more than the default cap (`maxDpr` above it)
+// may go: a canvas of 1080p's pixels. That is a denser picture on a phone's
+// small screen, and no change on a laptop or a stage output.
+const DENSE_MAX_PIXELS = 1920 * 1080;
 // Tolerance subtracted from the viz frame-cap interval so a cap set to the
 // panel's own refresh (e.g. 60 on a 60Hz display) isn't silently halved when
 // rAF delivers a frame a hair early. Scaled down to the actual tick length in
@@ -121,6 +125,7 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
   }
 
   let dprCap   = DEFAULT_DPR_CAP;
+  let dprCapSet = false;     // the performer (or code) has set the cap: nothing goes above it
   let zen      = false;
   let paused   = false;
   let renderSuspended = false;
@@ -251,7 +256,12 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
     // Quale-declared maxDpr (heavy raymarchers etc) clamps further on top of
     // the global cap. Lower wins.
     const fxCap = activeMod?.maxDpr;
-    const effectiveCap = (typeof fxCap === 'number') ? Math.min(dprCap, fxCap) : dprCap;
+    let effectiveCap = (typeof fxCap === 'number') ? Math.min(dprCap, fxCap) : dprCap;
+    // A quale that governs its own resolution may declare more than the default
+    // cap: it is honoured on small dense screens, unless a cap has been set.
+    if (!dprCapSet && fxCap > dprCap) {
+      effectiveCap = Math.max(dprCap, Math.min(fxCap, Math.sqrt(DENSE_MAX_PIXELS / Math.max(1, w * h))));
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, effectiveCap);
     canvas.width  = Math.max(1, Math.floor(w * dpr));
     canvas.height = Math.max(1, Math.floor(h * dpr));
@@ -407,6 +417,11 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
   /** Programmatic param set — used by Strudel live-coding hook. */
   function setParam(fxId, paramId, value) {
     if (!activeMod || activeMod.id !== fxId || !activePanel) return false;
+    // A pattern (or a live coder) writes the option "6" as the number 6.
+    if (typeof value === 'number') {
+      const opts = activeMod.params?.find((p) => p.id === paramId)?.options;
+      if (opts && !opts.includes(value) && opts.includes(String(value))) value = String(value);
+    }
     activePanel.setValue(paramId, value);
     baseParams[paramId] = value;
     field.params[paramId] = value;
@@ -663,7 +678,7 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
   // touching the pause transport state.
   function setRenderSuspended(v) { renderSuspended = !!v; }
   function isRenderSuspended()   { return renderSuspended; }
-  function setDprCap(v) { dprCap = Math.max(0.5, v); applyDpr(); }
+  function setDprCap(v) { dprCap = Math.max(0.5, v); dprCapSet = true; applyDpr(); }
   function getDprCap()  { return dprCap; }
   /** Cap the visual frame rate. fps 0 (or falsy) = uncapped. Audio sampling +
    *  reactivity are unaffected — only the fx render + overlay composite

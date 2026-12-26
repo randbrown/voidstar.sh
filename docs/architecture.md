@@ -253,7 +253,9 @@ Cross-context audio is bridged for two consumers:
 **Visuals**
 - Target **30+ fps at 1080p on an integrated GPU**; stretch 60.
 - Global DPR cap **1.5×** (a 1920×1080 viewport → ≤ 2880×1620 backing buffer). Heavy fragment
-  shaders may declare `maxDpr: 1.0` to halve fragment work on hi-DPI screens.
+  shaders may declare `maxDpr: 1.0` to halve fragment work on hi-DPI screens. A quale that governs
+  its own internal resolution (Guardian) may declare more than 1.5: phones then get a finer canvas,
+  never more than 1080p's pixels, and never more than a cap the performer set.
 - The hot path (`update` + `render`) must allocate **zero** per frame. Pre-allocate in `create()`,
   reuse buffers/Path2D/ImageData forever. (Current allocation hotspots are tracked in the backlog.)
 
@@ -296,6 +298,10 @@ Two unrelated pipelines:
 
 `qualem.js` encodes the **whole-experience snapshot** (all params/presets, sparse-diffed against
 schema defaults, gzip + base64url, device-fingerprinted) — the basis for shareable scene URLs.
+Recalling one (`applyQualem` in `page-init.js`) puts the recalled quale back to its defaults and lays
+the saved values over them, right before `core.setActive()` and with nothing awaited in between: any
+param a pattern or a knob moves saves *all* of the old look's params again. A look recalled while an
+earlier one still waits for the device list takes its place.
 
 A qualem is the *whole* experience, so the panel's **new** and **random** buttons clear the
 performance state too (`clearPerformanceState` in `page-init.js`): loops, the freeze stack and —

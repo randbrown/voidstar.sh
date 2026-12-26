@@ -330,6 +330,16 @@ The host reduces every connected participant into `field.crowd` once per react-t
 `modulation.js`). All-zero when nobody's entangled (identity for any modulator), so a quale that
 modulates against `crowd.*` simply sees 0 during a solo set.
 
+### Live values on the phones
+
+The host sends a whitelisted param's base value when it has changed (`T.VALUES`, every 200 ms at
+most), and once more after any change a phone asked for, whether it was taken or not. A phone keeps
+the newest value and shows it once the participant has let go of the control and 1.2 s have passed
+since their own change. It is never dropped: a value is sent only once, so the control would stay on
+one the stage no longer has. A toggle declared `momentary: true` (Guardian's *dive now*) is a key,
+not a state: phones show a button and every tap sends `true`. `scripts/check-qualia-entangle-values.mjs`
+runs the real host against the real phone page.
+
 ### Security model
 
 Host-side ingress is solid: every param passes `clampToSpec` against the manifest, votes are checked

@@ -24,6 +24,8 @@ import { motionSupported, requestMotionPermission, createMotionInput, motionFeat
 
 const POSE_INTERVAL_MS = 66;     // ~15Hz upstream
 const PARAM_DEBOUNCE_MS = 40;
+const OWN_CHANGE_MS = 1200;      // a participant's change stands this long: there, and back again
+const TOUCH_MS = 8000;           // a finger on a slider, a menu held open: at most this long
 const PREFS_KEY = 'voidstar.entangle.cam';
 const CAM_H_MIN = 20, CAM_H_MAX = 70;   // preview height, vh
 
@@ -104,9 +106,9 @@ export async function initEntangleClient(root) {
 
   let manifest = { activeFx: null, fxList: [], modes: { pose: false, param: false, vote: false, phase: false }, crowdReacts: false, params: [] };
   let myVote = null;
-  // Live-synced controls, keyed by param id → { input, type, lastEdit }. Lets
-  // host / auto-phase value updates (T.VALUES) move the sliders without
-  // clobbering a control the participant is actively dragging.
+  // Live-synced controls, keyed by param id → { p, input, held, own, next, timer }.
+  // Lets host / auto-phase value updates (T.VALUES) move the sliders without
+  // clobbering a control the participant has in hand (see settle()).
   const paramInputs = new Map();
   let phaseProgEl = null;
 
@@ -130,21 +132,42 @@ export async function initEntangleClient(root) {
   transport.on(T.MANIFEST, (m) => { if (m && typeof m === 'object') { manifest = m; renderControls(); } });
   transport.on(T.KICK, () => { teardown(); setStatus('The performance has ended. Thanks for entangling. ⊛', 'end'); });
 
-  // Live value-sync — host / auto-phase moved a param; reflect it on our slider
-  // unless the participant is actively touching that control.
+  // Live value-sync — the host, auto-phase or the quale itself moved a param;
+  // reflect it on our control.
   transport.on(T.VALUES, (delta) => {
     if (!delta || typeof delta !== 'object') return;
-    const now = performance.now();
     for (const id in delta) {
       const ctl = paramInputs.get(id);
       if (!ctl) continue;
-      if (document.activeElement === ctl.input) continue;       // user focused
-      if (now - ctl.lastEdit < 1200) continue;                  // recently dragged
-      const v = delta[id];
-      if (ctl.type === 'toggle') ctl.input.checked = !!v;
-      else ctl.input.value = v;
+      ctl.p.value = ctl.next = delta[id];        // p: a re-render starts from here
+      settle(ctl);
     }
   });
+
+  // Show the stage's newest value once the participant has let go of the control
+  // and their own change had time to get there and back. Until then it waits; it
+  // is never dropped: the stage sends a value once, so the control would stay on
+  // one the stage no longer has, and a tap on a switch would do the opposite.
+  function settle(ctl) {
+    clearTimeout(ctl.timer);
+    if (ctl.next === undefined) return;
+    const wait = Math.max(ctl.held, ctl.own) - performance.now();
+    if (wait > 0) { ctl.timer = setTimeout(settle, wait, ctl); return; }
+    if (ctl.p.type === 'toggle') ctl.input.checked = !!ctl.next;
+    else ctl.input.value = ctl.next;
+    ctl.next = undefined;
+  }
+  // A finger leaves a slider wherever on the page it is lifted. A menu stays open
+  // after that; it was never opened if the touch turned out to be a scroll.
+  // Settled only after this event: Firefox ends a drag by putting the slider
+  // where the finger was once more, and sends that if it is not there any longer.
+  const letGo = (e) => {
+    for (const ctl of paramInputs.values()) {
+      if (ctl.held && (ctl.p.type === 'range' || e.type === 'pointercancel')) { ctl.held = 0; setTimeout(settle, 0, ctl); }
+    }
+  };
+  window.addEventListener('pointerup', letGo, true);
+  window.addEventListener('pointercancel', letGo, true);
 
   // Crowd phase-shift progress (host → all).
   transport.on(T.PHASEPROG, (p) => {
@@ -575,8 +598,7 @@ export async function initEntangleClient(root) {
       btn.textContent = '⟳ shift the phase';
       btn.addEventListener('click', () => {
         try { transport.send(T.PHASE, 1); } catch {}
-        btn.classList.add('on');
-        setTimeout(() => btn.classList.remove('on'), 180);
+        flash(btn);
       });
       phaseProgEl = el('div', 'ent-phaseprog');
       phaseProgEl.textContent = 'tap together with the observers to advance';
@@ -589,32 +611,51 @@ export async function initEntangleClient(root) {
 
   function paramControl(p) {
     const row = el('div', 'ent-param');
+    if (p.type === 'toggle' && p.momentary) {
+      // A key, not a switch: every tap presses it, however long the last press
+      // takes to come back from the stage.
+      const btn = el('button', 'ent-bigbtn'); btn.type = 'button';
+      btn.textContent = p.label;
+      btn.addEventListener('click', () => { sendParam(p.id, true); flash(btn); });
+      row.appendChild(btn);
+      return row;
+    }
     const label = el('label'); label.textContent = p.label;
     row.appendChild(label);
-    // Mark a control as locally edited so incoming value-sync leaves it alone.
-    const stamp = (ctl) => { ctl.lastEdit = performance.now(); };
+    const control = (input) => {
+      const ctl = { p, input, held: 0, own: 0, next: undefined, timer: 0 };
+      paramInputs.set(p.id, ctl);
+      return ctl;
+    };
+    const touch = (ctl) => { ctl.held = performance.now() + TOUCH_MS; };
+    // The participant's own change: what the stage said before it is older.
+    const edit = (ctl, value) => {
+      ctl.own = performance.now() + OWN_CHANGE_MS;
+      ctl.next = undefined;
+      p.value = value;
+      sendParam(p.id, value);
+    };
     if (p.type === 'range') {
       const input = document.createElement('input');
       input.type = 'range'; input.min = p.min; input.max = p.max; input.step = p.step;
       input.value = (p.value ?? (p.min + p.max) / 2);
-      const ctl = { input, type: 'range', lastEdit: 0 };
-      input.addEventListener('input', () => { stamp(ctl); sendParam(p.id, parseFloat(input.value)); });
-      paramInputs.set(p.id, ctl);
+      const ctl = control(input);
+      input.addEventListener('pointerdown', () => touch(ctl));
+      input.addEventListener('input', () => edit(ctl, parseFloat(input.value)));
       row.appendChild(input);
     } else if (p.type === 'toggle') {
       const input = document.createElement('input');
       input.type = 'checkbox'; input.checked = !!p.value;
-      const ctl = { input, type: 'toggle', lastEdit: 0 };
-      input.addEventListener('change', () => { stamp(ctl); sendParam(p.id, input.checked); });
-      paramInputs.set(p.id, ctl);
+      const ctl = control(input);
+      input.addEventListener('change', () => edit(ctl, input.checked));
       label.prepend(input);
     } else if (p.type === 'select') {
       const sel = document.createElement('select');
       for (const o of (p.options || [])) { const opt = document.createElement('option'); opt.value = opt.textContent = o; sel.appendChild(opt); }
       if (p.value != null) sel.value = p.value;
-      const ctl = { input: sel, type: 'select', lastEdit: 0 };
-      sel.addEventListener('change', () => { stamp(ctl); sendParam(p.id, sel.value); });
-      paramInputs.set(p.id, ctl);
+      const ctl = control(sel);
+      sel.addEventListener('pointerdown', () => touch(ctl));
+      sel.addEventListener('change', () => { ctl.held = 0; edit(ctl, sel.value); });   // picked: the menu is closed
       row.appendChild(sel);
     }
     return row;
@@ -622,6 +663,7 @@ export async function initEntangleClient(root) {
 
   function section(title) { const s = el('section', 'ent-sect'); const h = el('h3'); h.textContent = title; s.appendChild(h); return s; }
   function el(tag, cls) { const e = document.createElement(tag); if (cls) e.className = cls; return e; }
+  function flash(btn) { btn.classList.add('on'); setTimeout(() => btn.classList.remove('on'), 180); }
 
   // Camera controls — parity with the performer's own camera: size + orientation
   // (mirror / flip / rotate). Each applies live to the compositor and to the

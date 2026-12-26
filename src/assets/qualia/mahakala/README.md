@@ -4,6 +4,15 @@ Textures for the **Mahakala** quale (`src/lib/qualia/fx/mahakala.js`): the
 face of the deity is a real mask, photographed and baked so the shader can
 turn it in parallax, open its jaw, move its eyes and repaint it.
 
+The **Guardian** quale (`src/lib/qualia/fx/guardian.js`) builds one of its
+worlds on the same mask, in its own beads, yarn and candy
+(`src/lib/qualia/fx/guardian/world-mahakala.js`). It takes the shape and
+nothing else: the height in `home-relief.png` is the ground his face stands
+on, and the anchors in `home.json` say where the features go. It never loads
+the photograph. That world carries its own copy of the anchors it needs (the
+eyes, the skulls and the mouth), so moving one means copying it into `ART`
+there too. `npm run check` fails while they disagree.
+
 | File | What |
 |---|---|
 | `home-color.webp` | 1024 px RGBA cutout of the mask (straight alpha). The mouth cavity is cut out so the quale can burn a fire behind the teeth. |

@@ -156,6 +156,7 @@ export function manifestParam(spec, value) {
   const m = { id: spec.id, label: spec.label || spec.id, type: spec.type };
   if (spec.type === 'range') { m.min = spec.min ?? 0; m.max = spec.max ?? 1; m.step = spec.step ?? 0.01; }
   if (spec.type === 'select') m.options = spec.options || [];
+  if (spec.type === 'toggle' && spec.momentary) m.momentary = true;
   if (value !== undefined) m.value = value;
   return m;
 }
