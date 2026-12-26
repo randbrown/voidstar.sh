@@ -865,7 +865,7 @@ export default {
   sky: 22,                  // which of its traits is the hour of its sky (what is lit takes a little of its colour)
   chunk: CHUNK,
   diveAt: 0.80,
-  morphRate: 0.05,            // a new face about every twenty seconds
+  morphRate: 0.05,            // a new face about every half a minute
   kinds: 3,                   // 0 the lotus, an eye in every petal, and its aureole · 1 the iris alight, a sun · 2 satellites
 
   /** The face it wakes with. `kind` is which set-piece this world plays. */

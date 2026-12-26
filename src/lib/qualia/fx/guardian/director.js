@@ -37,16 +37,27 @@ const makeWorld = () => ({
 const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 /** A level, envelope or phase from the ears: whatever arrives, a number from 0 up to `hi`. */
 const heard = (v, hi = 1) => (v > 0 ? (v < hi ? v : hi) : 0);
+/** Seconds from now to the bar line nearest to `sec` seconds from now (never one that is much too soon). */
+function toBarLine(sec, o) {
+  const bar = 4 * o.period, phase = heard(o.barPhase);
+  const land = (Math.round(phase + sec / bar) - phase) * bar;
+  return land < 0.75 * sec ? land + bar : land;
+}
 
+export const LIFE = 39;    // seconds from waking to the dive, and…
+export const FALL = 24;    // …seconds the dive takes, at pace 1, for a world that does not say
 const RUSH = 0.9;          // the fastest a hurried life is run through, in lives a second
 const WIND = 0.6;          // …and how much of that haste a build makes: it has bars to go, a drop has none
 const STIR = 0.12;         // a build that has only begun to stir already keeps a world from leaving
+export const HOLD = 60;    // the longest a build may hold a world at the brink for its drop (seconds)
+const AGAIN = 1.7;         // how much faster the opening goes by once it has been seen (a look recalled, the quale come back to)
 const LEAN = 0.15;         // how far into its dive a world leans over the brink as the tension peaks (a fraction of the fall)
 
 /**
  * @param {Record<string, object>} types  world descriptors by id (must include `sigil`)
- * @param {{ seed: number, index: number, visits?: Record<string, number> }} memory  where the journey stands
- *        (kept by the caller across activations): its seed, how many worlds in, and how many of each kind so far
+ * @param {{ seed: number, index: number, visits?: Record<string, number>, opened?: boolean }} memory  where the journey
+ *        stands (kept by the caller across activations): its seed, how many worlds in, how many of each kind so far, and
+ *        whether an opening has been seen to its end
  */
 export function makeDirector(types, memory) {
   const journeyTypes = Object.keys(types).filter((id) => id !== 'sigil');
@@ -62,15 +73,16 @@ export function makeDirector(types, memory) {
     w: 0,                      // dive progress 0..1
     hurry: false,              // a dive has been asked for (by the performer, or by a drop)
     grip: 1,                   // the world's hold on its set-piece: let go when it is hurried, taken up again after
-    letGo: 1.25,               // …and how fast it lets go, per second (set when it is hurried, by how much there is to let go of)
+    letGo: 1.8,                // …and how fast it lets go, per second (set when it is hurried, by how much there is to let go of)
     pull: 0.8,                 // …and how fast it is going just now, per second: + taking up, - letting go
     piece: 1,                  // …as the worlds get it: how much of the set-piece may show
     diving: false,             // past the brink: the dive is under way and will complete
+    left: Infinity,            // seconds until the next one begins, as things stand (0: under way, or about to; held: never)
     hold: 0,                   // seconds spent waiting at the brink for the next world's shader
     wait: 0,                   // …and for the music: the bar line
     held: 0,                   // …or the drop that a build is holding the world open for
     lean: 0, leaning: 0,       // …while it leans over the brink: how far, in u (and the first of the two followers that give it mass)
-    diveRate: 0,               // how fast u runs through this dive
+    diveRate: 0, aim: 0,       // how fast u runs through this dive, and how fast it should, to land where it is to
     build: 0, drop: 0,         // the music's tension and its release, for whoever wants to answer them
     kick: 0,                   // the kick's envelope with a few milliseconds of attack: a hit lands as a push, not a one-frame step
     bass: 0, mids: 0, highs: 0, // the bands, likewise given mass: what they move has weight
@@ -193,7 +205,7 @@ export function makeDirector(types, memory) {
   }
 
   let started = false, redeal = false, rewind = false, hurried = false, again = false, lastMode = '', lastPalette = '', lastLook = '';
-  let lastBeat = -1, lastBar = -1;
+  let lastBeat = -1, lastBar = -1, swift = 1;
   // A journey chosen afresh starts at its beginning.
   function toTheStart() {
     rewind = false;
@@ -207,6 +219,7 @@ export function makeDirector(types, memory) {
     deal(nx2, memory.index + 1, inp, nxt.type);
     S.u = 0; S.w = 0; S.hurry = false; S.grip = 1; S.piece = 1; S.hold = 0; S.wait = 0; S.held = 0; S.lean = S.leaning = 0; S.dir = 1; S.vel = 1; S.diving = false;
     lastMode = inp.mode; lastPalette = inp.palette; lastLook = inp.look;
+    swift = memory.opened ? AGAIN : 1;
     started = true;
   }
 
@@ -233,7 +246,7 @@ export function makeDirector(types, memory) {
     const o = inp.o;
     const pace = inp.pace > 0 ? clamp(inp.pace, 0.05, 8) : 1;
     const energy = heard(o.energy), kickEnv = heard(o.kickEnv), bass = heard(o.bass), mids = heard(o.mids), highs = heard(o.highs);
-    const dS = dt * (0.55 + 0.9 * energy) * Math.sqrt(pace);
+    const dS = dt * (0.357 + 0.585 * energy) * Math.sqrt(pace);
     S.t += dS;
     S.kick += (kickEnv - S.kick) * ease(dt, kickEnv > S.kick ? 34 : 70);
     S.bass += (bass - S.bass) * ease(dt, bass > S.bass ? 22 : 40);
@@ -269,6 +282,8 @@ export function makeDirector(types, memory) {
     // ── the world's life ──
     const d = cur.desc;
     const diveAt = d.diveAt;
+    const door = cur.type === 'sigil' ? swift : 1;
+    const fall = (1 - diveAt) / (d.diveSec || FALL) * Math.pow(pace, 0.75) * door;    // how fast u runs through a dive at this pace
     // What the ears make of the music (all optional: without them the journey runs on its own clock).
     // The grid is trusted only at a tempo music can have.
     const locked = o.beatConf >= 0.5 && o.period > 0.2 && o.period < 2.5;
@@ -292,24 +307,28 @@ export function makeDirector(types, memory) {
     // step (no jolt at either end). The dive is then the one large motion, not a
     // set-piece played through in a blink before it. How long the letting go
     // takes is settled when the hurry begins, by how far the set-piece has
-    // drawn the camera back: half a second when there is little to let go of,
-    // longer from far out, so that the camera comes home no faster than a dive travels.
-    if (called && !hurried) {
+    // drawn the camera back (half a second when there is little to let go of,
+    // longer from far out, a little less of it with a drop on its way), so that
+    // the camera comes home hardly faster than it dives. A hurry called off, as
+    // when a build comes to nothing, is measured in the same way: what the world
+    // takes up again is the set-piece as it stands by then.
+    if (called !== hurried) {
       const c = fill(cur, S.u, inp);
+      c.piece = 1;
       cur.desc.frame(inp.aspect, cur.desc.events(c, bareE), fullCam);
       c.piece = 0;
       cur.desc.frame(inp.aspect, cur.desc.events(c, bareE), bareCam);
       const far = Math.abs(Math.log(fullCam[2] / bareCam[2]));
-      S.letGo = 1 / clamp(0.55 + 0.35 * (far > 0 ? far : 0), 0.55, 1.2);
+      S.letGo = 1 / Math.min(0.55 / (called ? haste : 1) + 3.6 * (far > 0 ? far : 0), winding && !S.hurry ? 3.2 : 4.2);
     }
     hurried = called;
-    // (called off half-way, as when a build comes to nothing, it turns gently: the camera never bounces)
-    const pull = called ? -S.letGo * haste : 0.8;
+    // (called off half-way it turns gently: the camera never bounces)
+    const pull = called ? -S.letGo : Math.min(0.8, S.letGo);
     S.pull = S.grip > 0 && S.grip < 1 ? S.pull + (pull - S.pull) * ease(dt, 8) : pull;
     S.grip = clamp(S.grip + dt * S.pull, 0, 1);
     S.piece = S.grip * S.grip * (3 - 2 * S.grip);
     if (!S.diving) {
-      let rate = pace * diveAt / (d.lifeSec || 22);
+      let rate = pace * diveAt / (d.lifeSec || LIFE) * door;
       const journeying = inp.auto || S.hurry || cur.type === 'sigil';
       if (journeying && cur.type !== 'sigil') {
         rate *= 1 - 0.25 * heard(o.calm) * heard(o.on);    // a quiet passage lingers
@@ -321,6 +340,7 @@ export function makeDirector(types, memory) {
       // than its smaller motions can be followed; and not before, or the rush would carry the world into a
       // set-piece on the way)
       if (called) rate = Math.max(rate * smooth(1 - 0.15 * S.letGo, 1, S.grip), haste * Math.min(RUSH, (diveAt - S.u) / 0.5 + 0.12) * smooth(0.04, 0, S.piece));
+      S.left = journeying ? Math.max(0, diveAt - S.u) / Math.max(rate, 1e-6) : Infinity;
       if (journeying) S.dir = 1;
       // held: the life plays forward and back between waking and the brink
       else if (S.u >= diveAt - 0.12) S.dir = -1;
@@ -328,7 +348,8 @@ export function makeDirector(types, memory) {
       // the turn is eased, never a bounce (and a hold that begins near the brink walks back from it)
       S.vel += (S.dir - S.vel) * ease(dt, journeying ? 4 : Math.max(0.9, rate / 0.04));
       S.u = Math.max(0, S.u + rate * dt * S.vel);
-      if (!journeying && S.u > diveAt - 0.002) S.u = diveAt - 0.002;
+      // (what a world stands beyond the brink as it is held is a lean like any other: it straightens up from there)
+      if (!journeying && S.u > diveAt - 0.002) { S.lean += S.u - (diveAt - 0.002); S.u = diveAt - 0.002; }
       if (S.u < diveAt) { S.wait = 0; S.held = 0; }          // (away from the brink no wait is running)
       else {
         // at the brink: go only if the next world can be drawn…
@@ -343,21 +364,14 @@ export function makeDirector(types, memory) {
           let go;
           if (!locked) go = true;
           else if (S.hurry || cur.type === 'sigil') go = newBeat || !!o.drop || S.wait > 1.2;
-          else if (build > STIR && S.held < 24) { go = false; S.held += dt; S.wait = 0; }
+          else if (build > STIR && S.held < HOLD) { go = false; S.held += dt; S.wait = 0; }
           else go = newBar || S.wait > 4.5;
           if (go) {
             S.diving = true;
             S.wait = 0; S.held = 0;
             S.u += S.lean; S.lean = S.leaning = 0;           // (it falls from where it leant)
             // how long the fall takes: as asked, but landing on a bar line
-            let dur = (d.diveSec || 5) / Math.sqrt(pace);
-            if (locked) {
-              const bar = 4 * o.period;
-              let land = (1 - heard(o.barPhase)) * bar;
-              if (land < dur * 0.7) land += bar * Math.ceil((dur * 0.7 - land) / bar);
-              dur = land;
-            }
-            S.diveRate = (1 - S.u) / dur;
+            S.diveRate = S.aim = locked ? (1 - S.u) / toBarLine((1 - S.u) / fall, o) : fall;
           } else S.wait += dt;
         } else {
           // …or it is waited for, but not for long once another could go in its place
@@ -380,24 +394,30 @@ export function makeDirector(types, memory) {
       S.lean += (S.leaning - S.lean) * kl;
     } else {
       // The music may shift under a dive (a stall; the bars falling into place on the first drop): it lands on
-      // the bar line nearest to where it was going to all the same.
-      const left = 1 - S.u;
-      if (locked && left > 0.2 * (1 - diveAt)) {
-        const bar = 4 * o.period, phase = heard(o.barPhase);
-        const land = (Math.round(phase + left / (S.diveRate * bar)) - phase) * bar;
-        if (land > 0.3) S.diveRate += (clamp(left / land, 0.6 * S.diveRate, 1.6 * S.diveRate) - S.diveRate) * ease(dt, 3);
+      // the bar line nearest to where it was going to all the same. And it follows the pace it is given until it
+      // is three quarters down: with a grid, to another bar line once it would be most of a bar out.
+      const left = 1 - S.u, rest = left / (1 - diveAt);
+      if (!locked) { if (rest > 0.25) S.aim = fall; }
+      else if (rest > 0.1) {
+        let to = left / S.aim;
+        if (rest > 0.25 && (Math.abs(left / fall - to) > Math.max(3 * o.period, 0.12 * to) || to < 0.75 * left / fall)) to = left / fall;
+        S.aim = left / toBarLine(to, o);
       }
+      S.left = 0;
+      S.diveRate += (clamp(S.aim, 0.6 * S.diveRate, 1.6 * S.diveRate) - S.diveRate) * ease(dt, 3);
       S.u += dt * S.diveRate;
     }
     if (S.u >= 1) {
       // the bottom of the dive: the nested world is the world
       const spent = cur;
+      if (spent.type === 'sigil') memory.opened = true;
       cur = nxt; nxt = nx2; nx2 = spent;
       S.cur = cur; S.nxt = nxt;
       memory.index += 1;
       visits[cur.type] += 1;
       deal(nx2, memory.index + 1, inp, nxt.type);
       S.u = 0; S.hurry = again; again = false; S.hold = 0; S.wait = 0; S.held = 0; S.lean = S.leaning = 0; S.dir = 1; S.diving = false;
+      S.left = (cur.desc.lifeSec || LIFE) / pace;
       S.switched = true;
     }
 

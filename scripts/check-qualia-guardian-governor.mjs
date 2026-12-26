@@ -4,8 +4,14 @@
 import assert from 'node:assert/strict';
 import { rng } from '../src/lib/qualia/fx/guardian/util.js';
 import { makeGovernor, sizing, DETAILS, LEVELS } from '../src/lib/qualia/fx/guardian/governor.js';
+import { LIFE, FALL } from '../src/lib/qualia/fx/guardian/director.js';
+import { WORLDS } from '../src/lib/qualia/fx/guardian/worlds.js';
 
 const BOTTOM = LEVELS[LEVELS.length - 1];
+// The journey at pace 1: how long the opening takes, a world with the dive out of it, and when it is `s` seconds since the
+// n-th world landed (the first is 0): what a venue meets, and when, is set by these.
+const DOOR = WORLDS.sigil.lifeSec + WORLDS.sigil.diveSec, LAP = LIFE + FALL;
+const world = (n, s) => DOOR + n * LAP + s;
 
 // what `detail` comes to, in pixels, on the screens it is used on
 {
@@ -25,9 +31,9 @@ const BOTTOM = LEVELS[LEVELS.length - 1];
 // full detail (the part that goes with the pixels) and `fixed` ms whatever the
 // pixels, frames landing on the display's refresh; and around the governor,
 // what guardian.js does with it. px: the canvas's pixels at full detail; finest:
-// how much finer than that the canvas is, each way (a phone's). The opening is the sigil (cheap) for 1.1 s,
-// then a dive of 2.6 s into the first world; a world lasts 27 s, its last 4.9 s
-// a dive (world: seconds of world between dives of 5 s, where they come thick).
+// how much finer than that the canvas is, each way (a phone's). The journey is the director's at pace 1: the
+// sigil (cheap), the opening's dive into the first world, and then worlds with a dive at the end of each
+// (world: seconds of world between two dives, where they come thick).
 // hidden: the page is hidden (no frames of its own; update() goes on).
 // covered: the frames stop without the page being called hidden. hold: detail
 // is set by hand. again: the times at which the quale is disposed and made anew.
@@ -52,19 +58,19 @@ function venue(v) {
     const p = val(v.px, t) || 1920 * 1080;
     if (p !== px) { px = p; const s = g.canvas(p, v.finest); if (s !== scale) { changes.push({ t, from: scale, to: s, canvas: true }); scale = s; } }
     // update(): the journey moves on, and the governor block
-    let did = false, heavy = 0, world = 0;
+    let did = false, heavy = 0, nth = 0;
     if (!v.cap || t - upd >= 1 / v.cap - 0.002) {
       const gap = t - upd, dt = Math.min(0.1, Math.max(1 / 240, gap));
       upd = t; did = true; ta += dt;
-      if (dive0 < 0 && ta >= 1.1) dive0 = ta;
-      const life = v.world ? v.world + 5 : 27, u = ta - dive0, w = (u - 2.6) % life;
-      const diving = dive0 >= 0 && (u < 2.6 || w >= (v.world || 22.1));
-      heavy = dive0 < 0 ? 0 : u < 2.6 ? (u / 2.6) ** 2 : 1;
-      world = Math.max(0, Math.floor((u - 2.6) / life));
-      if (first < 0 && dive0 >= 0 && u >= 2.6) first = t;
+      if (dive0 < 0 && ta >= WORLDS.sigil.lifeSec) dive0 = ta;
+      const life = v.world || LIFE, opening = WORLDS.sigil.diveSec, u = ta - dive0, w = (u - opening) % (life + FALL);
+      const diving = dive0 >= 0 && (u < opening || w >= life);
+      heavy = dive0 < 0 ? 0 : u < opening ? (u / opening) ** 2 : 1;
+      nth = Math.max(0, Math.floor((u - opening) / (life + FALL)));
+      if (first < 0 && dive0 >= 0 && u >= opening) first = t;
       clock += dt; drew = true; plain = dive0 < 0; busy = diving || t - born < 0.6;
       if (clock >= 0.5) {
-        const s = g.step(clock, diving, hold || hidden, gap);
+        const s = g.step(clock, diving, hold || hidden, gap, diving ? 0 : dive0 < 0 ? WORLDS.sigil.lifeSec - ta : life - w);
         clock = 0;
         if (s !== scale) {
           assert.ok(!diving, 'nothing changes in the middle of a dive');
@@ -79,7 +85,7 @@ function venue(v) {
     let ms = 1000 / 60;
     if (!still) {
       const sh = (hold ? 1 : scale * scale) * px / (1920 * 1080);
-      const cost = did ? (1 - heavy) * (0.8 + 1.2 * sh) + heavy * ((val(v.fixed, t) || 0) + val(v.full, t, world) * sh) : 0.3;
+      const cost = did ? (1 - heavy) * (0.8 + 1.2 * sh) + heavy * ((val(v.fixed, t) || 0) + val(v.full, t, nth) * sh) : 0.3;
       if (v.free) { debt += Math.max(D, cost); ms = Math.max(1, Math.floor(debt / D + 1e-9)) * D; debt -= ms; }
       else ms = Math.max(1, Math.ceil(cost / D - 1e-9)) * D;
       ms += (rnd() * 2 - 1) * (v.jitter ?? 0.3);
@@ -116,8 +122,8 @@ function venue(v) {
   const unseen = venue({ hz: 30, full: 8, seconds: 4 * HOUR, hidden: (t) => t < 4 });
   assert.deepEqual(unseen.changes.filter((c) => c.t < 60).map((c) => c.to), [BOTTOM, 1], `a slow output of unknown pace is looked at once, at the bottom, and never walked down (${told(unseen)})`);
   assert.equal(unseen.changes.length, 2, `and that look is not taken again in four hours (${told(unseen)})`);
-  for (let at = 5; at < 11; at += 0.25) {
-    const r = venue({ hz: 30, full: 8, seconds: 40, hidden: (t) => t < 4, stall: (t) => (Math.abs(t - at) < 0.017 ? 300 : 0) });
+  for (let at = world(0, 0.5); at < world(0, 6.5); at += 0.25) {
+    const r = venue({ hz: 30, full: 8, seconds: world(0, 36), hidden: (t) => t < 4, stall: (t) => (Math.abs(t - at) < 0.017 ? 300 : 0) });
     assert.ok(r.scale === 1 && r.changes.length <= 2, `a stall among the frames it compares does not leave it at the bottom (stall at ${at} s: ${told(r)})`);
   }
   const lives = venue({ hz: 30, full: 8, seconds: 600, hidden: (t) => t % 150 < 6, again: [148, 298, 448] });
@@ -136,15 +142,15 @@ function venue(v) {
   assert.ok(made.at(119) === 0.72 && made.changes.every((c) => c.t < 120) && made.scale === 0.72, `made again, it starts from the level it had found (${told(made)})`);
   const mixed = venue({ hz: 60, full: (t, w) => (w % 2 ? 25 : 8), seconds: HOUR });
   assert.ok(mixed.scale === 0.72 && mixed.changes.length <= 7, `worlds of unequal weight: the level that holds the heaviest, not a change with every world (${told(mixed)})`);
-  const thick = venue({ hz: 60, full: 25, seconds: 120, world: 0.7 });
+  const thick = venue({ hz: 60, full: 25, seconds: 10 * LAP, world: 0.7 });
   assert.ok(thick.scale === 0.72 && thick.changes.length === 1, `dives with hardly a second between them: a look carries across them, and a weak GPU is still found (${told(thick)})`);
   const small = venue({ hz: 60, px: 618 * 1372, full: 200, seconds: 600 });
   assert.ok(small.scale === 0.42 && small.changes[0].t < small.first + 15 && small.frameMs < 17.5, `a phone's GPU, on a small canvas of fine pixels: far down, as soon, and it holds the pace there (${told(small)})`);
   // a page still busy loading while the opening plays: its frames come slowly, and are not the display's pace
-  for (const load of [17, 30]) for (const secs of [2, 4, 7, 12]) for (const full of [6, 25, 36, 80]) {
+  for (const load of [17, 30]) for (const secs of [2, world(0, -1.5), world(0, 0.5), world(0, 3.5), world(0, 8.5)]) for (const full of [6, 25, 36, 80]) {
     const v = { hz: 60, full, seconds: 300 }, calm = venue(v), r = venue({ ...v, stall: (t) => (t < secs ? load : 0) });
     assert.ok(r.frameMs < calm.frameMs * 1.05 && r.scale === calm.scale, `a start on a page that is busy for ${secs} s ends where a quiet one does (world ${full} ms, ${load} ms more a frame: ${r.frameMs.toFixed(1)} ms at ${r.scale}, not ${calm.frameMs.toFixed(1)} at ${calm.scale}; ${told(r)})`);
-    if (full === 6) assert.ok(r.under(0.85) < 5 && r.under(1) < 40, `and a GPU with time to spare hardly notices (${told(r)})`);
+    if (full === 6) assert.ok(r.under(0.7) < 5 && r.under(1) < 2.2 * LAP, `and a GPU with time to spare hardly notices (${told(r)})`);
   }
   const g30 = venue({ hz: 30, full: 47, seconds: 600 });
   assert.ok(g30.under(0.72) < 9, `it is there at once, not level by level, and looks at the bottom once more (${told(g30)})`);
@@ -155,8 +161,8 @@ function venue(v) {
   // comes by one step at a time after the dives, and stays only while frames come at sixty
   const half = Math.sqrt(1.5), phone = (v) => venue({ hz: 120, px: 576 * 1070, finest: 1.5, ...v });
   const roomy = phone({ full: 12, seconds: 900 });
-  assert.ok(roomy.changes.length === 2 && roomy.at(roomy.first + 10) === half && roomy.at(roomy.first + 45) === 1.5 && roomy.scale === 1.5 && roomy.frameMs < 9,
-    `a phone with time to spare: a finer picture within ten seconds of the first world, the screen's own with the next, at the display's pace (${told(roomy)}; ${roomy.frameMs.toFixed(1)} ms)`);
+  assert.ok(roomy.changes.length === 2 && roomy.at(roomy.first + 10) === half && roomy.at(roomy.first + 20) === 1.5 && roomy.scale === 1.5 && roomy.frameMs < 9,
+    `a phone with time to spare: a finer picture within ten seconds of the first world, the screen's own within twenty, at the display's pace (${told(roomy)}; ${roomy.frameMs.toFixed(1)} ms)`);
   const some = phone({ full: 30, seconds: 4 * HOUR });
   assert.ok(some.scale === half && some.frameMs < 17.5 && some.under(half, 60) < 60 && some.changes.length <= 14, `one with some: the step that still comes at sixty (${told(some)}; ${some.frameMs.toFixed(1)} ms)`);
   const none = phone({ full: 47, seconds: 4 * HOUR });
@@ -168,13 +174,13 @@ function venue(v) {
   const slowOut = phone({ hz: 30, full: 12, seconds: 300 });
   assert.ok(slowOut.scale === 1.5 && slowOut.frameMs < 34, `a 30 Hz output: finer where frames come as they did (${told(slowOut)})`);
   // it warms up in the hand, and its GPU slows down: back to full detail within seconds, then the step that holds
-  const warm = phone({ full: (t) => (t < 300 ? 12 : 30), seconds: HOUR });
-  assert.ok(warm.at(299) === 1.5 && warm.at(310) === 1 && warm.scale === half && warm.under(1) === 0 && warm.changes.length <= 14, `a phone that throttles gives the luxury up at once, and no more than that (${told(warm)})`);
-  const hot = phone({ full: (t) => (t < 300 ? 12 : 120), seconds: HOUR });
-  assert.ok(hot.at(315) < 1 && hot.scale === 0.6 && hot.frameMs < 17.5, `one that throttles badly goes on down from there, as any slow GPU does (${told(hot)}; ${hot.frameMs.toFixed(1)} ms)`);
+  const warm = phone({ full: (t) => (t < world(4, 10) ? 12 : 30), seconds: HOUR });
+  assert.ok(warm.at(world(4, 9)) === 1.5 && warm.at(world(4, 15)) === 1 && warm.scale === half && warm.under(1) === 0 && warm.changes.length <= 14, `a phone that throttles gives the luxury up at once, and no more than that (${told(warm)})`);
+  const hot = phone({ full: (t) => (t < world(4, 10) ? 12 : 120), seconds: HOUR });
+  assert.ok(hot.at(world(4, 25)) < 1 && hot.scale === 0.6 && hot.frameMs < 17.5, `one that throttles badly goes on down from there, as any slow GPU does (${told(hot)}; ${hot.frameMs.toFixed(1)} ms)`);
   // something else slows the page for a while: the finer picture goes, and comes back
-  const load = phone({ full: 12, seconds: 3000, stall: (t) => (t >= 300 && t < 330 ? 25 : 0) });
-  assert.ok(load.at(299) === 1.5 && load.scale === 1.5 && load.under(1) < 60, `half a minute of load costs it the finer picture for a while (${told(load)})`);
+  const load = phone({ full: 12, seconds: 3000, stall: (t) => (t >= world(4, 5) && t < world(4, 35) ? 25 : 0) });
+  assert.ok(load.at(world(4, 4)) === 1.5 && load.scale === 1.5 && load.under(1) < 60, `half a minute of load costs it the finer picture for a while (${told(load)})`);
   const kept = phone({ full: 12, seconds: 400, again: [120, 240] });
   assert.ok(kept.at(119) === 1.5 && kept.changes.every((c) => c.t < 120) && kept.scale === 1.5, `made again, it starts as fine as it was (${told(kept)})`);
   const turned = phone({ full: 12, seconds: 400, px: (t) => (t < 200 ? 576 * 1070 : t < 300 ? 576 * 1010 : 960 * 1070) });
@@ -185,10 +191,10 @@ function venue(v) {
   assert.ok(hopeless.scale === 1 && hopeless.changes.length <= 5 && hopeless.changes.every((c) => c.t < 600), `where pixels are not the cost it looks, checks once, and stays at full detail (${told(hopeless)})`);
 
   // hitches are not a slow GPU
-  for (const ms of [100, 250, 1600, 5000]) for (const at of [2, 5.3, 9.1, 14.7, 22.4, 31]) quiet({ hz: 60, full: 6, seconds: 60, stall: (t) => (Math.abs(t - at) < 0.009 ? ms : 0) }, `a stall of ${ms} ms at ${at} s costs no detail`);
-  for (const at of [3, 8.2, 20, 33.3]) quiet({ hz: 60, full: 6, seconds: 60, timing: (i, ms, t) => (t >= at && t < at + 0.6 ? ms * 2 : ms) }, `doubled frames for 0.6 s at ${at} s cost no detail`);
-  const passing = venue({ hz: 60, full: 6, seconds: 240, timing: (i, ms, t) => (t >= 10 && t < 16 ? ms * 2 : ms) });
-  assert.ok(passing.scale === 1 && passing.at(150) === 1, `a step taken for a passing load (six seconds of doubled frames) is undone within two minutes (${told(passing)})`);
+  for (const ms of [100, 250, 1600, 5000]) for (const at of [1, 5.3, world(0, -1), world(0, 1), world(0, 4.7), world(0, 12.4), world(0, LIFE + 3)]) quiet({ hz: 60, full: 6, seconds: world(1, 10), stall: (t) => (Math.abs(t - at) < 0.009 ? ms : 0) }, `a stall of ${ms} ms at ${at} s costs no detail`);
+  for (const at of [3, world(0, 1), world(0, 9), world(0, 22)]) quiet({ hz: 60, full: 6, seconds: world(0, 40), timing: (i, ms, t) => (t >= at && t < at + 0.6 ? ms * 2 : ms) }, `doubled frames for 0.6 s at ${at} s cost no detail`);
+  const passing = venue({ hz: 60, full: 6, seconds: world(3, 0), timing: (i, ms, t) => (t >= world(0, 4) && t < world(0, 10) ? ms * 2 : ms) });
+  assert.ok(passing.scale === 1 && passing.at(world(0, 130)) === 1 && passing.changes.length > 1, `a step taken for a passing load (six seconds of doubled frames) is undone within two minutes (${told(passing)})`);
 
   // irregular timing, the app's own frame cap: a GPU with headroom keeps full detail
   quiet({ hz: 60, full: 6, seconds: 300, jitter: 3 }, 'jitter is not slowness');
@@ -197,15 +203,15 @@ function venue(v) {
   quiet({ hz: 60, full: 45, seconds: 300, cap: 15 }, 'nor is a GPU that keeps up with what the app asks of it: frames the app did not draw in are not its doing');
 
   // the display changes under it
-  const slower = venue({ hz: (t) => (t < 120 ? 60 : 30), full: 6, seconds: 180 });
+  const slower = venue({ hz: (t) => (t < world(1, 5) ? 60 : 30), full: 6, seconds: world(2, 0) });
   assert.ok(Math.abs(slower.yard - 33.3) < 2 && slower.scale === 1, `a display that slows down: within the minute the yardstick is its pace (${slower.yard.toFixed(1)} ms; ${told(slower)})`);
-  const slowerOn = venue({ hz: (t) => (t < 120 ? 60 : 30), full: 6, seconds: 900 });
+  const slowerOn = venue({ hz: (t) => (t < world(1, 5) ? 60 : 30), full: 6, seconds: 900 });
   assert.ok(slowerOn.scale === 1 && slowerOn.changes.length <= 5 && slowerOn.changes.every((c) => c.t < 300), `one look, checked once, and no more (${told(slowerOn)})`);
-  const faster = venue({ hz: (t) => (t < 120 ? 30 : 60), full: 6, seconds: 180 });
-  assert.ok(faster.scale === 1 && faster.changes.every((c) => c.t < 20), `a display that speeds up changes nothing (${told(faster)})`);
+  const faster = venue({ hz: (t) => (t < world(1, 5) ? 30 : 60), full: 6, seconds: world(2, 0) });
+  assert.ok(faster.scale === 1 && faster.changes.every((c) => c.t < world(0, 10)), `a display that speeds up changes nothing (${told(faster)})`);
   assert.ok(faster.mem.disp < 18, `and the yardstick follows it (${faster.mem.disp.toFixed(1)} ms)`);
-  const ratchet = venue({ hz: (t) => (t < 10 ? 60 : 50), full: (t) => (t > 600 && t < 640 ? 45 : 8), seconds: 1500 });
-  assert.ok(ratchet.at(599) === 1 && ratchet.at(640) < 1 && ratchet.at(820) === 1 && ratchet.scale === 1, `after a moment on a faster display, detail given up for a heavy passage still comes back (${told(ratchet)})`);
+  const ratchet = venue({ hz: (t) => (t < DOOR ? 60 : 50), full: (t) => (t > world(9, 2) && t < world(9, 38) ? 45 : 8), seconds: 1500 });
+  assert.ok(ratchet.at(world(9, 1)) === 1 && ratchet.at(world(9, 38)) < 1 && ratchet.at(world(14, 10)) === 1 && ratchet.scale === 1, `after a moment on a faster display, detail given up for a heavy passage still comes back (${told(ratchet)})`);
 
   // no frames, no verdict
   const look = down.t + 1, tryAt = weak.changes[1].t + 1;      // in the middle of its first look down; of its first try up
@@ -261,7 +267,7 @@ function venue(v) {
 
   // short of the pace at every level: its own best stands, and the levels above it are tried as any others are
   const best = venue({ hz: 60, fixed: (t) => (t < 60 ? 40 : 20), full: (t) => (t < 60 ? 0.5 : 20), seconds: HOUR });
-  assert.ok(best.scale === 0.72 && best.under(0.72) < 120, `a look that ends at the bottom with its own best does not leave it there (${told(best)})`);
+  assert.ok(best.scale === 0.72 && best.under(0.72) < 4.5 * LAP, `a look that ends at the bottom with its own best does not leave it there (${told(best)})`);
   // ...and where the display is known to be faster, it is looked at again: an hour on, then two (what holds a
   // machine to its own pace can pass, and nothing shows it from where it stands)
   const eased = venue({ hz: 60, full: 27, fixed: (t) => (t < 600 ? 13.6 : 0), seconds: 1.1 * HOUR });
@@ -280,15 +286,15 @@ function venue(v) {
 
   // busy twice, the second time before it is back up from the first: a look that is due just as the page is free again
   // compares good frames with good ones, and must not take the display's own pace for the best it can do
-  for (const from of [20, 40, 45, 60, 85]) for (const len of [58, 82, 106]) {
-    const r = venue({ hz: 60, full: 9, seconds: from + len + 900, seed: 3, timing: (i, ms, t) => ((t >= 10 && t < 16) || (t >= from && t < from + len) ? ms * 2 : ms) });
-    assert.ok(r.scale === 1, `doubled frames from 10 to 16 s, and for ${len} s from ${from} s: full detail again a quarter of an hour on (${told(r)})`);
+  for (const from of [world(0, 14), world(0, LIFE + 6), world(1, -8), world(1, 9), world(1, LIFE - 2)]) for (const len of [58, 82, 106, 131]) {
+    const r = venue({ hz: 60, full: 9, seconds: from + len + 900, seed: 3, timing: (i, ms, t) => ((t >= world(0, 4) && t < world(0, 10)) || (t >= from && t < from + len) ? ms * 2 : ms) });
+    assert.ok(r.scale === 1, `doubled frames for six seconds, and for ${len} s from ${from} s: full detail again a quarter of an hour on (${told(r)})`);
   }
 
   // made again while the page is busy: the opening's frames come slower than the display shows them, and what was known
-  // of it stands. The load is like any that passes: a step down at the most, undone within the minute
-  const busyAgain = venue({ hz: 60, full: 25, seconds: HOUR, again: [300], stall: (t) => (t >= 302 && t < 310 ? F : 0) });
-  assert.ok(busyAgain.at(375) === 0.72 && busyAgain.under(0.5, 300) === 0 && busyAgain.scale === 0.72 && busyAgain.frameMs < 17.5, `made again under load, a weak GPU has the level that holds a minute on (${told(busyAgain)})`);
+  // of it stands. The load is like any that passes: a step down at the most, undone a level a world
+  const busyAgain = venue({ hz: 60, full: 25, seconds: HOUR, again: [300], stall: (t) => (t >= 302 && t < 302 + world(0, 4.3) ? F : 0) });
+  assert.ok(busyAgain.at(302 + world(2, 10)) === 0.72 && busyAgain.under(0.5, 300) === 0 && busyAgain.scale === 0.72 && busyAgain.frameMs < 17.5, `made again under load, a weak GPU has the level that holds two worlds on (${told(busyAgain)})`);
   assert.ok(busyAgain.mem.disp < 17.5, `and the display's pace is what it was (${busyAgain.mem.disp.toFixed(1)} ms)`);
 
   // a look down that found nothing does not make it deaf for an hour: a GPU that runs short later is heard
@@ -304,10 +310,10 @@ function venue(v) {
 
   // the display's pace unseen, a look to the bottom, a jump back up that fails: the levels between have their turn, one with every world
   const between = venue({ hz: 60, full: 20, fixed: 8, seconds: 600, hidden: (t) => t < 10 });
-  assert.ok(between.at(120) === 0.6 && between.under(0.6, 0, 600) < 120, `a jump back up that fails does not leave it at the bottom for ten minutes (${told(between)})`);
+  assert.ok(between.at(150) === 0.6 && between.under(0.6, 0, 600) < 150, `a jump back up that fails does not leave it at the bottom for ten minutes (${told(between)})`);
 
   // back from a minute away (no frames and no update()): a look finished before it is not judged after it
-  for (let at = 40; at < 42; at += 0.05) {
+  for (let at = world(0, 20); at < world(0, 22); at += 0.05) {
     const r = venue({ hz: 60, full: 6, seconds: at + 70, timing: (i, ms, t) => (t >= at - 4.6 && t < at ? ms * 2 : ms), away: [[at, 60]] });
     assert.ok(!r.changes.some((c) => c.t > at + 60 && c.t < at + 63), `slow frames, then a minute away from ${at.toFixed(2)} s: nothing changes on coming back (${told(r)})`);
   }

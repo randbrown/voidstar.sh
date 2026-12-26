@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { HEAD, KIT } from '../src/lib/qualia/fx/guardian/kit.js';
 import { WORLDS } from '../src/lib/qualia/fx/guardian/worlds.js';
-import { makeDirector } from '../src/lib/qualia/fx/guardian/director.js';
+import { makeDirector, LIFE, FALL } from '../src/lib/qualia/fx/guardian/director.js';
 import { makeSenses } from '../src/lib/qualia/fx/guardian/senses.js';
 import { turn } from '../src/lib/qualia/fx/guardian/util.js';
 import {
@@ -13,6 +13,7 @@ import {
 } from '../src/lib/qualia/fx/guardian/material.js';
 
 const FPS = [24, 30, 60, 144];
+const DOOR = WORLDS.sigil.lifeSec + WORLDS.sigil.diveSec, LAP = LIFE + FALL;      // the opening, and a world with the dive out of it, at pace 1
 const BAD = [NaN, undefined, null, 'x', -3, -Infinity, {}];
 const close = (a, b, e, what) => assert.ok(Math.abs(a - b) <= e, `${what} (${a} against ${b})`);
 const QUALE = readFileSync(new URL('../src/lib/qualia/fx/guardian.js', import.meta.url), 'utf8');
@@ -233,7 +234,7 @@ const wheel = (a, b) => { const d = Math.abs(a - b) % 8; return Math.min(d, 8 - 
       const D = makeDirector(WORLDS, { seed, index: 0 }), S = D.S, inp = inputs({ pace: 3 }), dt = 1 / 60;
       let echo = null, bloom = 0, chase = null, was = null, wore = [], since = 0, worlds = 0;   // (the director reuses its worlds: what one wore is remembered by name)
       const order = [];
-      for (let f = 0; f < 60 * 150 && worlds < 14; f++) {
+      for (let f = 0; f < 60 * 8 * LAP && worlds < 14; f++) {
         since += dt;
         inp.o.kick = since >= 60 / 126;
         if (inp.o.kick) since = 0;
@@ -272,7 +273,7 @@ const wheel = (a, b) => { const d = Math.abs(a - b) % 8; return Math.min(d, 8 - 
 {
   const D = makeDirector(WORLDS, { seed: 5, index: 0 }), S = D.S, inp = inputs({ auto: false }), dt = 1 / 60;
   const run = (s, each) => { for (let f = 0; f < s * 60; f++) { D.step(dt, inp); if (each) each(f); } };
-  run(12);
+  run(DOOR + 3);
   assert.notEqual(S.cur.type, 'sigil', 'out of the sigil');
   const own = [S.cur.lookId, S.nxt.lookId];
   for (const id of ['neon', 'pearl', 'plain', 'candy']) {
@@ -295,7 +296,7 @@ const wheel = (a, b) => { const d = Math.abs(a - b) % 8; return Math.min(d, 8 - 
 {
   for (const [id, per] of [['neon', 1], ['candy', 0], ['plain', 0]]) {
     const D = makeDirector(WORLDS, { seed: 5, index: 0 }), S = D.S, inp = inputs({ auto: false, look: id }), dt = 1 / 60;
-    for (let f = 0; f < 900; f++) D.step(dt, inp);
+    for (let f = 0; f < 60 * (DOOR + 3); f++) D.step(dt, inp);
     const was = S.cur.chase;
     for (let k = 0; k < 5; k++) for (let f = 0; f < 30; f++) { inp.o.kick = f === 0; D.step(dt, inp); }
     close(wheel(S.cur.chase, (was + 5 * per) % 8), 0, 2e-3, `${id}: five kicks are ${5 * per} steps of the palette`);

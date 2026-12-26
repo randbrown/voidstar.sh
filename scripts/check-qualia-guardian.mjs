@@ -9,7 +9,7 @@ import { NP, NSPEC, ZOOM, PETALS, PETAL_RINGS, FLOWS, FLOW_REST, mandala } from 
 import { WORLDS } from '../src/lib/qualia/fx/guardian/worlds.js';
 import { G as DEITY, SP as DEITY_SET } from '../src/lib/qualia/fx/guardian/world-deity.js';
 import { ART as MASK_ART } from '../src/lib/qualia/fx/guardian/world-mahakala.js';
-import { makeDirector, PALETTES, PALETTE_IDS } from '../src/lib/qualia/fx/guardian/director.js';
+import { makeDirector, PALETTES, PALETTE_IDS, LIFE, FALL, HOLD } from '../src/lib/qualia/fx/guardian/director.js';
 import { LOOK_IDS } from '../src/lib/qualia/fx/guardian/material.js';
 import { makeBrain } from '../src/lib/qualia/fx/guardian/brain.js';
 import { makeSenses } from '../src/lib/qualia/fx/guardian/senses.js';
@@ -23,6 +23,10 @@ const journey = ids.filter((id) => id !== 'sigil');
 // always at least two kinds to choose between.
 const REG = { ...WORLDS, twin: { ...WORLDS[journey[0]], id: 'twin' } };
 const regJourney = Object.keys(REG).filter((id) => id !== 'sigil');
+// How long the opening takes, and a world with the fall out of it (seconds, at pace 1), and how fast the worlds' own clock
+// runs by how loud it is: what the runs below are as long as.
+const DOOR = WORLDS.sigil.lifeSec + WORLDS.sigil.diveSec, LAP = LIFE + FALL;
+const clockAt = (energy) => 0.357 + 0.585 * energy;
 
 // A quiet, steady audio frame for the director's inputs: a stand-in for what the
 // senses hand on, with nothing in it that they do not have.
@@ -307,7 +311,7 @@ const inputs = (over = {}) => ({
     peaks.push(peak);
     assert.ok(pieces.some((i) => peak[i] > 0.95), `deity kind ${kind}: a set-piece reaches full swing`);
     // Something large is always on its way in or out: in no fifth of a life
-    // (under five seconds at the usual pace) does little of it move.
+    // (some seven seconds at pace 1) does little of it move.
     const span = Math.round(0.2 * N);
     for (let a = Math.round(0.06 * N); a + span <= Math.round((w.diveAt - 0.02) * N); a++) {
       assert.ok(change[a + span] - change[a] > 0.5, `deity kind ${kind}: something large is changing between u=${a / N} and u=${(a + span) / N} (${(change[a + span] - change[a]).toFixed(2)})`);
@@ -616,11 +620,11 @@ function run(seed, steps, dt, inp, onStep) {
   return log;
 }
 {
-  const a = run(5, 60 * 150, 1 / 60, inputs());
-  const b = run(5, 60 * 150, 1 / 60, inputs());
-  assert.ok(a.length >= 4, `the journey moves on (${a.length} dives in 150 s)`);
+  const a = run(5, 60 * (DOOR + 3.6 * LAP), 1 / 60, inputs());
+  const b = run(5, 60 * (DOOR + 3.6 * LAP), 1 / 60, inputs());
+  assert.ok(a.length >= 4, `the journey moves on (${a.length} dives, the opening's and three more)`);
   assert.deepEqual(a, b, 'the same seed gives the same journey');
-  const c = run(6, 60 * 150, 1 / 60, inputs());
+  const c = run(6, 60 * (DOOR + 3.6 * LAP), 1 / 60, inputs());
   assert.notDeepEqual(a, c, 'another seed gives another journey');
   assert.ok(a[0].split('/')[0] !== 'sigil', 'the sigil is only the first world');
 }
@@ -634,7 +638,7 @@ for (const aspect of [9 / 16, 16 / 9]) {
     const inp = inputs({ aspect });
     const diag = Math.hypot(aspect, 1);
     let prevIn = null, prevR = null, prevW = 0, prevRadius = 0, dives = 0, maxU = 0;
-    run(11, Math.round(120 / dt), dt, inp, (S) => {
+    run(11, Math.round((DOOR + 2.5 * LAP) / dt), dt, inp, (S) => {
       finite(S.E, 'E'); finite(S.R, 'R'); finite(S.camOut, 'camOut'); finite(S.camIn, 'camIn'); finite(S.win, 'win');
       assert.ok(S.u >= 0 && S.u < 1, 'u stays in [0, 1)');
       assert.ok(S.w >= 0 && S.w <= 1, 'w stays in [0, 1]');
@@ -675,7 +679,7 @@ for (const aspect of [9 / 16, 16 / 9]) {
       const inp = inputs({ aspect });
       const d = makeDirector(reg, { seed: 11, index: 0 });
       let prev = null, prevNext = null, prevW = 0, dives = 0, path = 0;
-      for (let i = 0; i < Math.round(150 / dt); i++) {
+      for (let i = 0; i < Math.round((DOOR + 2.5 * LAP) / dt); i++) {
         const S = d.step(dt, inp);
         finite(S.anchor, 'anchor');
         assert.ok(Number.isFinite(S.reach) && S.reach > 0, 'reach is positive');
@@ -715,7 +719,7 @@ for (let seed = 1; seed <= 40; seed++) {
   const S = d.step(1 / 60, inp);
   assert.ok(S.cur.type === 'sigil' && S.E[3] < 0.02, `seed ${seed}: the lotus is closed on the first frame (${S.E[3].toFixed(2)})`);
   let prev = S.E[3];
-  for (let i = 0; i < 60 * 4; i++) { d.step(1 / 60, inp); assert.ok(S.E[3] >= prev && S.E[3] - prev < 0.05, `seed ${seed}: …and opens without a jump`); prev = S.E[3]; }
+  for (let i = 0; i < 60 * 8; i++) { d.step(1 / 60, inp); assert.ok(S.E[3] >= prev && S.E[3] - prev < 0.05, `seed ${seed}: …and opens without a jump`); prev = S.E[3]; }
   assert.ok(prev > 0.99, `seed ${seed}: …all the way (${prev.toFixed(2)})`);
 }
 
@@ -751,7 +755,7 @@ for (let seed = 1; seed <= 40; seed++) {
   assert.equal(switched, 0, 'no dive while the next world is not ready');
   assert.ok(maxU <= WORLDS.sigil.diveAt + 1e-9, 'the wait is at the brink');
   allow = true;
-  for (let i = 0; i < 60 * 8 && !switched; i++) if (d.step(1 / 60, inp).switched) switched++;
+  for (let i = 0; i < 60 * (WORLDS.sigil.diveSec + 1) && !switched; i++) if (d.step(1 / 60, inp).switched) switched++;
   assert.equal(switched, 1, 'the dive goes as soon as it can');
 }
 
@@ -760,13 +764,13 @@ for (let seed = 1; seed <= 40; seed++) {
   const dead = regJourney[0];
   const inp = inputs({ mode: dead, ready: (t) => t !== dead, usable: (t) => t !== dead });
   const seen = new Set();
-  run(4, 60 * 120, 1 / 60, inp, (S) => { seen.add(S.cur.type); });
+  run(4, 60 * (DOOR + 2 * LAP), 1 / 60, inp, (S) => { seen.add(S.cur.type); });
   assert.ok(!seen.has(dead), 'a failed world is never entered');
   assert.ok(seen.size >= 2, 'the journey carries on without it');
   // the same when its shader just never finishes: after a wait, another is taken
   const slow = inputs({ mode: dead, ready: (t) => t !== dead });
   const seen2 = new Set();
-  run(4, 60 * 120, 1 / 60, slow, (S) => { seen2.add(S.cur.type); });
+  run(4, 60 * (DOOR + 2 * LAP), 1 / 60, slow, (S) => { seen2.add(S.cur.type); });
   assert.ok(!seen2.has(dead) && seen2.size >= 2, 'a world that never becomes ready is passed over');
 }
 
@@ -776,7 +780,7 @@ for (let seed = 1; seed <= 40; seed++) {
   const memory = { seed: 2, index: 0 };
   const d = makeDirector(WORLDS, memory);
   let switched = 0;
-  for (let i = 0; i < 60 * 12; i++) if (d.step(1 / 60, inp).switched) switched++;
+  for (let i = 0; i < 60 * (DOOR + 3); i++) if (d.step(1 / 60, inp).switched) switched++;
   assert.equal(switched, 1, 'only the sigil is left without being asked');
   const type = d.S.cur.type;
   let lo = 1, hi = 0;
@@ -799,9 +803,9 @@ for (let seed = 1; seed <= 40; seed++) {
   }
   d.dive();
   let steps = 0;
-  while (switched < 2 && steps < 60 * 30) { if (d.step(1 / 60, inp).switched) switched++; steps++; }
+  while (switched < 2 && steps < 60 * 2 * FALL) { if (d.step(1 / 60, inp).switched) switched++; steps++; }
   assert.equal(switched, 2, 'dive now dives');
-  assert.ok(steps / 60 < 14, `…promptly (${(steps / 60).toFixed(1)} s)`);
+  assert.ok(steps / 60 < FALL + 3.5, `…promptly (${(steps / 60).toFixed(1)} s)`);
 }
 {
   // pressed as a dive lands, with the next world already filling the frame, it is that world the performer means
@@ -809,13 +813,13 @@ for (let seed = 1; seed <= 40; seed++) {
     for (const w of [0.92, 0.98]) {
       const inp = inputs({ auto: false }), memory = { seed, index: 0 }, d = makeDirector(WORLDS, memory);
       const until = (done, most) => { let i = 0; while (!done() && i++ < 60 * most) d.step(1 / 60, inp); return i / 60; };
-      until(() => memory.index === 1, 30); until(() => false, 4);
-      d.dive(); until(() => d.S.diving && d.S.w > w, 30);
+      until(() => memory.index === 1, 2 * DOOR); until(() => false, 4);
+      d.dive(); until(() => d.S.diving && d.S.w > w, 2 * FALL);
       assert.equal(memory.index, 1, 'the dive has not landed yet');
-      d.dive(); until(() => memory.index === 2, 5);
-      const took = until(() => memory.index === 3, 30);
-      assert.ok(memory.index === 3 && took < 12, `pressed again as the dive lands, it dives once more (seed ${seed}, at ${w}: ${took.toFixed(1)} s)`);
-      until(() => memory.index === 4, 60);
+      d.dive(); until(() => memory.index === 2, FALL);
+      const took = until(() => memory.index === 3, 2 * FALL);
+      assert.ok(memory.index === 3 && took < FALL + 2, `pressed again as the dive lands, it dives once more (seed ${seed}, at ${w}: ${took.toFixed(1)} s)`);
+      until(() => memory.index === 4, 1.5 * LAP);
       assert.equal(memory.index, 3, '…once');
     }
   }
@@ -823,7 +827,8 @@ for (let seed = 1; seed <= 40; seed++) {
 
 // ── "dive now" in the middle of a life: the world lets go of its set-piece, it does not play it through in a blink ──
 for (const type of journey) {
-  for (const aspect of [9 / 16, 16 / 9]) {
+  // (the deity's crowns and wheels leave less room on a screen that is nearly square: there it comes home from further out)
+  for (const aspect of type === 'deity' ? [9 / 16, 3 / 4, 1, 16 / 9] : [9 / 16, 16 / 9]) {
     const inp = inputs({ mode: type, aspect });
     const d = makeDirector(WORLDS, { seed: 31, index: 0 });
     const S = d.S;
@@ -841,7 +846,7 @@ for (const type of journey) {
       d.dive();
       let far = 0, zoom = 0, prev = pressScale, steps = 0, restScale = pressScale, flick = 0, flicked = -1, gone = 0;
       const path = [pressScale], was = Float32Array.from(S.E);
-      while (!S.diving && steps++ < 60 * 8) {
+      while (!S.diving && steps++ < 60 * 12) {
         d.step(1 / 60, inp);
         if (S.diving) break;
         if (!gone && S.piece < 0.05) gone = steps / 60;
@@ -853,18 +858,18 @@ for (const type of journey) {
       }
       restScale = path[path.length - 1];
       for (const v of path) far = Math.max(far, Math.abs(v - restScale));
-      assert.ok(S.diving && steps / 60 < 2.6, `${type}: "dive now" at u=${u0.toFixed(2)} is answered (${(steps / 60).toFixed(2)} s)`);
+      assert.ok(S.diving && steps / 60 < 5.4, `${type}: "dive now" at u=${u0.toFixed(2)} is answered (${(steps / 60).toFixed(2)} s)`);
       // the camera only ever comes home: it is never taken further out than it was when the key was pressed
       assert.ok(far <= Math.abs(pressScale - restScale) + 0.012 * restScale, `${type} kind ${kind}: hurried at u=${u0.toFixed(2)} the camera goes straight to the dive (strayed ${(far / restScale * 100).toFixed(1)}% against ${(Math.abs(pressScale - restScale) / restScale * 100).toFixed(1)}% at the press, aspect ${aspect.toFixed(2)})`);
-      assert.ok(zoom < 0.05, `${type} kind ${kind}: …and at no more than a dive's own speed (${(zoom * 100).toFixed(1)}% in one frame)`);
+      assert.ok(zoom < (aspect > 0.7 && aspect < 1.3 ? 1.1 : 0.7) / 60, `${type} kind ${kind}: …and not much faster than it dives (it grows ×${Math.exp(zoom * 60).toFixed(1)} a second at the most)`);
       assert.ok(S.piece < 0.05, `${type}: the set-piece has been let go of by the time the dive begins (${S.piece.toFixed(3)})`);
       // …and nothing it is told moves in a flick on the way (what was put away for a split comes back as gently as it left)
       assert.ok(flick < 0.18, `${type} kind ${kind}: hurried at u=${u0.toFixed(2)}, no slot is thrown (slot ${flicked} moved ${flick.toFixed(3)} in one frame)`);
       // how long the letting go takes goes by how much there is to let go of
       const out = Math.abs(Math.log(pressScale / restScale));
-      assert.ok(gone > 0.4 && gone < 1.2, `${type} kind ${kind}: letting go takes about a second at most (${gone.toFixed(2)} s)`);
+      assert.ok(gone > 0.4 && gone < 4.2, `${type} kind ${kind}: letting go takes four seconds at most (${gone.toFixed(2)} s)`);
       if (out < 0.02) { quick++; assert.ok(gone < 0.55, `${type} kind ${kind}: with the camera at home there is little to let go of, and it is quick (${gone.toFixed(2)} s at u=${u0.toFixed(2)})`); }
-      if (out > 1.0) { slow++; assert.ok(gone > 0.7, `${type} kind ${kind}: from far out the camera is given time to come home (${gone.toFixed(2)} s at u=${u0.toFixed(2)})`); }
+      if (out > 1.0) { slow++; assert.ok(gone > 3, `${type} kind ${kind}: from far out the camera is given time to come home (${gone.toFixed(2)} s at u=${u0.toFixed(2)})`); }
       pressed++;
     }
     assert.equal(pressed, presses, `${type}: every press was made`);
@@ -895,7 +900,7 @@ for (const type of journey) {
   const d = makeDirector({ sigil: WORLDS.sigil, a: told('a'), b: told('b') }, memory);
   const inp = inputs();
   let outer = 1, inner = 1, pressed = false;
-  for (let i = 0; i < 60 * 60 && memory.index < 3; i++) {
+  for (let i = 0; i < 60 * (DOOR + 2 * LAP) && memory.index < 3; i++) {
     d.step(1 / 60, inp);
     if (d.S.cur.type === 'sigil') continue;
     if (!pressed && !d.S.diving && d.S.u > 0.1) { pressed = true; d.dive(); }
@@ -909,25 +914,25 @@ for (const type of journey) {
 for (const when of ['at rest', 'mid-dive']) {
   const inp = inputs({ auto: when === 'mid-dive', mode: regJourney[0] });
   const d = makeDirector(REG, { seed: 21, index: 0 });
-  for (let i = 0; i < 60 * 12; i++) d.step(1 / 60, inp);
-  if (when === 'mid-dive') { let n = 0; while (!d.S.diving && n++ < 60 * 60) d.step(1 / 60, inp); assert.ok(d.S.diving, 'reached a dive'); }
+  for (let i = 0; i < 60 * (DOOR + 3); i++) d.step(1 / 60, inp);
+  if (when === 'mid-dive') { let n = 0; while (!d.S.diving && n++ < 60 * 2 * LAP) d.step(1 / 60, inp); assert.ok(d.S.diving, 'reached a dive'); }
   const want = regJourney[regJourney.length - 1];
   const inWindow = d.S.nxt.type;
   inp.mode = want;
   inp.auto = false;
   let steps = 0, arrived = false, firstSwitch = null;
-  while (!arrived && steps < 60 * 60) {
+  while (!arrived && steps < 60 * 3 * LAP) {
     const S = d.step(1 / 60, inp); steps++;
     if (S.switched) { if (firstSwitch === null) firstSwitch = S.cur.type; if (S.cur.type === want) arrived = true; }
   }
   assert.ok(arrived, `asking for "${want}" ${when} dives into it`);
   if (when === 'mid-dive') assert.equal(firstSwitch, inWindow, 'a dive under way lands where it was heading');
-  assert.ok(steps / 60 < 30, `…without waiting out a whole life (${(steps / 60).toFixed(1)} s)`);
+  assert.ok(steps / 60 < (when === 'mid-dive' ? 2 : 1) * (FALL + 5.4), `…without waiting out a whole life (${(steps / 60).toFixed(1)} s)`);
 }
 {
   const inp = inputs({ auto: false, palette: 'drift' });
   const d = makeDirector(WORLDS, { seed: 8, index: 0 });
-  for (let i = 0; i < 60 * 12; i++) d.step(1 / 60, inp);
+  for (let i = 0; i < 60 * (DOOR + 3); i++) d.step(1 / 60, inp);
   const other = PALETTE_IDS.find((id) => id !== d.S.cur.palId);
   inp.palette = other;
   const before = Float32Array.from(d.S.cur.pal);
@@ -945,7 +950,7 @@ for (const when of ['at rest', 'mid-dive']) {
   // …and letting the colour go again ("drift") gives every world its own back, as gently
   const inp = inputs({ auto: false, palette: 'drift' });
   const d = makeDirector(WORLDS, { seed: 8, index: 0 });
-  for (let i = 0; i < 60 * 12; i++) d.step(1 / 60, inp);
+  for (let i = 0; i < 60 * (DOOR + 3); i++) d.step(1 / 60, inp);
   const own = d.S.cur.palId, ownNext = d.S.nxt.palId;
   const other = PALETTE_IDS.find((id) => id !== own && id !== ownNext);
   inp.palette = other;
@@ -985,14 +990,14 @@ for (const when of ['at rest', 'mid-dive']) {
   for (const key of ['t', 'u', 'vel', 'w', 'diveRate', 'grip', 'piece', 'build', 'drop', 'kick', 'bass', 'mids', 'highs', 'swell', 'ring', 'discOut', 'discIn']) assert.ok(Number.isFinite(S[key]), `S.${key} is still a number (${S[key]})`);
   assert.ok(S.t < 600, `…and no time was invented (${S.t.toFixed(1)} s on the clock)`);
   let moved = 0;
-  for (let i = 0; i < 60 * 90; i++) { if (d.step(1 / 60, inp).switched) moved++; finite(S.E, 'E'); finite(S.camOut, 'camOut'); finite(S.win, 'win'); }
+  for (let i = 0; i < 60 * (DOOR + 2.5 * LAP); i++) { if (d.step(1 / 60, inp).switched) moved++; finite(S.E, 'E'); finite(S.camOut, 'camOut'); finite(S.win, 'win'); }
   assert.ok(moved >= 2, `the journey goes on afterwards (${moved} dives)`);
 }
 
 // ── a new seed starts its journey at the beginning, whenever it is chosen ──
 {
   const fresh = [];
-  { const d = makeDirector(REG, { seed: 6, index: 0 }); const inp = inputs(); for (let i = 0; i < 60 * 100 && fresh.length < 3; i++) { const S = d.step(1 / 60, inp); if (S.switched) fresh.push(`${S.cur.type}/${S.cur.seed}/${S.cur.kind}`); } }
+  { const d = makeDirector(REG, { seed: 6, index: 0 }); const inp = inputs(); for (let i = 0; i < 60 * (DOOR + 3 * LAP) && fresh.length < 3; i++) { const S = d.step(1 / 60, inp); if (S.switched) fresh.push(`${S.cur.type}/${S.cur.seed}/${S.cur.kind}`); } }
   assert.ok(fresh.length === 3 && fresh[0].split('/')[1] === '6000', 'a journey begins with its first world');
   for (const when of ['at rest', 'mid-dive', 'on the landing frame', 'before the first frame']) {
     const memory = { seed: 5, index: 0 };
@@ -1003,18 +1008,18 @@ for (const when of ['at rest', 'mid-dive']) {
     let inWindow = '';
     if (when === 'before the first frame') { memory.index = 7; memory.visits[regJourney[0]] = 5; }     // (where an earlier visit, on another seed, had left it)
     else {
-      for (let i = 0; i < 60 * 40; i++) step();                      // a few worlds in
+      for (let i = 0; i < 60 * (DOOR + 1.3 * LAP); i++) step();       // a few worlds in
       let n = 0;
-      if (when === 'at rest') while (d.S.diving && n++ < 3600) step();
-      else if (when === 'mid-dive') while (!(d.S.diving && d.S.w > 0.3) && n++ < 3600) step();
-      else while (!(d.S.diving && d.S.u + d.S.diveRate / 60 >= 1) && n++ < 3600) step();
-      assert.ok(n < 3600, `reached "${when}"`);
+      if (when === 'at rest') while (d.S.diving && n++ < 60 * 2 * LAP) step();
+      else if (when === 'mid-dive') while (!(d.S.diving && d.S.w > 0.3) && n++ < 60 * 2 * LAP) step();
+      else while (!(d.S.diving && d.S.u + d.S.diveRate / 60 >= 1) && n++ < 60 * 2 * LAP) step();
+      assert.ok(n < 60 * 2 * LAP, `reached "${when}"`);
       if (when !== 'at rest') inWindow = `${d.S.nxt.type}/${d.S.nxt.seed}/${d.S.nxt.kind}`;
     }
     memory.seed = 6;
     d.redeal();
     entered.length = 0;
-    for (let i = 0; i < 60 * 100 && entered.length < 4; i++) step();
+    for (let i = 0; i < 60 * 5 * LAP && entered.length < 4; i++) step();
     // (a dive under way lands where it was heading; the new journey follows, from its first world)
     if (inWindow) assert.equal(entered.shift(), inWindow, `a new seed ${when} lets the dive under way land`);
     assert.deepEqual(entered.slice(0, 3), fresh, `a new seed chosen ${when} starts its journey at the beginning`);
@@ -1118,7 +1123,7 @@ for (const when of ['at rest', 'mid-dive']) {
     let first = '', at = 0;
     for (let i = 0; i < 60 * 40 && !first; i++) { t += 1 / 60; const S = d.step(1 / 60, inp); if (S.switched) { first = S.cur.type; at = t; } }
     assert.equal(first, 'b', 'however long the opening waits for the worlds, it is the door-keeper it dives into');
-    assert.ok(at > 22 && at < 26, `…as soon as it can be drawn (${at.toFixed(1)} s)`);
+    assert.ok(at > 22 && at < 22 + WORLDS.sigil.diveSec + 0.5, `…as soon as it can be drawn (${at.toFixed(1)} s)`);
   }
   // the door-keeper is the late one: the others can be drawn from the start, it only after eight seconds
   for (const [late, want, label] of [[3, 'b', 'a door-keeper three seconds late is waited for'], [8, 'a', 'one eight seconds late gives its turn away'], [Infinity, 'a', 'one that never comes gives its turn away']]) {
@@ -1127,9 +1132,9 @@ for (const when of ['at rest', 'mid-dive']) {
     const inp = inputs({ ready: (type) => type !== 'b' || t > late });
     const went = [];
     let first = 0;
-    for (let i = 0; i < 60 * 60 && went.length < 7; i++) { t += 1 / 60; const S = d.step(1 / 60, inp); if (S.switched) { went.push(S.cur.type); if (!first) first = t; } }
+    for (let i = 0; i < 60 * (DOOR + 50) && went.length < 7; i++) { t += 1 / 60; const S = d.step(1 / 60, inp); if (S.switched) { went.push(S.cur.type); if (!first) first = t; } }
     assert.equal(went[0], want, `${label} (${went})`);
-    assert.ok(first < 9.5, `${label}: the opening is held five seconds at the most (${first.toFixed(1)} s)`);
+    assert.ok(first < WORLDS.sigil.lifeSec + 5 + WORLDS.sigil.diveSec + 0.5, `${label}: the opening is held five seconds at the most (${first.toFixed(1)} s)`);
     for (let i = 1; i < went.length; i++) assert.notEqual(went[i], went[i - 1], `${label}: never the same kind of world twice running (${went})`);
     if (late === 8) assert.ok(went.includes('b'), `once it is there it takes its turns (${went})`);
     if (late === Infinity) assert.ok(!went.includes('b') && went.length === 7, `the journey goes on without it (${went})`);
@@ -1151,7 +1156,7 @@ function gridRun(bpm, seconds, dt, shape, onStep, over = {}) {
     o.bar = Math.floor(beats / 4);
     o.barPhase = beats / 4 - o.bar;
     o.drop = false;
-    if (shape) shape(t, o, inp, d.S);
+    if (shape) shape(t, o, inp, d.S, d);
     const wasDiving = d.S.diving, wasType = d.S.cur.type;
     const S = d.step(dt, inp);
     onStep(S, t, bar, wasDiving, wasType, o);
@@ -1160,7 +1165,7 @@ function gridRun(bpm, seconds, dt, shape, onStep, over = {}) {
 for (const bpm of [92, 126, 150, 174]) {
   for (const dt of [1 / 144, 1 / 60, 1 / 30]) {
     let starts = 0, lands = 0;
-    gridRun(bpm, 150, dt, null, (S, t, bar, wasDiving, wasType) => {
+    gridRun(bpm, DOOR + 3.4 * LAP, dt, null, (S, t, bar, wasDiving, wasType) => {
       const off = (x) => { const f = (x / bar) % 1; return Math.min(f, 1 - f) * bar; };     // seconds from the nearest bar line
       if (S.diving && !wasDiving && wasType !== 'sigil') {
         starts++;
@@ -1175,18 +1180,85 @@ for (const bpm of [92, 126, 150, 174]) {
   }
 }
 {
+  // How fast a zoom may go. At pace 1 a fall takes FALL seconds, to within half a bar where the music has bars (a drop's
+  // begins further down, and takes as much less), and whatever sets it off the picture takes more than a second to grow
+  // to twice its size, at its fastest: on the way down, and on the way home from a set-piece before it.
+  const press = (t, o, inp, S, d) => { if (t % 31 < 1 / 60 && t > 15) d.dive(); };
+  const drops = (t, o) => { const b = Math.floor(t * 126 / 240 + 1e-9), k = b % 12; o.build = k >= 6 ? (k - 5) / 6 : 0; o.drop = b > 0 && !k && o.barPhase < 126 / 240 / 60; };
+  let seen = 0;
+  for (const [bpm, shape] of [[0], [64], [76], [90], [100], [112], [126], [140], [174], [0, press], [126, press], [126, drops]]) {
+    for (const aspect of [9 / 16, 16 / 9]) {
+      const bar = bpm ? 240 / bpm : 0, what = `${bpm || 'no'} bpm${shape ? `, ${shape.name}` : ''}, aspect ${aspect.toFixed(2)}`;
+      let from = -1, u0 = 0, was = 0;
+      gridRun(bpm || 126, DOOR + 3.4 * LAP, 1 / 60, (t, o, inp, S, d) => { if (!bpm) o.beatConf = 0; if (shape) shape(t, o, inp, S, d); }, (S, t, _, wasDiving, wasType) => {
+        const zoom = Math.log(S.camOut[2]), v = S.switched || !t ? 0 : (zoom - was) * 60, own = WORLDS[wasType] || WORLDS.deity;
+        assert.ok(t < 0.1 || Math.abs(v) < Math.LN2, `at ${what} no zoom is a rush: ×${Math.exp(Math.abs(v)).toFixed(1)} a second at ${t.toFixed(1)} s (${wasType}, ${S.diving ? 'falling' : 'not falling'})`);
+        was = zoom;
+        if (S.diving && !wasDiving) { from = t; u0 = S.u; }
+        if (S.switched) {
+          const want = (own.diveSec || FALL) * (1 - u0) / (1 - own.diveAt);
+          assert.ok(Math.abs(t - from - want) <= bar / 2 + 0.05, `at ${what} a fall takes as long as it should (${(t - from).toFixed(2)} s for ${want.toFixed(2)}, a bar is ${bar.toFixed(2)})`);
+          if (wasType !== 'sigil') seen++;
+        }
+      }, { aspect });
+    }
+  }
+  assert.ok(seen >= 60, `(${seen} falls)`);
+}
+for (const pace of [0.5, 1, 2]) {
+  // the pace is the speed of a life; a fall goes by it a little less, and the worlds' own clock with its root
+  for (const type of journey) {
+    const d = makeDirector(WORLDS, { seed: 3, index: 0 }), inp = inputs({ mode: type, pace }), S = d.S;
+    let t = 0, woke = 0, clock = 0, brink = 0, landed = 0;
+    while (!landed && t < 200) {
+      d.step(1 / 60, inp); t += 1 / 60;
+      if (S.switched) { if (woke) landed = t; else { woke = t; clock = S.t; } }
+      else if (woke && !brink && S.diving) { brink = t; clock = (S.t - clock) / (t - woke); }
+    }
+    const life = (WORLDS[type].lifeSec || LIFE) / pace, fall = (WORLDS[type].diveSec || FALL) / pace ** 0.75;
+    assert.ok(Math.abs(brink - woke - life) < 0.02 * life && Math.abs(landed - brink - fall) < 0.05, `${type} at pace ${pace}: it lives ${life.toFixed(1)} s (${(brink - woke).toFixed(1)}) and falls ${fall.toFixed(1)} s (${(landed - brink).toFixed(1)})`);
+    assert.ok(Math.abs(clock / Math.sqrt(pace) - clockAt(0.4)) < 0.01, `…its clock runs at ${clock.toFixed(3)} of a second a second`);
+  }
+}
+for (const bpm of [0, 126]) {
+  // the pace is the performer's in the middle of a fall too: it goes on at the new one, gathering or losing speed gently, and still lands on a
+  // bar line. The music's own ups and downs (they move the pace as well) are no reason to aim for another bar.
+  const fall = (change) => {
+    let from = -1, took = 0, was = 0, jolt = 0, off = 0, slow = Infinity, fast = 0;
+    gridRun(bpm || 126, DOOR + 2.6 * LAP, 1 / 60, (t, o, inp) => { if (!bpm) o.beatConf = 0; inp.pace = from > 0 && !took ? change(t - from) : 1; }, (S, t, bar, wasDiving, wasType) => {
+      if (took || wasType === 'sigil') return;
+      if (S.diving && !wasDiving) { from = t; was = S.diveRate; }
+      if (S.diving) { jolt = Math.max(jolt, Math.abs(S.diveRate / was - 1)); was = S.diveRate; if (t > from + 1.5) { slow = Math.min(slow, was); fast = Math.max(fast, was); } }
+      if (S.switched) { took = t - from; const f = (t / bar) % 1; off = Math.min(f, 1 - f) * bar; }
+    });
+    assert.ok(took > 0 && jolt < 0.06, `a fall whose pace is moved has no jolt in it (its speed changes by ${(100 * jolt).toFixed(1)}% in one frame at the most)`);
+    if (bpm) assert.ok(off < 0.05, `…and lands on a bar line (off by ${off.toFixed(3)} s)`);
+    return { took, wobble: fast / slow - 1 };
+  };
+  const even = fall(() => 1).took, half = bpm ? 120 / bpm : 0.02;
+  for (const [to, part] of [[2.5, 0.25], [0.4, 0.25], [2.5, 0.5], [4, 0.08], [0.4, 0.62], [1.6, 0.66]]) {
+    const at = part * FALL, { took } = fall((t) => (t < at ? 1 : to)), want = at + (even - at) / to ** 0.75;
+    assert.ok(Math.abs(took - want) < half + 0.6, `the pace set to ${to} ${at.toFixed(1)} s into a fall is followed (${bpm || 'no'} bpm: it takes ${took.toFixed(1)} s in all for ${want.toFixed(1)}, and ${even.toFixed(1)} when nobody touches it)`);
+  }
+  // (…also where the length asked for lies half-way between two bar lines)
+  for (const mean of [1.12, (FALL / (12.5 * 240 / 126)) ** (4 / 3)]) {
+    const { wobble } = fall((t) => mean + 0.08 * Math.sin(t * 5));
+    assert.ok(wobble < (bpm ? 0.02 : 0.10), `the music's swells do not shake a fall (${bpm || 'no'} bpm, round pace ${mean.toFixed(2)}: its speed goes up and down by ${(100 * wobble).toFixed(1)}%)`);
+  }
+}
+{
   // a build winds the world up and holds it open at the brink; the drop lets it go
   let brinkAt = -1, diveAt = -1, dropAt = -1;
-  gridRun(126, 60, 1 / 60, (t, o) => {
-    o.build = t > 6 ? 0.8 : 0;                             // a long build from early in the first world's life…
-    if (dropAt < 0 && t > 22 && o.barPhase < 0.01) { o.drop = true; dropAt = t; }   // …and its drop, on a bar line
+  gridRun(126, DOOR + 30, 1 / 60, (t, o) => {
+    o.build = t > 6 ? 0.8 : 0;                             // a long build from before the first world's life…
+    if (dropAt < 0 && t > DOOR + 12 && o.barPhase < 0.01) { o.drop = true; dropAt = t; }   // …and its drop, on a bar line
     if (dropAt > 0) o.build = 0;
   }, (S, t, bar, wasDiving, wasType) => {
     if (wasType === 'sigil' || S.cur.type === 'sigil') return;
     if (brinkAt < 0 && !S.diving && S.u >= S.cur.desc.diveAt) brinkAt = t;
     if (diveAt < 0 && S.diving && !wasDiving) diveAt = t;
   });
-  assert.ok(brinkAt > 0 && brinkAt < 18, `a build brings the world to the brink early (at ${brinkAt.toFixed(1)} s)`);
+  assert.ok(brinkAt > 0 && brinkAt < DOOR + 7, `a build brings the world to the brink early (at ${brinkAt.toFixed(1)} s)`);
   assert.ok(dropAt > 0 && Math.abs(diveAt - dropAt) < 0.02, `the dive begins on the drop (drop ${dropAt.toFixed(2)} s, dive ${diveAt.toFixed(2)} s)`);
 }
 {
@@ -1195,7 +1267,7 @@ for (const bpm of [92, 126, 150, 174]) {
   // a jump: not the camera as it leans, not at the moment it is let go.
   let met = 0, asked = 0, leant = 0;
   for (const bpm of [100, 126, 150]) {
-    for (let from = 5; from < 30; from += 1.7) {
+    for (let from = DOOR - 0.5; from < DOOR + 1.06 * LIFE; from += LIFE / 14.5) {
       // (the drop comes on the beat or, as often, a frame or two after the grid's)
       const bar = 4 * 60 / bpm, start = Math.ceil(from / bar) * bar, end = start + 4 * bar + (asked % 3) * 0.02;
       let dropped = false, answered = false, prev = 0, rest = 0;
@@ -1224,11 +1296,12 @@ for (const bpm of [92, 126, 150, 174]) {
 }
 {
   // a short build that comes to nothing (two bars without a kick, and it is back): the world had begun to let go of its
-  // set-piece and takes it up again. The camera, half-way home, turns gently: it is never thrown back between two frames
-  let called = 0;
+  // set-piece and takes it up again. The camera, half-way home, turns gently: it is never thrown back between two frames,
+  // and goes out again hardly faster than it dives, however much of the set-piece has come up meanwhile
+  let called = 0, rush = 0;
   for (const mode of journey) {
     for (const dt of [1 / 30, 1 / 60]) {
-      for (let from = 6; from < 24; from += 1.1) {
+      for (let from = DOOR + 1.5; from < DOOR + 0.87 * LIFE; from += LIFE / 20) {
         for (const len of [0.5, 0.9, 1.3]) {
           let prev = null, went = 0;
           gridRun(126, from + len + 1.5, dt, (t, o) => { o.build = t > from && t < from + len ? 0.7 : 0; }, (S, t, _, wasDiving) => {
@@ -1237,6 +1310,7 @@ for (const bpm of [92, 126, 150, 174]) {
               assert.ok(Math.abs(v - went) < 0.42, `${mode}: a build of ${len} s from ${from.toFixed(1)} s comes to nothing, and the camera does not bounce (${went.toFixed(2)}, then ${v.toFixed(2)} e-folds a second from one frame to the next)`);
             }
             if (S.piece < 0.9) called++;
+            if (t > from && !S.diving && !wasDiving && S.cur.type === mode && prev !== null) rush = Math.max(rush, Math.abs(v));
             went = v; prev = S.switched ? null : zoom;
           }, { mode });
         }
@@ -1244,6 +1318,7 @@ for (const bpm of [92, 126, 150, 174]) {
     }
   }
   assert.ok(called > 1000, 'set-pieces were being let go of');
+  assert.ok(rush < 0.8, `…and nothing rushes, in or out (×${Math.exp(rush).toFixed(2)} a second at the most)`);
 }
 {
   // another kind of world asked for while the camera leans over the brink: it straightens up, the world ahead is
@@ -1254,8 +1329,8 @@ for (const bpm of [92, 126, 150, 174]) {
       for (const to of journey) {
         if (from === to) continue;
         let at = -1, dealt = -1, arrived = false, prev = null, was = 0, lean = 0;
-        gridRun(126, 60, 1 / 60, (t, o, inp, S) => {
-          o.build = t > 8 && !arrived ? Math.min(1, (t - 8) / 6) : 0;
+        gridRun(126, 2 * DOOR + LAP, 1 / 60, (t, o, inp, S) => {
+          o.build = t > DOOR - 2 && !arrived ? Math.min(1, (t - DOOR + 2) / 6) : 0;
           if (at < 0 && S.cur.type === from && !S.diving && S.held > 5) { at = t; lean = S.lean; inp.mode = to; }
         }, (S, t, _, wasDiving) => {
           const cam = [Math.log(S.camOut[2]), S.camOut[0], S.camOut[1]], went = prev ? cam[0] - prev[0] : 0;
@@ -1283,7 +1358,7 @@ for (const bpm of [92, 126, 150, 174]) {
   for (const shift of [-0.4, -0.2, 0.2, 0.4]) {
     const bpm = 126, bar = 4 * 60 / bpm;
     let begun = 0, at = Infinity, lands = 0;
-    gridRun(bpm, 120, 1 / 60, (t, o) => {
+    gridRun(bpm, DOOR + 2.4 * LAP, 1 / 60, (t, o) => {
       // (half a second into a dive the music is found to be `shift` seconds further on than was thought, or less far)
       const s = t > at + 0.5 ? shift : 0, b = (t + s) / bar;
       o.bar = Math.floor(b); o.barPhase = b - o.bar; o.beatCount = Math.floor(4 * b);
@@ -1297,16 +1372,81 @@ for (const bpm of [92, 126, 150, 174]) {
     });
     assert.ok(lands >= 2, 'dives landed');
   }
+  // …by as much as the ears ever move them (a first drop tells them where the bars are), in slow music and in fast:
+  // it still lands on one, a little sooner or later, and never makes a rush of it
+  for (const bpm of [80, 126, 174]) {
+    for (const beats of [-6, -3, 3.5, 7]) {
+      for (const after of [2, 9, 15]) {
+        let from = -1, took = 0, slid = 0, off = 0, prev = null, most = 0;
+        gridRun(bpm, DOOR + 1.6 * LAP, 1 / 60, (t, o) => {
+          if (from > 0 && t > from + after && slid !== beats) slid = beats > 0 ? Math.min(beats, slid + 0.75 * bpm / 3600) : Math.max(beats, slid - 0.6 * bpm / 3600);
+          const b = t * bpm / 60 + slid;
+          o.bar = Math.floor(b / 4); o.barPhase = b / 4 - o.bar;
+        }, (S, t, _, wasDiving, wasType, o) => {
+          const zoom = Math.log(S.camOut[2]);
+          if (S.diving && !wasDiving && wasType !== 'sigil' && from < 0) from = t;
+          if (from > 0 && !took && S.diving && prev !== null) most = Math.max(most, (zoom - prev) * 60);
+          if (S.switched && from > 0 && !took) { took = t - from; off = Math.min(o.barPhase, 1 - o.barPhase) * 240 / bpm; }
+          prev = S.switched ? null : zoom;
+        });
+        const why = `the bars slide by ${beats} beats at ${bpm} bpm, ${after} s into a fall`;
+        assert.ok(took > 0.8 * FALL && took < 1.3 * FALL && most < 0.6, `${why}: it takes ${took.toFixed(1)} s, and the picture grows ×${Math.exp(most).toFixed(2)} a second at the most`);
+        if (after < 12) assert.ok(off < 0.05, `${why}: …and it lands on a bar line (off by ${off.toFixed(3)} s)`);
+      }
+    }
+  }
+}
+{
+  // the performer takes a world in hand that a build has leaning over its brink: it straightens up, it does not hop
+  for (const mode of journey) {
+    let at = -1, lean = 0, prev = null, was = 0, hop = 0;
+    gridRun(126, DOOR + 24, 1 / 60, (t, o, inp, S) => {
+      o.build = t > DOOR + 1 ? Math.min(0.95, (t - DOOR - 1) / 4) : 0;
+      if (at < 0 && S.held > 4) { at = t; lean = S.lean; inp.auto = false; }
+    }, (S, t) => {
+      const zoom = Math.log(S.camOut[2]);
+      const went = prev === null ? 0 : zoom - prev;
+      if (at > 0 && t < at + 4) hop = Math.max(hop, Math.abs(went - was));
+      was = went; prev = zoom;
+    }, { mode });
+    assert.ok(at > 0 && lean > 0.02 && hop < 0.006, `${mode}: auto dive switched off while it leans, the camera glides home (its speed changes by ${(100 * hop).toFixed(2)}% of zoom in one frame at the most)`);
+  }
+}
+{
+  // how long it is until the next dive is told as it is, wherever the world is in its life
+  const inp = inputs({ pace: 1.3 }), d = makeDirector(WORLDS, { seed: 12, index: 0 }), said = [];
+  let t = 0;
+  do d.step(1 / 60, inp); while (d.S.cur.type === 'sigil');
+  while (!d.S.diving && t < 2 * LAP) { said.push([t, d.S.left]); d.step(1 / 60, inp); t += 1 / 60; }
+  assert.ok(said.length > 1000 && said.every(([at, left]) => Math.abs(at + left - t) < 0.1), 'the seconds left before a dive are what they turn out to be');
+  d.step(1 / 60, inp);
+  assert.equal(d.S.left, 0, '…none, once it is under way');
+  while (!d.S.switched) d.step(1 / 60, inp);
+  inp.auto = false; for (let i = 0; i < 60; i++) d.step(1 / 60, inp);
+  assert.equal(d.S.left, Infinity, '…and it is not on its way in a world that is held');
+}
+{
+  // the opening takes its time once: the quale made again (a look recalled, a turn of the auto-cycle) goes by it faster,
+  // also when it is sent on another journey
+  const memory = { seed: 3, index: 0 }, inp = inputs(), took = [];
+  for (let again = 0; again < 3; again++) {
+    const d = makeDirector(WORLDS, memory);
+    let t = 0;
+    if (again === 2) { memory.seed = 8; d.redeal(); }
+    do { d.step(1 / 60, inp); t += 1 / 60; } while (d.S.cur.type === 'sigil' && t < 60);
+    took.push(t);
+  }
+  assert.ok(Math.abs(took[0] - DOOR) < 0.1 && took[1] < 0.62 * DOOR && Math.abs(took[1] - took[2]) < 0.05, `the opening, and the opening again (${took.map((x) => x.toFixed(1))} s)`);
 }
 {
   // a build that never drops does not hold the journey for ever
   let diveAt = -1, brinkAt = -1;
-  gridRun(126, 90, 1 / 60, (t, o) => { o.build = 0.8; }, (S, t, bar, wasDiving, wasType) => {
+  gridRun(126, DOOR + 24 + HOLD, 1 / 60, (t, o) => { o.build = 0.8; }, (S, t, bar, wasDiving, wasType) => {
     if (wasType === 'sigil' || S.cur.type === 'sigil') return;
     if (brinkAt < 0 && !S.diving && S.u >= S.cur.desc.diveAt) brinkAt = t;
     if (diveAt < 0 && S.diving && !wasDiving) diveAt = t;
   });
-  assert.ok(diveAt > 0 && diveAt - brinkAt < 24 + 4.5 + 2, `a build with no drop is given up on (held ${(diveAt - brinkAt).toFixed(1)} s)`);
+  assert.ok(diveAt > 0 && diveAt - brinkAt > HOLD - 1 && diveAt - brinkAt < HOLD + 4.5 + 2, `a build with no drop is given up on (held ${(diveAt - brinkAt).toFixed(1)} s)`);
   const bar = 4 * 60 / 126, f = (diveAt / bar) % 1;
   assert.ok(Math.min(f, 1 - f) * bar < 1 / 60 * 1.01 + 1e-6, '…and even then the world leaves on a bar line');
 }
@@ -1317,7 +1457,7 @@ for (const bpm of [92, 126, 150, 174]) {
   const inp = inputs({ o });
   const d = makeDirector(REG, { seed: 9, index: 0 });
   let t = 0, firstBrink = -1, backAt = -1, secondBrink = -1, diveAt = -1;
-  for (let i = 0; i < 60 * 120 && diveAt < 0; i++) {
+  for (let i = 0; i < 60 * (DOOR + 70 + HOLD) && diveAt < 0; i++) {
     t += 1 / 60;
     const beats = t * 126 / 60;
     o.beatCount = Math.floor(beats); o.bar = Math.floor(beats / 4); o.barPhase = beats / 4 - o.bar;
@@ -1333,7 +1473,7 @@ for (const bpm of [92, 126, 150, 174]) {
     if (S.diving && !was) diveAt = t;
   }
   assert.ok(firstBrink > 0 && backAt > 0 && secondBrink > backAt, 'the world was held, taken back, and let go again');
-  assert.ok(diveAt - secondBrink > 20, `a hold starts afresh each time the world comes to the brink (the second lasted ${(diveAt - secondBrink).toFixed(1)} s)`);
+  assert.ok(diveAt - secondBrink > HOLD - 4, `a hold starts afresh each time the world comes to the brink (the second lasted ${(diveAt - secondBrink).toFixed(1)} s)`);
 }
 {
   // ears that claim a beat no music has (an endless bar, a vanishing one) are not followed: the journey keeps its own time
@@ -1342,20 +1482,20 @@ for (const bpm of [92, 126, 150, 174]) {
     const inp = inputs({ o });
     const d = makeDirector(REG, { seed: 9, index: 0 });
     let dives = 0, longest = 0, since = 0;
-    for (let i = 0; i < 30 * 150; i++) {
+    for (let i = 0; i < 30 * (DOOR + 3.2 * LAP); i++) {
       const S = d.step(1 / 30, inp);
       since = S.diving ? since + 1 / 30 : 0;
       longest = Math.max(longest, since);
       if (S.switched) dives++;
     }
-    assert.ok(dives >= 3 && longest < 12, `a beat of ${period} s is no beat (${dives} dives in 150 s, the longest ${longest.toFixed(1)} s)`);
+    assert.ok(dives >= 3 && Math.abs(longest - FALL) < 0.1, `a beat of ${period} s is no beat (${dives} dives, the longest ${longest.toFixed(1)} s)`);
   }
 }
 for (const bpm of [92, 126, 174]) {
   // a build that fades without its drop, however long it held the world open: the dive still begins on a bar line
   for (const held of [1.3, 3.1, 4.7, 6.2, 9.9, 14.5]) {
     let brinkAt = -1, diveAt = -1, off = 0;
-    gridRun(bpm, 80, 1 / 60, (t, o) => { o.build = t > 6 && (brinkAt < 0 || t < brinkAt + held) ? 0.8 : 0; }, (S, t, bar, wasDiving, wasType) => {
+    gridRun(bpm, DOOR + 40, 1 / 60, (t, o) => { o.build = t > 6 && (brinkAt < 0 || t < brinkAt + held) ? 0.8 : 0; }, (S, t, bar, wasDiving, wasType) => {
       if (wasType === 'sigil' || S.cur.type === 'sigil' || diveAt > 0) return;
       if (brinkAt < 0 && !S.diving && S.u >= S.cur.desc.diveAt) brinkAt = t;
       if (S.diving && !wasDiving) { diveAt = t; const f = (t / bar) % 1; off = Math.min(f, 1 - f) * bar; }
@@ -1368,12 +1508,12 @@ for (const bpm of [92, 126, 174]) {
   // a drop out of nowhere, in the middle of a world's life: the plunge follows it at once…
   for (const auto of [true, false]) {
     let dropAt = -1, diveAt = -1;
-    gridRun(126, 30, 1 / 60, (t, o) => {
-      if (dropAt < 0 && t > 9 && o.barPhase < 0.01) { o.drop = true; dropAt = t; }
+    gridRun(126, DOOR + 24, 1 / 60, (t, o) => {
+      if (dropAt < 0 && t > DOOR + 12 && o.barPhase < 0.01) { o.drop = true; dropAt = t; }
     }, (S, t, bar, wasDiving, wasType) => {
       if (diveAt < 0 && dropAt > 0 && S.diving && !wasDiving && wasType !== 'sigil') diveAt = t;
     }, { auto });
-    if (auto) assert.ok(diveAt > 0 && diveAt - dropAt < 2.6, `a drop is answered with a dive (${(diveAt - dropAt).toFixed(2)} s later)`);
+    if (auto) assert.ok(diveAt > 0 && diveAt - dropAt < 5.4, `a drop is answered with a dive (${(diveAt - dropAt).toFixed(2)} s later)`);
     else assert.ok(diveAt < 0, '…but not while the performer holds the world');       // …unless it is being held
   }
 }
@@ -1388,7 +1528,7 @@ for (const bpm of [92, 126, 174]) {
     t += 1 / 60;
     const beats = t * 126 / 60;
     o.beatCount = Math.floor(beats); o.bar = Math.floor(beats / 4); o.barPhase = beats / 4 - o.bar;
-    if (pressed < 0 && t > 12.1) { d.dive(); pressed = t; }
+    if (pressed < 0 && t > DOOR + 2.1) { d.dive(); pressed = t; }
     const was = d.S.diving, wasType = d.S.cur.type;
     d.step(1 / 60, inp);
     if (pressed > 0 && d.S.diving && !was && wasType !== 'sigil') diveAt = t;
@@ -1615,8 +1755,8 @@ function play(show, music, fps, seconds, each, what = 'playing') {
   for (const kind of ['steady', null]) {
     const show = makeShow({ look: 'neon', auto: false }), music = kind && makeMusic(kind, 126);
     let told = 0, went = 0, was = null, chase = 0;
-    play(show, music, 60, 45, (S, t) => {
-      if (was === S.cur && t > 15) {
+    play(show, music, 60, DOOR + 32, (S, t) => {
+      if (was === S.cur && t > DOOR + 2) {
         if (show.o.kick) told++;
         assert.equal(show.o.kick, show.o.kicks[0] < 1 / 60, 'the frame a kick lands on is the one its wave sets off on');
         went += ((S.cur.chase - chase) % 8 + 8) % 8;
@@ -1651,7 +1791,7 @@ for (const [bpm, fps] of [[126, 60], [140, 30]]) {
   // ears and journey together on a steady groove: dives begin and land on the brain's own bar lines
   const show = makeShow(), h = show.hear;
   let starts = 0, lands = 0;
-  play(show, makeMusic('steady', bpm), fps, 75, (S, t, was, wasType) => {
+  play(show, makeMusic('steady', bpm), fps, DOOR + 2.6 * LAP, (S, t, was, wasType) => {
     const off = Math.min(h.barPhase, 1 - h.barPhase) * 4 * h.period;       // seconds from the brain's nearest bar line
     if (S.diving && !was && wasType !== 'sigil') { starts++; assert.ok(off < 1.01 / fps + 1e-6, `at ${bpm} bpm a dive begins on a bar line the ears heard (off by ${off.toFixed(3)} s at ${t.toFixed(2)} s)`); }
     if (S.switched && wasType !== 'sigil') { lands++; assert.ok(off < 2.01 / fps + 1e-6, `at ${bpm} bpm a dive lands on a bar line the ears heard (off by ${off.toFixed(3)} s at ${t.toFixed(2)} s)`); }
@@ -1693,7 +1833,7 @@ for (const [bpm, fps] of [[126, 60], [140, 30]]) {
 }
 for (const kind of [null, 'mute', 'pad']) {
   // nothing playing (no source, or a silent one): the idle clock, and the journey goes on. A pad is sound without a beat.
-  const show = makeShow(), h = show.hear, o = show.o;
+  const show = makeShow({ pace: 2 }), h = show.hear, o = show.o;
   let kicks = 0, waves = 0, newest = 30, lo = 1, hi = 0, top = 0, lands = 0, stands = 0, least = 1, most = 0;
   play(show, kind && makeMusic(kind), 60, 60, (S, t) => {
     if (h.kick) kicks++;
@@ -2031,7 +2171,7 @@ const ODD = [true, -1, '1.5', 1e12];                         // values, of a sor
     const v = NONSENSE[i % NONSENSE.length], f = { params: { pace: v, wrath: v, glow: v, trails: v, seed: v, reactivity: v, poseReactivity: v, mode: v, palette: v, auto: v }, dt: v, time: v, audio: v, pose: v, channels: v };
     cleanOut(show.frame(f), 'three seconds of nonsense'); sane(show, 'three seconds of nonsense');
   }
-  assert.ok(show.S.t - t0 > 3 * 0.55 * 0.99, `through three seconds of nonsense the journey goes on at the last good step (${(show.S.t - t0).toFixed(2)} of its seconds)`);
+  assert.ok(show.S.t - t0 > 3 * clockAt(0) * 0.99, `through three seconds of nonsense the journey goes on at the last good step (${(show.S.t - t0).toFixed(2)} of its seconds)`);
   // values kept from an earlier visit arrive as strings: they are numbers from the first frame on
   const senses = makeSenses(SELECTS);
   const s = senses.take({ params: { pace: '2', wrath: '0.5', glow: ' 1.5 ', trails: '0.4', seed: '7', reactivity: '0.5', poseReactivity: '2', mode: 'nowhere', detail: 'toString' }, dt: '0.016', time: '3' });
@@ -2189,7 +2329,7 @@ const ODD = [true, -1, '1.5', 1e12];                         // values, of a sor
   assert.ok(/\bo\s*:\s*senses\.o\s*[,}]/.test(src), 'the director is handed what the picture hears: "o: senses.o" in its inputs (not the listening brain\'s own output, which does not know the `reactivity` slider)');
   assert.ok(/uniform4fv\(\s*U\('uKick'\)\s*,\s*senses\.o\.kicks\s*\)/.test(src), 'the shaders\' uKick is the picture\'s kick waves: "senses.o.kicks" (the brain\'s own ring has every soft idle kick in it, and real ones at reactivity 0)');
   assert.ok(/\(\s*sensed\.seen\s*-\s*now\.presence\s*\)/.test(src), 'the gaze turns to the performer only while the camera sees one: presence eases towards "sensed.seen"');
-  assert.ok(/governor\.step\(\s*now\.unjudged\s*,\s*S\.diving\s*,\s*detail !== 'auto' \|\| document\.hidden\s*,\s*sensed\.gap\s*\)/.test(src), 'the detail governor is told of dives, of a detail set by hand, of a hidden page and of pauses: "governor.step(now.unjudged, S.diving, detail !== \'auto\' || document.hidden, sensed.gap)"');
+  assert.ok(/governor\.step\(\s*now\.unjudged\s*,\s*S\.diving\s*,\s*detail !== 'auto' \|\| document\.hidden\s*,\s*sensed\.gap\s*,\s*S\.left\s*\)/.test(src), 'the detail governor is told of dives (and how long until the next), of a detail set by hand, of a hidden page and of pauses: "governor.step(now.unjudged, S.diving, detail !== \'auto\' || document.hidden, sensed.gap, S.left)"');
   assert.ok(/governor\.frame\(\s*now - rafLast\s*,\s*govPlain\s*,\s*govBusy\s*,\s*!govDrew\s*\)/.test(src), 'the detail governor is told of every frame what kind it was: "governor.frame(now - rafLast, govPlain, govBusy, !govDrew)"');
   assert.ok(/makeGovernor\(\s*undefined\s*,\s*learnt\s*\)/.test(src) && /govScale\s*=\s*governor\.canvas\(/.test(src), 'what the governor has learnt outlives the quale, and goes by the canvas: "makeGovernor(undefined, learnt)", "govScale = governor.canvas(…)"');
   assert.ok(/\bpx\s*=\s*sensed\.headX\s*,\s*py\s*=\s*sensed\.headY\s*;/.test(src), 'the gaze follows the performer\'s head, x for x and y for y: "px = sensed.headX, py = sensed.headY"');
@@ -2207,7 +2347,7 @@ const ODD = [true, -1, '1.5', 1e12];                         // values, of a sor
 {
   // the same music at 144, 60, 30, 5 frames a second and at 1: the same journey
   const runs = [144, 60, 30, 5, 1].map((fps) => {
-    const show = makeShow(), worlds = [];
+    const show = makeShow({ pace: 2 }), worlds = [];
     play(show, makeMusic('steady', 126), fps, 60, (S) => { if (S.switched) worlds.push(S.cur.type + S.cur.seed); }, `at ${fps} fps`);
     return { fps, t: show.S.t, worlds, bpm: show.hear.bpm, conf: show.hear.beatConf };
   });

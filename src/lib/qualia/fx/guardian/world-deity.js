@@ -1301,7 +1301,7 @@ export function travelled(u, a, b, c, d) {
 // ── a life ──────────────────────────────────────────────────────────────────
 // A life is a relay of large things, each an envelope over the life's phase u:
 // [in from, in to, out from, out to, how far]. One of them is always on its way
-// in or out, so no five seconds pass in which nothing large changes. None has
+// in or out, so no fifth of a life passes in which nothing large changes. None has
 // begun when the world wakes (the world seen in a portal wears none), all are
 // gone before the mouth opens wide for the dive, and since a world that is held
 // on screen plays its life back and forth, each reads as well backwards.

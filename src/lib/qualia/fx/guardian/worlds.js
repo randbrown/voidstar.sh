@@ -7,8 +7,8 @@
 //   chunk     GLSL defining `vec3 world(vec2 q)` (linear light; may exceed 1)
 //   bare      true: the chunk does without the pillow kit (HEAD + chunk + MAIN)
 //   diveAt    phase of its life (0..1) at which the dive into its portal begins
-//   lifeSec   seconds from waking to the dive at pace 1 (default 22)
-//   diveSec   seconds the dive takes at pace 1 (default 5)
+//   lifeSec   seconds from waking to the dive at pace 1 (default 39)
+//   diveSec   seconds the dive takes at pace 1 (default 24)
 //   opens     true: it keeps the door: the journey's first world
 //   single    true: it has one face only, so it never follows itself
 //   textures  [{ uniform, asset, mips?, wrap? }] images it samples; the quale supplies the urls

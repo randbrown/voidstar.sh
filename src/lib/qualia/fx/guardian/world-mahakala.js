@@ -496,6 +496,7 @@ vec3 world(vec2 q) {
     if (sdCav < 0.22) {
       // the cavity, and down it the tunnel to the next world
       if (sdCav < LW) {
+        gB = mix(gB, 0.20, clamp(0.5 - (sdCav - LW) / gPx, 0.0, 1.0));
         throat(vec2(m.x < 0.0 ? -f.x : f.x, f.y) + M_ORIGIN - E_THROAT, clamp(0.5 - (sdCav - LW) / gPx, 0.0, 1.0), -sdCav, ME_FLOW, 0.0);
         // the gums, and two rows of teeth that face each other, laid out from the midline
         float ma = atan(mv.x, mv.y + 1e-7) / TAU;
@@ -506,7 +507,7 @@ vec3 world(vec2 q) {
         float L = min((mix(0.044, 0.056, top) + 0.012 * hash11(i * 3.1 + top * 40.0)) * (1.0 + 0.35 * ME_JAW), 0.90 * yb), t;
         if (i < 5.0) {
           float sd = sdFang(vec2(f.x, abs(mv.y)), vec2(xc, yb), vec2(xc, yb - L), tp * 0.47, tp * 0.26, t), wt = tp * mix(0.47, 0.26, t);
-          corded(tagBead(putForm(sd, wt, vec3(1.0, 0.95, 0.84), 0.92), i + 50.0 + 20.0 * top, tp), t * 3.0, (f.x - xc) / wt, wt, L / (3.0 * wt), 30.0 + i + 8.0 * top);
+          corded(tagBead(putForm(sd, wt, vec3(1.0, 0.95, 0.84), 0.92), i + 50.0 + 20.0 * top, tp), min(t * 3.0, 2.999), (f.x - xc) / wt, wt, L / (3.0 * wt), 30.0 + i + 8.0 * top);
         }
       }
       // the lips: a roll of cord, and a thinner one of gold outside it
@@ -727,7 +728,7 @@ export default {
   textures: [{ uniform: 'uMaskRelief', asset: 'mahakala-relief' }],
   /** Phase of a world's life at which the dive into its throat begins. */
   diveAt: 0.80,
-  lifeSec: 26,
+  lifeSec: 46,
   /** It has one face, so it never follows itself. */
   single: true,
   opens: true,

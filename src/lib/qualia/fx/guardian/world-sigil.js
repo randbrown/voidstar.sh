@@ -18,7 +18,7 @@ vec3 world(vec2 q) {
   // so the frame is never a slab of light.
   float view = gPx * uRes.y;
   float w = max(0.0075 * pow(min(view / 2.2, 1.0), 0.7), 0.75 * gPx);
-  float br = 0.5 + 0.5 * sin(uTime * 0.8);                  // about 8 s a breath
+  float br = 0.5 + 0.5 * sin(uTime * 0.8);                  // about 13 s a breath
   // The music moves it while it is seen whole. Once it fills the picture a
   // pulse of the bass would be a lurch of the whole frame, and a kick a flash:
   // there the one is let go and the other turned down.
@@ -89,8 +89,7 @@ vec3 world(vec2 q) {
   // outward, dark between them, the void behind.
   float fl = log(r) / 0.42 - uTime * 0.20;
   float k = floor(fl + 0.5);                                // the nearest row of sparks
-  float am = abs(fract(an * 2.0 + 0.5) - 0.5) * 2.0;        // the bearing, folded into one quarter
-  vec2 l = vec2((fract(am * 3.0 + k * 0.37) - 0.5) * 0.52, (fl - k) * 0.42) * r;   // three sparks to a quarter; each row turned a little
+  vec2 l = vec2((fract(an * 12.0 + k * 0.5 + 0.5) - 0.5) * 0.52, (fl - k) * 0.42) * r;   // a dozen to a row, each row set between its neighbours
   float spark = clamp((0.050 * r - length(l)) / gPx + 0.5, 0.0, 1.0) * ss(0.3, 1.2, 0.050 * r / gPx);
   float ring = clamp((0.012 * r - abs(fract(fl) - 0.5) * 0.42 * r) / gPx + 0.5, 0.0, 1.0) * ss(0.4, 1.6, 0.012 * r / gPx);
   vec3 warm = mix(uPal[1], lead, 0.5);
@@ -114,8 +113,8 @@ export default {
   bare: true,                 // no pillow kit
   ground: false,              // it stands on the bare void: the first mandala is the first world's
   diveAt: 0.5,
-  lifeSec: 1.1,
-  diveSec: 2.6,
+  lifeSec: 2,
+  diveSec: 16,
   genome(seed, g) { g.fill(0); return g; },
   events(c, e) {
     e.fill(0);

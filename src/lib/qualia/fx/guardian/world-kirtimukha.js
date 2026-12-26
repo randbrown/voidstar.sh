@@ -816,7 +816,7 @@ export default {
   chunk: CHUNK,
   /** Phase of a world's life at which the dive into its gullet begins. */
   diveAt: 0.80,
-  lifeSec: 22,
+  lifeSec: 39,
   /** The figure's visual centre (the middle of the face) and its radius about it, in world units. */
   anchor: [0, FACE_Y],
   reach: 1.0,

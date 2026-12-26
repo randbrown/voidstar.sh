@@ -688,7 +688,7 @@ void cells(vec2 at, float w, float len, float own) {
   // (a rib the camera has made wide parts into two, and those into two again)
   float wide = log2(max(len / px / 46.0, 1.0));
   at.x *= exp2(floor(wide)); len *= exp2(-floor(wide));
-  float show = ss(3.2, 7.0, min(0.5 * len, 1.0) / px) * mix(1.0, ss(1.0, 0.75, fract(wide)) + ss(0.0, 0.25, fract(wide)) - 1.0, step(1e-4, wide));
+  float show = ss(3.2, 7.0, min(0.5 * len, 1.0) / px) * (ss(1.0, 0.75, fract(wide)) + mix(1.0, ss(0.0, 0.25, fract(wide)), step(1.0, wide)) - 1.0);
   if (show <= 0.0) return;
   float i = floor(at.x);
   vec2 l = vec2((at.x - i - 0.5) * len, at.y);
@@ -708,7 +708,7 @@ void cells(vec2 at, float w, float len, float own) {
     // a row of studs
     float st = 0.92 * hl + 0.10, y = l.y / st, j = floor(y + 0.5), rs = min(0.42 * hl, 0.40 * st);
     float d = length(vec2(l.x, (y - j) * st)) / rs, on = within((d - 1.0) * rs, px) * in_ * ss(0.95, 0.80, abs(j * st));
-    setIn(c1, on, 0.9 * rs * up * sqrt(max(1.0 - d * d, 0.0)) * step(0.5, on));
+    setIn(c1, on, 0.9 * rs * up * sqrt(max(1.0 - d * d, 0.0)) * on);
     if (pick < 5.0) gild(on, 0.0);
   } else if (kind < 2.5) {
     // a lozenge in a wire setting
@@ -942,7 +942,7 @@ void throat(vec2 tv, float cc, float inset, float flow, float sym) {
   }
   // the light at the far end (the next world, once it is big enough to draw)
   float dg = ss(disc + gPx, disc - gPx, tr);
-  gEm += GLOW * (3.5 * dg + 0.45 * exp(-tr / (disc * 2.2)) + 0.03 * farK) * cc;
+  gEm += GLOW * (3.5 * dg + 0.45 * exp(-tr / (disc * mix(2.2, 0.7, ss(0.10, 0.60, uWin.z)))) + 0.03 * farK) * cc;
 }
 
 // ── handing over to the light ───────────────────────────────────────────────
@@ -1285,7 +1285,7 @@ void main() {
   col = mix(col, mix(sun, col, uWin.w), inner);
   float lit = seen * mix(1.0, uWin.w, inner);
   float ring = mix(exp(-max(d - 1.0, 0.0) * 20.0), ss(0.93, 1.0, d), inner);
-  col = mix(col, rim, ring * uRing);
+  col = mix(col, mix(mix(sun, rim, ss(0.93, 1.0, d)), rim, inner), ring * uRing);
   lit *= 1.0 - ring * uRing;
   // Alpha is the figure's coverage: what the post chain keeps whole, and lays
   // its trails and echoes behind. A world without the kit has no forms to ask:

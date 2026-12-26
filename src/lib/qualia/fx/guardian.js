@@ -130,20 +130,21 @@ export default {
     { id: 'poseReactivity', label: 'pose react', type: 'range', min: 0, max: 2, step: 0.05, default: 1.0 },
   ],
 
-  // The phase key walks the kinds of world, their colours, what they are made
-  // of and the mirrors. A step that changes the kind of world is answered with
-  // a dive, never a cut; colours and looks ease, and the mirrors open and close.
+  // The phase key walks the colours, what the worlds are made of and the mirrors:
+  // colours and looks ease, the mirrors open and close. The kind of world it leaves
+  // alone, as a step comes every few seconds and a world stands for the better part
+  // of a minute: that is for the journey to change, or the performer.
   autoPhase: {
     steps: [
-      { mode: 'journey',    palette: 'drift',    look: 'drift', mirrors: 'auto' },
-      { mode: 'mahakala',   palette: 'mahakala', look: 'candy', mirrors: 'off' },
-      { mode: 'mahakala',   palette: 'voidstar', look: 'neon',  mirrors: '6' },
-      { mode: 'deity',      palette: 'candy',    look: 'candy', mirrors: 'off' },
-      { mode: 'deity',      palette: 'acid',     look: 'neon',  mirrors: '4' },
-      { mode: 'eye',        palette: 'dusk',     look: 'pearl', mirrors: 'off' },
-      { mode: 'eye',        palette: 'candy',    look: 'candy', mirrors: '8' },
-      { mode: 'kirtimukha', palette: 'ember',    look: 'pearl', mirrors: 'off' },
-      { mode: 'kirtimukha', palette: 'voidstar', look: 'neon',  mirrors: '3' },
+      { palette: 'drift',    look: 'drift', mirrors: 'auto' },
+      { palette: 'mahakala', look: 'candy', mirrors: 'off' },
+      { palette: 'voidstar', look: 'neon',  mirrors: '6' },
+      { palette: 'candy',    look: 'candy', mirrors: 'off' },
+      { palette: 'acid',     look: 'neon',  mirrors: '4' },
+      { palette: 'dusk',     look: 'pearl', mirrors: 'off' },
+      { palette: 'candy',    look: 'candy', mirrors: '8' },
+      { palette: 'ember',    look: 'pearl', mirrors: 'off' },
+      { palette: 'voidstar', look: 'neon',  mirrors: '3' },
     ],
   },
 
@@ -154,7 +155,7 @@ export default {
     // the look of the reel that started this: bright sky, rainbow candy
     daylight: { mode: 'journey', palette: 'candy', look: 'candy', auto: true, pace: 1.0, wrath: 1.0, backdrop: 'sky', glow: 0.6, trails: 0.0, mirrors: 'off', echo: 0, trip: 0.5 },
     still:    { mode: 'journey', palette: 'drift', look: 'pearl', auto: false, pace: 0.5, wrath: 0.5, backdrop: 'void', glow: 0.8, trails: 0.15, mirrors: 'off', echo: 0, trip: 0.25 },
-    rush:     { mode: 'journey', palette: 'drift', look: 'neon', auto: true, pace: 2.2, wrath: 1.5, backdrop: 'mandala', glow: 1.4, trails: 0.55, mirrors: 'auto', echo: 0, trip: 0.8 },
+    rush:     { mode: 'journey', palette: 'drift', look: 'neon', auto: true, pace: 3.5, wrath: 1.5, backdrop: 'mandala', glow: 1.4, trails: 0.55, mirrors: 'auto', echo: 0, trip: 0.8 },
     // the figure in a wheel of its own reflections, echoes fanning out behind it
     kaleido:  { mode: 'journey', palette: 'drift', look: 'drift', auto: true, pace: 1.2, wrath: 1.0, backdrop: 'mandala', glow: 1.2, trails: 0.45, mirrors: '6', echo: 0.6, trip: 0.8 },
   },
@@ -452,8 +453,9 @@ export default {
         govBusy = S.diving || builder.busy();
         if ((now.unjudged += dt) >= 0.5) {
           // (it moves nothing in the middle of a dive, and holds what it has while detail is set by hand or the page is hidden;
-          // it is told how long ago the app last drew: what it had seen before a pause is not judged after it)
-          const sc = governor.step(now.unjudged, S.diving, detail !== 'auto' || document.hidden, sensed.gap);
+          // it is told how long ago the app last drew: what it had seen before a pause is not judged after it;
+          // and how long it is until the next dive: what it begins has to be over by then)
+          const sc = governor.step(now.unjudged, S.diving, detail !== 'auto' || document.hidden, sensed.gap, S.left);
           now.unjudged = 0;
           if (sc !== govScale) { govScale = sc; if (detail === 'auto' && !gl.isContextLost()) sizeTargets(); }
         }

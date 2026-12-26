@@ -97,7 +97,8 @@ const FULL = 2;
  * like any level up, but only where full detail comes at sixty frames a second,
  * and kept only while the finer picture does too (or comes no slower than the
  * display lets full detail come). Two slow looks and it is given up, straight
- * back to full detail with nothing to prove, and left alone for ten minutes.
+ * back to full detail with nothing to prove, and left alone for ten minutes. As
+ * little hangs on it, both of its levels may be climbed within one world.
  *
  * What it learns goes into `mem`, a plain object the caller keeps, so that a
  * later governor starts from it. It is kept by pixel count and by the display's
@@ -109,10 +110,11 @@ const FULL = 2;
  *   frame(ms, plain, busy, free)   one browser frame took ms. plain: the opening sigil is all there
  *                                  is to draw; busy: not a frame to judge (shaders building, a dive);
  *                                  free: the quale was not asked to draw in it
- *   step(sec, diving, hold, gap)   seconds since the last step(); returns the scale to render at.
+ *   step(sec, diving, hold, gap, left)   seconds since the last step(); returns the scale to render at.
  *                                  Nothing moves during a dive. hold: detail is set by hand, or the
  *                                  page is hidden. gap: seconds since the app last drew, by the
- *                                  clock (after a pause, a look finished before it is not judged)
+ *                                  clock (after a pause, a look finished before it is not judged).
+ *                                  left: seconds until the next dive: what is begun has to be over by then
  *   canvas(px, finest)             the canvas's pixels at full detail, and how much finer than that the
  *                                  canvas is (1: not at all); returns the scale
  */
@@ -273,7 +275,7 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
         T = pace(); W = span[0] / 1000; lax = spare * 3 >= n; ready = true; empty();
       }
     },
-    step(sec, diving = false, hold = false, gap = 0) {
+    step(sec, diving = false, hold = false, gap = 0, left = Infinity) {
       const now = mem.clock += sec;
       if (diving) wasDiving = true; else if (wasDiving) { wasDiving = false; landed = 0; okRun = 0; } else landed += sec;
       const fresh = got > 0;
@@ -373,7 +375,7 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
             // not slower here than below: it stays, and the next level may have its turn
             // (a try that came up from the bottom in one go passed levels by that nothing has shown it to need)
             if (home > level + 1) deep = level;
-            keep(); lastT = prevT = usual = t; mem.next = now + 20;
+            keep(); lastT = prevT = usual = t; mem.next = now + (level < FULL ? 8 : 20);
           } else {
             // (it is this level that is left alone: one between here and a level jumped to has its turn in the minute)
             leave(level, 600);
@@ -399,21 +401,23 @@ export function makeGovernor(levels = LEVELS, mem = {}) {
       }
 
       if (!mode && !diving) {
-        const calm = landed < 8 || landed > 60;      // a look begun now is over before the next dive
+        // (a level is changed at the beginning of a world, or in one that is held; a try takes four seconds, a look
+        // to the bottom and back twice that, and a dive that came in between would be drawn at what is being tried)
+        const early = landed < 8 || landed > 60, look = early && left > 8;
         if (slowRun >= 2 && level < FULL) {
           leave(level, 600); usual = lastT = 0; move(FULL); keep();
         } else if (slowRun >= 2) {
           if (level === last) { mem.own = lastT; slowRun = 0; }     // nothing lower to try: this is its pace
-          else if (now >= mem.futile && (!mem.blind || calm)) {
+          else if (now >= mem.futile && (!mem.blind || look)) {
             // back to the level it last needed, if it has climbed since; else as far as the frame times say
             const blind = deep <= level && (!mem.disp || mem.blind);
             mem.again = false;
             descend(deep > level ? deep : blind ? last : aim(level, (lastT - mem.disp / 2) / share(level), yard), blind);
           }
-        } else if (okRun >= 2 && calm) {
+        } else if (okRun >= 2 && left > 4 && (early || level <= FULL)) {       // (a finer picture may come at any time in a world)
           // (not while frames come faster than the pace it goes by: that is about to be forgotten, and a look now would
           // compare good frames with good ones, and take the display's own pace for the best it can do)
-          if (mem.again && !easy && now >= mem.futile && level < last) {
+          if (mem.again && !easy && now >= mem.futile && level < last && look) {
             // (pixels were found to be the cost: it is its own best that is looked at again)
             mem.again = false; mem.own = 0; descend(last, true); relook = !mem.blind;
           }
