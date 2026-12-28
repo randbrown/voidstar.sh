@@ -87,6 +87,7 @@
 
 import { compileProgram, makeFullscreenTri, FULLSCREEN_VERT, makeUniformGetter } from '../webgl.js';
 import { scaleAudio } from '../field.js';
+import { primaryPerson } from '../pose-features.js';
 import colorUrl  from '../../../assets/qualia/mahakala/home-color.webp?url';
 import reliefUrl from '../../../assets/qualia/mahakala/home-relief.png?url';
 import ART from '../../../assets/qualia/mahakala/home.json';
@@ -1369,7 +1370,10 @@ export default {
       scr.fire = fireS;
 
       // ── pose: only how the performer MOVES (relative channels) ──────────
-      const p0 = field.pose?.people?.[0] ?? null;
+      // Presence is about the same performer the pose.rel.* channels measure
+      // (camera 1's on a duo set), so the mask idles when THEY step out even
+      // if the second player is still in frame.
+      const p0 = primaryPerson(field.pose?.people);
       presence += ((p0 && p0.confidence > 0.25 ? 1 : 0) - presence) * (1 - Math.exp(-dt * 2.5));
       const relX   = (ch ? ch['pose.rel.head.x'] || 0 : 0) * pg;
       const relY   = (ch ? ch['pose.rel.head.y'] || 0 : 0) * pg;

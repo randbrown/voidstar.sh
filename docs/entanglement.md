@@ -250,15 +250,36 @@ Two cameras on one qualia screen, pose tracked on each:
   landmark-mapped inside the panel) and the **PiP corner** (as seen on screen, mirror-aware) live
   in the camera card (`qualia.cam.dualRotate(2, 90)`, `qualia.cam.dualPip('tl')`). Mirror/rotation apply to the composite (stored under the
   pseudo-device `dual`).
+- **Finer control of the view.** All in the camera card, saved, and on the code API:
+  - *Framing* — each camera can be zoomed and slid inside its own panel, for a performer who is not
+    in the middle of their camera's picture (`qualia.cam.dualFrame(2, { x: 0.4, zoom: 1.5 })`).
+    `x` / `y` in [-1, 1] slide the picture right / down by a share of the travel: in side / stacked
+    / pip that is exactly what the cover-fit crops off, so a panel is always filled; in blend it is
+    half the frame more (and zoom may go down to 0.5), so two performers can be set side by side or
+    overlapped. Pan is in the composite's own axes, before the whole-frame mirror, so a framing
+    keeps showing the same part of the camera when mirror is toggled.
+  - *The seam* — `dualSplit(0.35)` is camera 1's share of the frame in side / stacked (0.2–0.8; swap
+    moves the cameras, each keeps its share); `dualPipSize(0.45)` sizes the inset.
+  - *Blend* — `dualBlend('add')` picks how camera 2 is laid over camera 1 (screen, lighten, add,
+    difference, multiply, overlay, or `mix` = plain crossfade) and `dualMix(0.6)` how strongly;
+    swap changes which camera is on top.
+
+  The geometry is the pure module `dual-cam-layout.js` (checked by
+  `scripts/check-qualia-dual-cam.mjs`): one fit per camera drives both the drawn picture and the
+  landmark map, so skeletons stay on the bodies however a panel is framed.
 - **Pose per raw feed.** The page's pose instance detects on camera 1's raw feed (`detectOn`), a
   second `createPose()` (own worker) on camera 2's — full resolution, so a PiP inset or a blend
   tracks as well as a half. Each maps landmarks into composite coords with the same cover-fit the
   compositor draws (`mapLandmarks`). Camera 2 is a *companion*: its people are appended after
   camera 1's, and every pose setter (model, thresholds, smoothing, scale, low light, …) is
   forwarded to it, so the one pose card drives both. *pose on cam 2* off halves the cost.
-- **Channels.** people[0] stays camera 1's performer, so `pose.*` is unchanged; camera 2's people
-  carry `person.cam = 1` and its first one drives **`pose.b.*`** (same eight features; 0 when dual
-  is off). Overlays and people-reading quales just see more people. Hands / horns run on the
+- **Channels.** `pose.*`, `pose.rel.*` and `pose.motion` follow camera 1's first person; camera 2's
+  people carry `person.cam = 1` and its first one drives **`pose.b.*`** (same eight features; 0
+  when dual is off). Both are picked **by camera, not by index** (`primaryPerson` / `secondPerson`
+  in `pose-features.js`): `people` is camera 1's list then camera 2's, so when camera 1's performer
+  steps out of frame, camera 2's becomes `people[0]` — and the main channels must rest at 0 (as on
+  a solo set) rather than jump to the other player. A quale that means "the main performer" should
+  use `primaryPerson(field.pose.people)` too; on a solo set it is exactly `people[0]`. Overlays and people-reading quales just see more people. Hands / horns run on the
   composite (both performers' hands), wrist crops guided by camera 1. Crowd channels are unaffected.
 - **Hardware controls** (zoom / exposure / keep-alive) follow camera 1's track. Camera 1 lost →
   back to single camera on that lens; camera 2 lost → back to camera 1. Any other camera action

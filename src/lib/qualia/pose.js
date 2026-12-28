@@ -554,9 +554,11 @@ export function createPose() {
     publishPeople();
   }
 
-  // frame.people = our people, then the companion's (dual camera: camera 1's
-  // performer stays people[0], so the single-person pose.* channels keep
-  // following them; camera 2's people follow, tagged person.cam = 1).
+  // frame.people = our people, then the companion's (dual camera: camera 2's
+  // people follow camera 1's, tagged person.cam = 1). The order is positional:
+  // people[0] is camera 1's performer only while camera 1 sees someone, so
+  // anything that means "the main performer" picks by camera — primaryPerson()
+  // in pose-features.js — rather than by index.
   function publishPeople() {
     const extra = companion?.frame.people;
     frame.people = extra && extra.length ? ownPeople.concat(extra) : ownPeople;

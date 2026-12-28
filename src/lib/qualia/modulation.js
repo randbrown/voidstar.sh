@@ -54,6 +54,7 @@
 import {
   poseHeadX, poseHeadY, poseShoulderSpan, poseShoulderRoll,
   poseHeadPitch, poseWristSpread, poseWristMidY, poseConfidence,
+  primaryPerson, secondPerson,
 } from './pose-features.js';
 import { createPoseRelative } from './pose-relative.js';
 
@@ -91,9 +92,12 @@ for (const key of ['a', 'b']) {
   PLAYER_CHANNELS[`audio.${key}.beatPulse`] = a => a.players?.[key].beat.pulse ?? 0;
 }
 
-// ── Pose channels (single-person; person 0 only) ───────────────────────
+// ── Pose channels (one performer: camera 1's first person) ─────────────
 // The per-feature normalization lives in pose-features.js so the audience
 // (Entanglement) client computes identical values on participant phones.
+// "Camera 1's first person" is people[0] on a solo set; on a duo set it is
+// picked by camera (primaryPerson), so these rest at 0 while that performer
+// is out of frame instead of following camera 2's.
 const POSE_CHANNELS = {
   'pose.head.x':        poseHeadX,
   'pose.head.y':        poseHeadY,
@@ -105,9 +109,11 @@ const POSE_CHANNELS = {
   'pose.confidence':    poseConfidence,
 };
 
-// ── Relative pose channels (person 0, measured against their resting pose) ──
+// ── Relative pose channels (same performer, against their resting pose) ──
 // Stateful (a slow baseline per feature), so these come from one tracker that
 // computeChannels advances once per frame rather than from pure functions.
+// The tracker must only ever be fed ONE performer: handed someone else, it
+// reads the jump to their spot as a full-scale move against the old baseline.
 const poseRel = createPoseRelative();
 const POSE_REL_CHANNELS = {
   'pose.rel.head.x':       r => r.headX,
@@ -182,13 +188,12 @@ export function computeChannels(field, out) {
   for (const id in AUDIO_CHANNELS) out[id] = AUDIO_CHANNELS[id](a);
   for (const id in PLAYER_CHANNELS) out[id] = PLAYER_CHANNELS[id](a);
   const people = field.pose?.people;
-  const p0 = people?.[0] ?? null;
+  const p0 = primaryPerson(people);
   for (const id in POSE_CHANNELS) out[id] = POSE_CHANNELS[id](p0);
   const rel = poseRel.update(p0, field.pose?.timestamp ?? null, field.dt);
   for (const id in POSE_REL_CHANNELS) out[id] = POSE_REL_CHANNELS[id](rel);
-  // Camera 2's performer, if dual camera is on (a plain loop — no allocation).
-  let pB = null;
-  if (people) for (let i = 0; i < people.length; i++) if (people[i].cam === 1) { pB = people[i]; break; }
+  // Camera 2's performer, if dual camera is on.
+  const pB = secondPerson(people);
   for (const id in POSE_B_CHANNELS) out[id] = POSE_B_CHANNELS[id](pB);
   const c = field.crowd || EMPTY_CROWD;
   for (const id in CROWD_CHANNELS) out[id] = CROWD_CHANNELS[id](c);

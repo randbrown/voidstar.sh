@@ -16,6 +16,29 @@ const HEAD_VIS = 0.30;
 const SHOULDER_VIS = 0.40;
 const WRIST_VIS = 0.30;
 
+// ── Which performer (dual camera) ───────────────────────────────────────────
+// pose.frame.people is camera 1's people followed by camera 2's (tagged
+// person.cam = 1, see dual-cam.js). That order is positional, so people[0] is
+// only camera 1's performer while camera 1 sees someone: when they step out of
+// frame, camera 2's performer slides into slot 0. Anything that means "the
+// main performer" — the pose.* / pose.rel.* channels, a quale's presence
+// check — picks by camera with these instead, so a duo set's second player
+// never takes over the first's channels. On a solo set nobody is tagged and
+// primaryPerson(people) is exactly people[0]. Plain loops — no allocation.
+
+/** Camera 1's first person (the main performer), or null. */
+export function primaryPerson(people) {
+  if (!people) return null;
+  for (let i = 0; i < people.length; i++) { const p = people[i]; if (p && !p.cam) return p; }
+  return null;
+}
+/** Camera 2's first person (dual camera's second performer), or null. */
+export function secondPerson(people) {
+  if (!people) return null;
+  for (let i = 0; i < people.length; i++) { const p = people[i]; if (p && p.cam === 1) return p; }
+  return null;
+}
+
 export function poseHeadX(p) {
   // Camera frames are mirrored — flip so right-on-screen reads as positive x.
   if (!p?.head || p.head.visibility < HEAD_VIS) return 0;

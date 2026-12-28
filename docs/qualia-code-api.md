@@ -817,6 +817,20 @@ qualia.cam.dualPip('tl')           // pip inset corner: br | bl | tr | tl
 qualia.cam.dualRotate(2, 90)       // rotate one camera inside its panel
 qualia.cam.dualSwap(true)          // swap which camera is main / first
 qualia.cam.dualPose(false)         // pose tracking on camera 2 off / on
+qualia.cam.dualSplit(0.35)         // side / stacked seam: camera 1's share of the frame,
+                                   // 0.2–0.8 (0.5 = halves); patternable
+qualia.cam.dualPipSize(0.45)       // pip inset size (share of the frame's width, 0.15–0.6)
+qualia.cam.dualFrame(2, { x: 0.4, zoom: 1.5 })
+                                   // frame a camera inside its panel (performer not in
+                                   // the middle of their camera): x / y in [-1, 1] slide
+                                   // the picture right / down, zoom 1–4. Skeletons follow.
+qualia.cam.dualFrame(1, 'x', sine.range(-1, 1).slow(8).segment(16))
+                                   // one value — or a pattern, as a lane
+qualia.cam.dualFrame(2, null)      // re-centre;  dualFrame(2) reads { x, y, zoom }
+qualia.cam.dualBlend('add')        // blend layout: screen | lighten | add | difference |
+                                   // multiply | overlay | mix (crossfade)
+qualia.cam.dualMix(0.6)            // how strongly the top camera is blended in, 0–1;
+                                   // patternable. dualBlend({ mode: 'mix', mix: 0.5 }) sets both
 qualia.overlay('duoRings', true)   // per-player spectrum ring around each performer
                                    // (a = rig, b = vox); 'duoStrips' frames each camera
 qualia.channel('audio.b.rms')      // per-player audio: audio.a.* (rig) / audio.b.* (vox)
