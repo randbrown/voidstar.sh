@@ -18,6 +18,14 @@
 //      index, since camera 2's performer is people[0] whenever camera 1 sees
 //      nobody.
 //
+// Finer control of the view (all saved, all on the code API — qualia.cam.dual*):
+//   · framing — each camera can be zoomed and slid inside its own panel, for a
+//     performer who isn't in the middle of their camera's picture;
+//   · the seam — in side / stacked, camera 1's share of the frame (not always
+//     half and half); in picture-in-picture, the inset's size;
+//   · blend — which blend mode lays camera 2 over camera 1, and how strongly.
+// The geometry for all of it is the pure half, dual-cam-layout.js.
+//
 // Feasibility: laptops / desktops open two webcams fine (MacBook built-in +
 // USB or Continuity Camera; Chrome, Safari, Firefox). Most phones can't run
 // two lenses at once from the browser — Android Chrome usually fails the
@@ -27,24 +35,33 @@
 
 import { createPose } from './pose.js';
 import { getMirror } from './video.js';
+import {
+  DUAL_LAYOUTS, DUAL_LAYOUT_LABELS, PIP_CORNERS, BLEND_MODES, BLEND_MODE_LABELS, BLEND_OPS,
+  OUT_W, OUT_H, ZOOM_MAX, ZOOM_MIN_BLEND, SPLIT_MIN, SPLIT_MAX, PIP_SIZE_MIN, PIP_SIZE_MAX,
+  cleanSplit, cleanPipSize, cleanMix, cleanBlendMode, cleanFrame,
+  layoutRects, makeFit, fitFeed, mapPoint,
+} from './dual-cam-layout.js';
 
-export const DUAL_LAYOUTS = ['side', 'stack', 'pip', 'blend'];
-export const DUAL_LAYOUT_LABELS = { side: 'side by side', stack: 'stacked', pip: 'picture-in-picture', blend: 'blend' };
-export const PIP_CORNERS = ['br', 'bl', 'tr', 'tl'];
+export {
+  DUAL_LAYOUTS, DUAL_LAYOUT_LABELS, PIP_CORNERS, BLEND_MODES, BLEND_MODE_LABELS,
+  ZOOM_MAX, ZOOM_MIN_BLEND, SPLIT_MIN, SPLIT_MAX, PIP_SIZE_MIN, PIP_SIZE_MAX,
+};
 const ROTATIONS = [0, 90, 180, 270];
 
 const PREFS_KEY = 'voidstar.qualia.dualCam';
-const OUT_W = 1280, OUT_H = 720;   // composite size — 720p keeps the GPU blit + capture cheap
 const OUT_FPS = 30;
-const PIP_FRAC = 0.32;             // inset width as a fraction of the frame
-const PIP_MARGIN = 0.03;
+const SAVE_DEBOUNCE_MS = 400;      // sliders / patterned knobs: don't hit localStorage per event
 
 export class DualCamUnsupportedError extends Error {
   constructor(message) { super(message); this.name = 'DualCamUnsupportedError'; }
 }
 
 function loadPrefs() {
-  const d = { on: false, layout: 'side', swap: false, pose2: true, cam2: null, rot1: 0, rot2: 0, pipCorner: 'br' };
+  const d = {
+    on: false, layout: 'side', swap: false, pose2: true, cam2: null, rot1: 0, rot2: 0, pipCorner: 'br',
+    split: cleanSplit(), pipSize: cleanPipSize(), blendMode: 'screen', blendMix: 1,
+    frame1: cleanFrame(), frame2: cleanFrame(),
+  };
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY)) || {};
     return {
@@ -56,6 +73,12 @@ function loadPrefs() {
       rot1: ROTATIONS.includes(p.rot1) ? p.rot1 : 0,
       rot2: ROTATIONS.includes(p.rot2) ? p.rot2 : 0,
       pipCorner: PIP_CORNERS.includes(p.pipCorner) ? p.pipCorner : 'br',
+      split: cleanSplit(p.split),
+      pipSize: cleanPipSize(p.pipSize),
+      blendMode: cleanBlendMode(p.blendMode),
+      blendMix: cleanMix(p.blendMix),
+      frame1: cleanFrame(p.frame1),
+      frame2: cleanFrame(p.frame2),
     };
   } catch { return d; }
 }
@@ -89,39 +112,6 @@ function waitForFrames(v, ms = 4000) {
   });
 }
 
-/** Rect (normalized 0..1 of the composite) each camera occupies. */
-/** pipCorner names the corner AS SEEN ON SCREEN — with the (global) mirror
- *  on, the composite is flipped, so the inset goes to the opposite x side. */
-function layoutRects(layout, swap, pipCorner = 'br') {
-  let a, b;
-  switch (layout) {
-    case 'stack': a = { x: 0, y: 0, w: 1, h: 0.5 }; b = { x: 0, y: 0.5, w: 1, h: 0.5 }; break;
-    case 'pip': {
-      const w = PIP_FRAC, h = PIP_FRAC;   // same aspect as the frame (16:9 inset)
-      const my = PIP_MARGIN * (OUT_W / OUT_H);   // same margin in px on both axes
-      let right = pipCorner[1] !== 'l';
-      if (getMirror()) right = !right;
-      const bottom = pipCorner[0] !== 't';
-      a = { x: 0, y: 0, w: 1, h: 1 };
-      b = { x: right ? 1 - w - PIP_MARGIN : PIP_MARGIN, y: bottom ? 1 - h - my : my, w, h };
-      break;
-    }
-    case 'blend': a = { x: 0, y: 0, w: 1, h: 1 }; b = { x: 0, y: 0, w: 1, h: 1 }; break;
-    case 'side':
-    default: a = { x: 0, y: 0, w: 0.5, h: 1 }; b = { x: 0.5, y: 0, w: 0.5, h: 1 }; break;
-  }
-  if (!swap) return [a, b];
-  // Swap: in pip the 2nd camera becomes the big one; elsewhere they trade places.
-  return [b, a];
-}
-
-/** Cover-fit of a vw×vh source into a normalized rect of the composite. */
-function coverFit(vw, vh, r) {
-  const dw = r.w * OUT_W, dh = r.h * OUT_H;
-  const s = Math.max(dw / vw, dh / vh);
-  return { s, cx: (r.x + r.w / 2) * OUT_W, cy: (r.y + r.h / 2) * OUT_H, dw, dh };
-}
-
 /**
  * @param {{ pose: ReturnType<typeof createPose>, videoEl: HTMLVideoElement,
  *           onChange?: (state) => void }} opts
@@ -146,11 +136,24 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
     pose.frame.camLayout = active ? prefs.layout : null;
   }
 
-  function rects() { return layoutRects(prefs.layout, prefs.swap, prefs.pipCorner); }
+  const rectOpts = { split: 0.5, pipSize: 0.32, mirror: false };
+  function rects() {
+    rectOpts.split = prefs.split; rectOpts.pipSize = prefs.pipSize; rectOpts.mirror = getMirror();
+    return layoutRects(prefs.layout, prefs.swap, prefs.pipCorner, rectOpts);
+  }
   function rotOf(idx) { return idx === 0 ? prefs.rot1 : prefs.rot2; }
+  function frameOf(idx) { return idx === 0 ? prefs.frame1 : prefs.frame2; }
 
+  let saveTimer = 0;
   function savePrefs() {
+    clearTimeout(saveTimer); saveTimer = 0;
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
+  }
+  // For the continuous knobs (sliders, patterned lanes): one write after the
+  // last change instead of one per event.
+  function savePrefsSoon() {
+    if (saveTimer) return;
+    saveTimer = setTimeout(savePrefs, SAVE_DEBOUNCE_MS);
   }
   function emit() {
     try { onChange?.(getState()); } catch (err) { console.warn('[qualia] dual cam onChange:', err); }
@@ -160,6 +163,9 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
       active, busy, error: lastError,
       layout: prefs.layout, swap: prefs.swap, pose2: prefs.pose2,
       rot1: prefs.rot1, rot2: prefs.rot2, pipCorner: prefs.pipCorner,
+      split: prefs.split, pipSize: prefs.pipSize,
+      blendMode: prefs.blendMode, blendMix: prefs.blendMix,
+      frame1: { ...prefs.frame1 }, frame2: { ...prefs.frame2 },
       wanted: prefs.on, cam2: deviceB || prefs.cam2,
       labelA: streamA?.getVideoTracks()[0]?.label || '',
       labelB: streamB?.getVideoTracks()[0]?.label || '',
@@ -167,17 +173,19 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   }
 
   // ── Compositor ──────────────────────────────────────────────────────────
-  // Cover-fit of a feed rotated by `rot` (clockwise, like the preview's
-  // rotation) into rect r. 90/270 swap the feed's effective width/height.
-  function feedFit(v, r, rot) {
-    const vw = v?.videoWidth || 16, vh = v?.videoHeight || 9;
-    const side = rot === 90 || rot === 270;
-    const f = coverFit(side ? vh : vw, side ? vw : vh, r);
-    return { ...f, vw, vh, th: (rot * Math.PI) / 180 };
+  // Each camera's fit (cover-fit + its rotation + its framing) is worked out
+  // once per composited frame; the draw and the landmark map both read it.
+  const fits = [makeFit(), makeFit()];
+  let fitsReady = false;
+  function refreshFits() {
+    const [ra, rb] = rects();
+    fitFeed(fits[0], vA?.videoWidth, vA?.videoHeight, ra, prefs.rot1, prefs.frame1, prefs.layout);
+    fitFeed(fits[1], vB?.videoWidth, vB?.videoHeight, rb, prefs.rot2, prefs.frame2, prefs.layout);
+    fitsReady = true;
+    return [ra, rb];
   }
-  function drawFeed(v, r, rot, alpha = 1, op = 'source-over') {
+  function drawFeed(v, r, f, alpha = 1, op = 'source-over') {
     if (!v.videoWidth || !v.videoHeight || v.readyState < 2) return;
-    const f = feedFit(v, r, rot);
     ctx.save();
     ctx.beginPath();
     ctx.rect(r.x * OUT_W, r.y * OUT_H, f.dw, f.dh);
@@ -185,25 +193,27 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
     ctx.globalAlpha = alpha;
     ctx.globalCompositeOperation = op;
     ctx.translate(f.cx, f.cy);
-    if (rot) ctx.rotate(f.th);
+    if (f.th) ctx.rotate(f.th);
     ctx.drawImage(v, -f.vw * f.s / 2, -f.vh * f.s / 2, f.vw * f.s, f.vh * f.s);
     ctx.restore();
   }
   function drawComposite() {
-    const [ra, rb] = rects();
+    const [ra, rb] = refreshFits();
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, OUT_W, OUT_H);
     if (prefs.layout === 'blend') {
-      drawFeed(vA, ra, prefs.rot1);
-      drawFeed(vB, rb, prefs.rot2, 1, 'screen');   // additive-ish: two dark stages read as one
+      // Camera 2 over camera 1 (swap: the other way round — it matters for the
+      // modes that aren't symmetric). Default screen at full mix: two dark
+      // stages read as one.
+      const op = BLEND_OPS[prefs.blendMode] || 'screen';
+      if (prefs.swap) { drawFeed(vB, rb, fits[1]); drawFeed(vA, ra, fits[0], prefs.blendMix, op); }
+      else            { drawFeed(vA, ra, fits[0]); drawFeed(vB, rb, fits[1], prefs.blendMix, op); }
       return;
     }
     // PiP: big feed first, inset on top (rect order already handles swap).
     const big = ra.w * ra.h >= rb.w * rb.h;
-    const [first, firstR, firstRot, second, secondR, secondRot] = big
-      ? [vA, ra, prefs.rot1, vB, rb, prefs.rot2] : [vB, rb, prefs.rot2, vA, ra, prefs.rot1];
-    drawFeed(first, firstR, firstRot);
-    drawFeed(second, secondR, secondRot);
+    if (big) { drawFeed(vA, ra, fits[0]); drawFeed(vB, rb, fits[1]); }
+    else     { drawFeed(vB, rb, fits[1]); drawFeed(vA, ra, fits[0]); }
     if (prefs.layout === 'pip') {
       const r = big ? rb : ra;
       ctx.strokeStyle = 'rgba(255,255,255,0.35)';
@@ -212,8 +222,8 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
     } else {
       // Hairline seam so the two halves read as two panels, not a glitch.
       ctx.fillStyle = 'rgba(0,0,0,0.9)';
-      if (prefs.layout === 'side') ctx.fillRect(OUT_W / 2 - 1, 0, 2, OUT_H);
-      else ctx.fillRect(0, OUT_H / 2 - 1, OUT_W, 2);
+      if (prefs.layout === 'side') ctx.fillRect(Math.round(Math.max(ra.x, rb.x) * OUT_W) - 1, 0, 2, OUT_H);
+      else ctx.fillRect(0, Math.round(Math.max(ra.y, rb.y) * OUT_H) - 1, OUT_W, 2);
     }
   }
   function loop(t) {
@@ -224,30 +234,18 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
     // The PiP corner is on-screen, so a mirror toggle moves the inset.
     const m = getMirror();
     if (m !== lastMirror) { lastMirror = m; publishRects(); }
-    refreshFits();
     drawComposite();
   }
   let lastMirror = null;
 
   // Raw-feed landmark → composite coords, for camera index 0 / 1. Uses the
-  // same cover-fit the compositor draws, so skeletons sit on the bodies.
-  // Fits are refreshed once per composited frame (loop) so the per-landmark
-  // map below is just arithmetic.
-  const fits = [null, null];
-  function refreshFits() {
-    const [ra, rb] = rects();
-    fits[0] = feedFit(vA, ra, prefs.rot1);
-    fits[1] = feedFit(vB, rb, prefs.rot2);
-  }
+  // same fit the compositor draws with, so skeletons sit on the bodies however
+  // a panel is framed. Fits are refreshed once per composited frame, so the
+  // per-landmark map is just arithmetic.
   function mapperFor(idx) {
     return (x, y) => {
-      if (!fits[idx]) refreshFits();
-      const f = fits[idx];
-      // Raw-frame offset from centre, rotated like the drawn feed (canvas
-      // rotate(θ): (dx,dy) → (dx·cos − dy·sin, dx·sin + dy·cos)).
-      const dx = (x - 0.5) * f.vw * f.s, dy = (y - 0.5) * f.vh * f.s;
-      const c = Math.cos(f.th), sn = Math.sin(f.th);
-      return [(f.cx + dx * c - dy * sn) / OUT_W, (f.cy + dx * sn + dy * c) / OUT_H];
+      if (!fitsReady) refreshFits();
+      return mapPoint(fits[idx], x, y);
     };
   }
 
@@ -285,7 +283,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
 
   function teardown() {
     active = false;
-    fits[0] = fits[1] = null;
+    fitsReady = false;
     publishRects();
     cancelAnimationFrame(raf); raf = 0;
     if (poseB) {
@@ -471,7 +469,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   function setRotation(idx, deg) {
     const d = ((Math.round(deg / 90) * 90) % 360 + 360) % 360;
     if (idx === 0) prefs.rot1 = d; else prefs.rot2 = d;
-    refreshFits();
+    fitsReady = false;
     savePrefs();
     emit();
     return d;
@@ -481,7 +479,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
     if (!PIP_CORNERS.includes(c)) return prefs.pipCorner;
     prefs.pipCorner = c;
     publishRects();
-    refreshFits();
+    fitsReady = false;
     savePrefs();
     emit();
     return prefs.pipCorner;
@@ -489,14 +487,68 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   function setSwap(on) {
     prefs.swap = !!on;
     publishRects();
+    fitsReady = false;
     savePrefs();
     emit();
     return prefs.swap;
   }
 
+  // ── Finer control: the seam, the inset, the blend, each camera's framing ──
+  // These are continuous knobs (sliders, patterned lanes), so they save on a
+  // short debounce. They take effect on the next composited frame.
+
+  /** Side / stacked: camera 1's share of the frame (0.2–0.8; 0.5 = halves). */
+  function setSplit(v) {
+    prefs.split = cleanSplit(v);
+    publishRects();
+    fitsReady = false;
+    savePrefsSoon();
+    emit();
+    return prefs.split;
+  }
+  /** Picture-in-picture: the inset's width as a fraction of the frame. */
+  function setPipSize(v) {
+    prefs.pipSize = cleanPipSize(v);
+    publishRects();
+    fitsReady = false;
+    savePrefsSoon();
+    emit();
+    return prefs.pipSize;
+  }
+  /** Blend: how camera 2 is laid over camera 1 — one of BLEND_MODES. */
+  function setBlendMode(mode) {
+    if (!BLEND_MODES.includes(mode)) return prefs.blendMode;
+    prefs.blendMode = mode;
+    savePrefs();
+    emit();
+    return prefs.blendMode;
+  }
+  /** Blend: camera 2's strength, 0 (camera 1 only) … 1 (full). */
+  function setBlendMix(v) {
+    prefs.blendMix = cleanMix(v);
+    savePrefsSoon();
+    emit();
+    return prefs.blendMix;
+  }
+  /**
+   * Frame one camera inside its panel (idx 0 = cam 1, 1 = cam 2). `patch` is
+   * any of { x, y, zoom } (see cleanFrame); null / false resets to centred.
+   * Landmarks follow, since they map through the same fit.
+   */
+  function setFrame(idx, patch) {
+    const key = idx === 0 ? 'frame1' : 'frame2';
+    prefs[key] = (patch === null || patch === false) ? cleanFrame() : cleanFrame(patch, prefs[key]);
+    fitsReady = false;
+    savePrefsSoon();
+    emit();
+    return { ...prefs[key] };
+  }
+
   return {
     enable, disable, probe, listCams,
     setLayout, setSwap, setPose2, setRotation, cycleRotation, setPipCorner,
+    setSplit, setPipSize, setBlendMode, setBlendMix, setFrame,
+    getFrame: (idx) => ({ ...frameOf(idx) }),
     getState,
     isActive: () => active,
     isWanted: () => prefs.on,

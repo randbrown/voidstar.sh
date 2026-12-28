@@ -7,7 +7,7 @@ import { createCore }    from './core.js';
 import { initEntangleUI } from './entangle-ui.js';
 import { createAudio }   from './audio.js';
 import { createPose }    from './pose.js';
-import { createDualCam, DUAL_LAYOUT_LABELS } from './dual-cam.js';
+import { createDualCam, DUAL_LAYOUT_LABELS, ZOOM_MIN_BLEND as DUAL_ZOOM_MIN_BLEND } from './dual-cam.js';
 import { createHornsDetector, findHornsHand, hornsAnchor, DEFAULT_HORNS_SENSITIVITY } from './horns.js';
 import { createOverlay } from './overlay.js';
 import { createCamWalk, CAM_WALK_DEFAULTS } from './cam-walk.js';
@@ -2922,6 +2922,25 @@ export function initQualiaPage() {
   const camDualPip    = document.getElementById('cam-dual-pip-corner');
   const camDualRot1   = document.getElementById('btn-cam-dual-rot1');
   const camDualRot2   = document.getElementById('btn-cam-dual-rot2');
+  const camDualSplitRow  = document.getElementById('cam-dual-split-row');
+  const camDualSplit     = document.getElementById('cam-dual-split');
+  const camDualSplitVal  = document.getElementById('cam-dual-split-val');
+  const camDualPipSizeRow = document.getElementById('cam-dual-pip-size-row');
+  const camDualPipSize   = document.getElementById('cam-dual-pip-size');
+  const camDualPipSizeVal = document.getElementById('cam-dual-pip-size-val');
+  const camDualBlendRows = document.getElementById('cam-dual-blend-rows');
+  const camDualBlendMode = document.getElementById('cam-dual-blend-mode');
+  const camDualBlendMix  = document.getElementById('cam-dual-blend-mix');
+  const camDualBlendMixVal = document.getElementById('cam-dual-blend-mix-val');
+  const camDualFrameBtns = [document.getElementById('btn-cam-dual-frame-1'), document.getElementById('btn-cam-dual-frame-2')];
+  const camDualFrameReset = document.getElementById('btn-cam-dual-frame-reset');
+  const camDualFrameZoom = document.getElementById('cam-dual-frame-zoom');
+  const camDualFrameX    = document.getElementById('cam-dual-frame-x');
+  const camDualFrameY    = document.getElementById('cam-dual-frame-y');
+  const camDualFrameZoomVal = document.getElementById('cam-dual-frame-zoom-val');
+  const camDualFrameXVal = document.getElementById('cam-dual-frame-x-val');
+  const camDualFrameYVal = document.getElementById('cam-dual-frame-y-val');
+  let camDualFrameIdx = 0;   // which camera the frame sliders edit (0 = cam 1)
   const dualCam = createDualCam({ pose, videoEl, onChange: paintDualCam });
   let dualCamCount = 0;   // videoinputs seen at the last probe
   let dualCamPending = false;
@@ -2945,6 +2964,33 @@ export function initQualiaPage() {
     if (camDualPip) camDualPip.value = st.pipCorner;
     if (camDualRot1) { camDualRot1.textContent = `cam 1 ${st.rot1}°`; camDualRot1.classList.toggle('active', st.rot1 !== 0); }
     if (camDualRot2) { camDualRot2.textContent = `cam 2 ${st.rot2}°`; camDualRot2.classList.toggle('active', st.rot2 !== 0); }
+    // Finer control: only the rows the layout uses are shown.
+    const split = st.layout === 'side' || st.layout === 'stack', blend = st.layout === 'blend';
+    if (camDualSplitRow) camDualSplitRow.style.display = split ? '' : 'none';
+    if (camDualSplit) camDualSplit.value = String(Math.round(st.split * 100));
+    if (camDualSplitVal) camDualSplitVal.textContent = `${Math.round(st.split * 100)}%`;
+    if (camDualPipSizeRow) camDualPipSizeRow.style.display = st.layout === 'pip' ? '' : 'none';
+    if (camDualPipSize) camDualPipSize.value = String(Math.round(st.pipSize * 100));
+    if (camDualPipSizeVal) camDualPipSizeVal.textContent = `${Math.round(st.pipSize * 100)}%`;
+    if (camDualBlendRows) camDualBlendRows.style.display = blend ? '' : 'none';
+    if (camDualBlendMode) camDualBlendMode.value = st.blendMode;
+    if (camDualBlendMix) camDualBlendMix.value = String(Math.round(st.blendMix * 100));
+    if (camDualBlendMixVal) camDualBlendMixVal.textContent = `${Math.round(st.blendMix * 100)}%`;
+    const fr = camDualFrameIdx === 0 ? st.frame1 : st.frame2;
+    const zMin = blend ? DUAL_ZOOM_MIN_BLEND : 1;      // only blend may shrink a feed
+    const zoom = Math.max(zMin, fr.zoom);
+    camDualFrameBtns.forEach((b, i) => {
+      if (!b) return;
+      const f = i === 0 ? st.frame1 : st.frame2;
+      b.classList.toggle('active', i === camDualFrameIdx);
+      b.textContent = `cam ${i + 1}${(f.x || f.y || f.zoom !== 1) ? ' •' : ''}`;   // • = framed (not centred)
+    });
+    if (camDualFrameZoom) { camDualFrameZoom.min = String(zMin); camDualFrameZoom.value = String(zoom); }
+    if (camDualFrameZoomVal) camDualFrameZoomVal.textContent = `${zoom.toFixed(2)}×`;
+    if (camDualFrameX) camDualFrameX.value = String(fr.x);
+    if (camDualFrameXVal) camDualFrameXVal.textContent = fr.x ? fr.x.toFixed(2) : '0';
+    if (camDualFrameY) camDualFrameY.value = String(fr.y);
+    if (camDualFrameYVal) camDualFrameYVal.textContent = fr.y ? fr.y.toFixed(2) : '0';
     if (st.error) setDualNote(st.error);
     else if (!st.active && dualCamCount > 0 && dualCamCount < 2) setDualNote('needs a second camera (USB webcam / Continuity Camera)');
     else setDualNote('');
@@ -3018,6 +3064,33 @@ export function initQualiaPage() {
     const on = dualCam.setPose2(!dualCam.getState().pose2);
     echo.log(`qualia.cam.dualPose(${on})`);
   });
+  // Finer control. Sliders echo under a key so a drag is one line in the log.
+  camDualSplit?.addEventListener('input', () => {
+    const v = dualCam.setSplit(parseFloat(camDualSplit.value) / 100);
+    echo.log(`qualia.cam.dualSplit(${fmtVal(v)})`, 'cam.dualSplit');
+  });
+  camDualSplit?.addEventListener('dblclick', () => {
+    echo.log(`qualia.cam.dualSplit(${fmtVal(dualCam.setSplit(0.5))})`, 'cam.dualSplit');
+  });
+  camDualPipSize?.addEventListener('input', () => {
+    const v = dualCam.setPipSize(parseFloat(camDualPipSize.value) / 100);
+    echo.log(`qualia.cam.dualPipSize(${fmtVal(v)})`, 'cam.dualPipSize');
+  });
+  camDualBlendMode?.addEventListener('change', () => {
+    echo.log(`qualia.cam.dualBlend('${dualCam.setBlendMode(camDualBlendMode.value)}')`);
+  });
+  camDualBlendMix?.addEventListener('input', () => {
+    const v = dualCam.setBlendMix(parseFloat(camDualBlendMix.value) / 100);
+    echo.log(`qualia.cam.dualMix(${fmtVal(v)})`, 'cam.dualMix');
+  });
+  camDualFrameBtns.forEach((b, i) => b?.addEventListener('click', () => { camDualFrameIdx = i; paintDualCam(); }));
+  const echoDualFrame = (f) => echo.log(
+    `qualia.cam.dualFrame(${camDualFrameIdx + 1}, { x: ${fmtVal(f.x)}, y: ${fmtVal(f.y)}, zoom: ${fmtVal(f.zoom)} })`,
+    `cam.dualFrame:${camDualFrameIdx + 1}`);
+  for (const [input, key] of [[camDualFrameZoom, 'zoom'], [camDualFrameX, 'x'], [camDualFrameY, 'y']]) {
+    input?.addEventListener('input', () => echoDualFrame(dualCam.setFrame(camDualFrameIdx, { [key]: parseFloat(input.value) })));
+  }
+  camDualFrameReset?.addEventListener('click', () => echoDualFrame(dualCam.setFrame(camDualFrameIdx, null)));
   navigator.mediaDevices?.addEventListener?.('devicechange', () => { refreshDualCam(); });
   refreshDualCam();
 
@@ -10054,6 +10127,12 @@ export function initQualiaPage() {
       setCamDualRotate: (cam, deg) => dualCam.setRotation((+cam === 2) ? 1 : 0, +deg),
       setCamDualSwap: (on) => dualCam.setSwap(!!on),
       setCamDualPose: (on) => dualCam.setPose2(!!on),
+      setCamDualSplit: (v) => dualCam.setSplit(v),
+      setCamDualPipSize: (v) => dualCam.setPipSize(v),
+      setCamDualBlendMode: (m) => dualCam.setBlendMode(String(m)),
+      setCamDualBlendMix: (v) => dualCam.setBlendMix(v),
+      getCamDualFrame: (cam) => dualCam.getFrame((+cam === 2) ? 1 : 0),
+      setCamDualFrame: (cam, patch) => dualCam.setFrame((+cam === 2) ? 1 : 0, patch),
       getActiveCam: () => {
         const id = pose.getActiveDeviceId?.() || null;
         return id ? { id, label: pose.getActiveLabel?.() || '' } : null;

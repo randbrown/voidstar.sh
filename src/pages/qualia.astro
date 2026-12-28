@@ -4087,6 +4087,52 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
             <option value="tl">top left</option>
           </select>
         </div>
+        <div class="qp-row" data-qp="cam-dual-pip-size" id="cam-dual-pip-size-row" title="How big the picture-in-picture inset is, as a share of the frame's width.">
+          <label>pip size<span class="qp-val" id="cam-dual-pip-size-val">32%</span></label>
+          <input type="range" id="cam-dual-pip-size" min="15" max="60" step="1" value="32">
+        </div>
+        <div class="qp-row" data-qp="cam-dual-split" id="cam-dual-split-row" title="Where the seam sits: camera 1's share of the frame (camera 2 gets the rest). 50% is half and half. Double-click to reset.">
+          <label>split<span class="qp-val" id="cam-dual-split-val">50%</span></label>
+          <input type="range" id="cam-dual-split" min="20" max="80" step="1" value="50">
+        </div>
+        <div id="cam-dual-blend-rows" style="display:none">
+          <div class="qp-row" data-qp="cam-dual-blend-mode" title="How camera 2 is laid over camera 1. Screen / lighten / add keep the bright parts of both (two dark stages read as one); difference and multiply are harsher looks; crossfade is a plain mix. Swap changes which camera is on top.">
+            <label>blend mode</label>
+            <select class="qp-select" id="cam-dual-blend-mode">
+              <option value="screen" selected>screen</option>
+              <option value="lighten">lighten</option>
+              <option value="add">add</option>
+              <option value="difference">difference</option>
+              <option value="multiply">multiply</option>
+              <option value="overlay">overlay</option>
+              <option value="mix">crossfade</option>
+            </select>
+          </div>
+          <div class="qp-row" data-qp="cam-dual-blend-mix" title="How strongly the top camera is blended in: 0% shows only the bottom camera, 100% the full blend.">
+            <label>blend mix<span class="qp-val" id="cam-dual-blend-mix-val">100%</span></label>
+            <input type="range" id="cam-dual-blend-mix" min="0" max="100" step="1" value="100">
+          </div>
+        </div>
+        <div class="qp-row" data-qp="cam-dual-frame" title="Frame each camera inside its own panel — for a performer who isn't in the middle of their camera's picture. Pick the camera, then zoom and slide it; skeletons follow. Reset re-centres the picked camera.">
+          <label>frame</label>
+          <span style="display:flex; gap:0.3rem">
+            <button class="qp-toggle active" id="btn-cam-dual-frame-1" title="Frame camera 1">cam 1</button>
+            <button class="qp-toggle" id="btn-cam-dual-frame-2" title="Frame camera 2">cam 2</button>
+            <button class="qp-toggle" id="btn-cam-dual-frame-reset" title="Re-centre this camera (zoom 1, no slide)">reset</button>
+          </span>
+        </div>
+        <div class="qp-row" data-qp="cam-dual-frame-zoom" title="Zoom this camera inside its panel (a digital crop — past about 2× it softens). In blend it can also shrink below 1×.">
+          <label>&nbsp;&nbsp;zoom<span class="qp-val" id="cam-dual-frame-zoom-val">1.00×</span></label>
+          <input type="range" id="cam-dual-frame-zoom" min="1" max="4" step="0.05" value="1">
+        </div>
+        <div class="qp-row" data-qp="cam-dual-frame-x" title="Slide this camera's picture left / right inside its panel. The range is however much picture is cropped off, so the panel always stays filled; zoom in for more travel. Follows the whole-frame mirror like everything else.">
+          <label>&nbsp;&nbsp;slide x<span class="qp-val" id="cam-dual-frame-x-val">0</span></label>
+          <input type="range" id="cam-dual-frame-x" min="-1" max="1" step="0.02" value="0">
+        </div>
+        <div class="qp-row" data-qp="cam-dual-frame-y" title="Slide this camera's picture up / down inside its panel (right = down). The range is however much picture is cropped off; zoom in for more travel.">
+          <label>&nbsp;&nbsp;slide y<span class="qp-val" id="cam-dual-frame-y-val">0</span></label>
+          <input type="range" id="cam-dual-frame-y" min="-1" max="1" step="0.02" value="0">
+        </div>
         <div class="qp-row" data-qp="cam-dual-rot" title="Rotate each camera's feed inside its own panel (a camera mounted sideways or upside-down). The top-bar rotate still turns the whole frame.">
           <label>rotate</label>
           <span style="display:flex; gap:0.3rem">

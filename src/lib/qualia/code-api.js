@@ -535,6 +535,43 @@ export function installCodeApi(deps) {
       dualSwap: gsBool(() => page.getCamDualState().swap, (on) => page.setCamDualSwap(on)),
       /** Pose tracking on camera 2 (pose.b.*): dualPose(false) frees its CPU. */
       dualPose: gsBool(() => page.getCamDualState().pose2, (on) => page.setCamDualPose(on)),
+      /** Side / stacked seam — camera 1's share of the frame, 0.2–0.8
+       *  (0.5 = halves): dualSplit(0.35). Patternable. */
+      dualSplit: gs(() => page.getCamDualState().split, (v) => page.setCamDualSplit(+v)),
+      /** PiP inset size as a share of the frame's width, 0.15–0.6. Patternable. */
+      dualPipSize: gs(() => page.getCamDualState().pipSize, (v) => page.setCamDualPipSize(+v)),
+      /** Blend layout — how camera 2 is laid over camera 1: 'screen' |
+       *  'lighten' | 'add' | 'difference' | 'multiply' | 'overlay' | 'mix'
+       *  (crossfade). dualBlend('add'), dualBlend({ mode: 'mix', mix: 0.5 }),
+       *  dualBlend() → { mode, mix }. A pattern of mode names is a lane. */
+      dualBlend: (v) => {
+        if (isPattern(v)) return knobLane(v, (m) => page.setCamDualBlendMode(String(m)));
+        if (typeof v === 'string') page.setCamDualBlendMode(v);
+        else if (v && typeof v === 'object') {
+          if (v.mode !== undefined) page.setCamDualBlendMode(String(v.mode));
+          if (v.mix !== undefined) page.setCamDualBlendMix(+v.mix);
+        }
+        const st = page.getCamDualState();
+        return { mode: st.blendMode, mix: st.blendMix };
+      },
+      /** Blend strength of the top camera, 0–1. Patternable. */
+      dualMix: gs(() => page.getCamDualState().blendMix, (v) => page.setCamDualBlendMix(+v)),
+      /** Frame one camera inside its panel (skeletons follow):
+       *    dualFrame(2, { x: 0.4, zoom: 1.5 })  merge — x / y in [-1, 1] slide
+       *      the picture right / down by a share of what is cropped off,
+       *      zoom 1–4 (blend: from 0.5);
+       *    dualFrame(2, 'x', 0.4)               one value — or a pattern, as a lane;
+       *    dualFrame(2, null)                   re-centre;
+       *    dualFrame(2)                         read { x, y, zoom }. */
+      dualFrame: (cam, a, b) => {
+        if (typeof a === 'string' && b !== undefined) {
+          if (!['x', 'y', 'zoom'].includes(a)) return page.getCamDualFrame(cam);
+          if (isPattern(b)) return knobLane(b, (v) => page.setCamDualFrame(cam, { [a]: +v }));
+          return page.setCamDualFrame(cam, { [a]: +b });
+        }
+        if (a === null || a === false || (a && typeof a === 'object' && !isPattern(a))) return page.setCamDualFrame(cam, a);
+        return page.getCamDualFrame(cam);
+      },
       /** Hardware camera zoom where supported; zoom() reads caps' value. */
       zoom: (v) => {
         if (isPattern(v)) return knobLane(v, (x) => pose.setZoom(+x));
