@@ -9,6 +9,9 @@
 // with ~15 fps pose detections.
 
 import { createPoseRelative } from '../src/lib/qualia/pose-relative.js';
+import { primaryPerson, secondPerson } from '../src/lib/qualia/pose-features.js';
+import { computeChannels, makeChannelSnapshot } from '../src/lib/qualia/modulation.js';
+import { makeField } from '../src/lib/qualia/field.js';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -209,6 +212,52 @@ section('partial bodies');
   }
   for (const dt of [0, -1, NaN, 5]) { const v2 = tn.update(mkPerson({}), 9, dt); for (const k in v2) if (!Number.isFinite(v2[k])) bad = true; }
   check('junk people and junk dt never produce NaN', !bad);
+}
+
+section('duo sets — the main channels follow camera 1\'s performer, never camera 2\'s');
+{
+  // pose.frame.people is camera 1's people then camera 2's (tagged cam = 1).
+  const A = mkPerson({ cx: 0.25 });
+  const B = { ...mkPerson({ cx: 0.75 }), cam: 1 };
+  const B2 = { ...mkPerson({ cx: 0.9 }), cam: 1 };
+  check('solo: the primary person is people[0]', primaryPerson([A]) === A && secondPerson([A]) === null);
+  check('solo, two people on one camera: still people[0]', primaryPerson([A, mkPerson({ cx: 0.6 })]) === A);
+  check('duo: camera 1\'s is primary, camera 2\'s is second', primaryPerson([A, B]) === A && secondPerson([A, B]) === B);
+  check('duo, camera 1 empty: no primary (camera 2\'s is not promoted)', primaryPerson([B, B2]) === null && secondPerson([B, B2]) === B);
+  check('nobody / no list', primaryPerson([]) === null && primaryPerson(null) === null && secondPerson(undefined) === null);
+
+  // The real wiring: computeChannels on a duo field. A sits still on camera 1,
+  // B sways on camera 2 the whole time; A walks off at 6 s and back in
+  // (somewhere else) at 12 s. 60 fps render, ~15 fps detections.
+  const field = makeField();
+  const ch = makeChannelSnapshot();
+  const REL_IDS = ['pose.rel.head.x', 'pose.rel.head.y', 'pose.rel.shoulderRoll', 'pose.rel.shoulderSpan', 'pose.rel.wristSpread', 'pose.rel.wristMidY', 'pose.motion'];
+  const relPeak = () => Math.max(...REL_IDS.map((id) => Math.abs(ch[id])));
+  field.dt = 1 / 60;
+  let gonePeak = 0, goneAbs = 0, backPeak = 0, bSeen = 0, bMotionLeak = 0;
+  for (let f = 0; f < 18 * 60; f++) {
+    const t = f / 60;
+    if (f % 4 === 0) {
+      const a = t < 6 ? mkPerson({ cx: 0.25 }) : t < 12 ? null : mkPerson({ cx: 0.4, cy: 0.5, span: 0.18, spread: 0.22 });
+      const b = { ...mkPerson({ cx: 0.75 + 0.06 * Math.sin(t * 2 * Math.PI) }), cam: 1 };
+      field.pose.people = a ? [a, b] : [b];
+      field.pose.timestamp = Math.round(t * 1000) + 1;
+    }
+    field.time = t;
+    computeChannels(field, ch);
+    if (t < 6) bMotionLeak = Math.max(bMotionLeak, relPeak());
+    if (t >= 6 && t < 12) {
+      gonePeak = Math.max(gonePeak, relPeak());
+      goneAbs = Math.max(goneAbs, Math.abs(ch['pose.head.x']), ch['pose.confidence']);
+      bSeen = Math.max(bSeen, Math.abs(ch['pose.b.head.x']));
+    }
+    if (t >= 12) backPeak = Math.max(backPeak, relPeak());
+  }
+  check('(setup) camera 2\'s performer is moving and drives pose.b.*', bSeen > 0.3, `${bSeen}`);
+  check('both in frame: B\'s movement does not reach the main relative channels', bMotionLeak < 1e-6, `peak ${bMotionLeak}`);
+  check('A leaves: pose.rel.* / pose.motion stay at rest (B does not take them over)', gonePeak < 1e-6, `peak ${gonePeak}`);
+  check('A leaves: the absolute pose.* channels rest at 0 too', goneAbs === 0, `${goneAbs}`);
+  check('A walks back in somewhere else: starts from neutral', backPeak < 1e-6, `peak ${backPeak}`);
 }
 
 section('reset');

@@ -12,9 +12,11 @@
 //      camera 1, a second createPose() instance (its own worker) detects on
 //      camera 2. Each maps its landmarks into composite coords (the same
 //      cover-fit the compositor draws), and camera 2's people are appended to
-//      camera 1's — people[0] stays camera 1's performer (so the pose.*
-//      channels keep following them); camera 2's carry person.cam = 1 and
-//      drive the pose.b.* channels.
+//      camera 1's and carry person.cam = 1. The pose.* / pose.rel.* channels
+//      follow camera 1's first person and pose.b.* camera 2's, each picked by
+//      camera (primaryPerson / secondPerson in pose-features.js) — not by
+//      index, since camera 2's performer is people[0] whenever camera 1 sees
+//      nobody.
 //
 // Feasibility: laptops / desktops open two webcams fine (MacBook built-in +
 // USB or Continuity Camera; Chrome, Safari, Firefox). Most phones can't run

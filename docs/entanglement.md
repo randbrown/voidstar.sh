@@ -256,9 +256,13 @@ Two cameras on one qualia screen, pose tracked on each:
   compositor draws (`mapLandmarks`). Camera 2 is a *companion*: its people are appended after
   camera 1's, and every pose setter (model, thresholds, smoothing, scale, low light, …) is
   forwarded to it, so the one pose card drives both. *pose on cam 2* off halves the cost.
-- **Channels.** people[0] stays camera 1's performer, so `pose.*` is unchanged; camera 2's people
-  carry `person.cam = 1` and its first one drives **`pose.b.*`** (same eight features; 0 when dual
-  is off). Overlays and people-reading quales just see more people. Hands / horns run on the
+- **Channels.** `pose.*`, `pose.rel.*` and `pose.motion` follow camera 1's first person; camera 2's
+  people carry `person.cam = 1` and its first one drives **`pose.b.*`** (same eight features; 0
+  when dual is off). Both are picked **by camera, not by index** (`primaryPerson` / `secondPerson`
+  in `pose-features.js`): `people` is camera 1's list then camera 2's, so when camera 1's performer
+  steps out of frame, camera 2's becomes `people[0]` — and the main channels must rest at 0 (as on
+  a solo set) rather than jump to the other player. A quale that means "the main performer" should
+  use `primaryPerson(field.pose.people)` too; on a solo set it is exactly `people[0]`. Overlays and people-reading quales just see more people. Hands / horns run on the
   composite (both performers' hands), wrist crops guided by camera 1. Crowd channels are unaffected.
 - **Hardware controls** (zoom / exposure / keep-alive) follow camera 1's track. Camera 1 lost →
   back to single camera on that lens; camera 2 lost → back to camera 1. Any other camera action
