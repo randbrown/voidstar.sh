@@ -468,6 +468,11 @@ export function initQualiaPage() {
       // The watermark bows out while the fullscreen voidstar_logo quale is
       // up (any switch path: manual, auto-cycle, qualem recall).
       syncLogoSuppression();
+      // Null leaves the fx layer empty, so the full-size camera's dimmed
+      // backdrop wash (opacity 0.22, meant to let an fx show over it) has
+      // nothing to blend with and just reads as a dull camera. qualia.astro
+      // keys off this class to show the cam at full opacity in null.
+      document.body.classList.toggle('fx-null', id === 'null');
       settings.save();
     },
   });

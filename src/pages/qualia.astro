@@ -424,6 +424,9 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
          chrome isn't. */
       z-index: 14;
     }
+    /* Null quale: nothing is rendered in the fx slot, so there's nothing for
+       the 0.22 backdrop wash to reveal — show the camera undimmed. */
+    body.fx-null #video.visible.size-full { opacity: 1; }
     /* Split-screen camera panel — fills the half opposite the fx stage.
        Higher specificity (body class + #video + .visible) than the size-*
        rules above, so it wins without needing to strip those classes; the
