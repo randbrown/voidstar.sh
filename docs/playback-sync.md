@@ -137,7 +137,9 @@ api-echo strip as `⌁ tether transmission: <what happened>` plus the
 equivalent `qualia.*` call, copy-pasteable into Strudel or the console
 (`tether-echo.js` wraps the sync deps in `page-init.js`; the headline reads
 the post-command `cstate` snapshot, so it shows the real state). Off by default;
-**tether echo in zen** (`qualia.tetherEchoZen(true)`) keeps them visible in zen mode.
+**tether echo in zen** (`qualia.tetherEchoZen(true)`) keeps them visible in zen mode;
+**tether echo fade** (`qualia.tetherEchoFade(25)`, default 25 s, `0` = never) sets how
+long each transmission stays up before it fades out.
 The link-status pill is a fixed one-liner ("livecoding station transceiver link
 active" / "(unlinked)" / "(link lost)" …); longer guidance renders under it.
 

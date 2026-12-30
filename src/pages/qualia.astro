@@ -356,6 +356,12 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     }
     .api-echo-line.tether .tx-code { color: var(--cyan); }
     .api-echo-line.tether.copied .tx-code { color: var(--pink); }
+    /* Tether fade (echo.js armTetherFade): a transmission dims to nothing
+       on its own clock, then leaves the strip. Beats the burst / dimmed-older
+       opacity rules; 1.5 s matches TETHER_FADE_OUT_MS. */
+    #api-echo .api-echo-line.fading {
+      opacity: 0; transition: opacity 1.5s ease; pointer-events: none;
+    }
 
     /* Set-level fade scrim (fade.js) — qualia.fadeOut() ramps its opacity on
        a CSS transition (compositor-only, no per-frame JS). Covers the whole
@@ -3887,6 +3893,21 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       <div class="qp-row diag-row" title="Keep tether transmissions on screen in zen mode (the rest of the chrome, training lines included, still hides). Needs tether echo on. Also: qualia.tetherEchoZen(true).">
         <span class="diag-label">tether echo in zen</span>
         <button class="qp-toggle" id="btn-tether-echo-zen" aria-pressed="false">off</button>
+      </div>
+      <div class="qp-row diag-row" title="How long each tether transmission stays on screen before it fades out (counted from its last change, so a slider drag stays up while you move it). 'never' keeps lines until newer ones push them off. Also: qualia.tetherEchoFade(25).">
+        <span class="diag-label">tether echo fade</span>
+        <select id="tether-echo-fade" class="qp-select" title="Fade tether transmissions after…">
+          <option value="0">never</option>
+          <option value="5">5 s</option>
+          <option value="10">10 s</option>
+          <option value="15">15 s</option>
+          <option value="20">20 s</option>
+          <option value="25">25 s</option>
+          <option value="30">30 s</option>
+          <option value="45">45 s</option>
+          <option value="60">60 s</option>
+          <option value="120">2 min</option>
+        </select>
       </div>
       <div class="qp-section-tag">advanced</div>
       <div class="qp-row diag-row" title="Lost a panel? Moving between displays can strand a dragged panel off-screen. This snaps every floating panel — strudel, seq, vox, rig, mixer, deck — back to its default position and size (settings are untouched).">

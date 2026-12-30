@@ -439,6 +439,8 @@ export function installCodeApi(deps) {
     tetherEcho: gsBool(() => !!echoCtl?.isTetherEnabled?.(), (on) => echoCtl?.setTetherEnabled?.(on)),
     /** Keep tether transmissions on screen through zen mode. Persisted. */
     tetherEchoZen: gsBool(() => !!echoCtl?.isTetherZen?.(), (on) => echoCtl?.setTetherZen?.(on)),
+    /** Seconds before each tether transmission fades out (0 = never). Persisted. */
+    tetherEchoFade: gs(() => echoCtl?.getTetherFade?.() ?? 0, (sec) => echoCtl?.setTetherFade?.(sec)),
     pause:      gsBool(() => core.isPaused(), (on) => page.setPaused(on)),
     fullscreen: gsBool(
       () => !!(document.fullscreenElement || document.webkitFullscreenElement),
