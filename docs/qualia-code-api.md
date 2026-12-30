@@ -861,6 +861,7 @@ qualia.pose.lowLight({ auto: true })
                                    // meters the room ~1×/s and tone-maps (white
                                    // balance + levels + shadow lift) = "night boost"
 qualia.pose.lowLightGain()         // midtone gain the boost is applying now (1 = off)
+qualia.pose.rescuing()             // true while pose searches for a lost performer (strong lift, re-detect each frame)
 qualia.pose.detectZoom(2)          // detector-only centre crop for a far stage (1..3,
                                    // 1 = off); preview stays wide
 qualia.pose.darkStage(true)        // one-switch low-light preset: full model, longer

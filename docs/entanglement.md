@@ -16,7 +16,8 @@ landmarks become named joints, then `pose.*` / `crowd.*` modulation channels.
 | File | Responsibility |
 |---|---|
 | `pose.js` | `createPose()` — owns the video element, the `getUserMedia` attempt-ladder, the detect loop, adaptive smoothing, linger, output scale, joint reshaping (`shapePerson`), model quality (lite/full/heavy), hardware camera controls (`getCamCaps`/`setCamConstraint`), and the low-light boost config. |
-| `pose-worker.js` | Classic worker running `detectForVideo()` off-thread. Preps the transferred bitmap before inference (**low-light boost**, optional **selfie letterbox pad**, one draw) and maps landmarks back to original-frame coords. Also hosts the **opt-in face anchor** (BlazeFace; entangle phones, below). |
+| `pose-sanity.js` | Pure helpers that screen out impossible bodies, fold duplicates and match fresh bodies to last frame's people (see *Keeping the skeleton on the performer*). |
+| `pose-worker.js` | Classic worker running `detectForVideo()` off-thread (and `detect()` on an IMAGE-mode landmarker during the rescue search). Preps the transferred bitmap before inference (**low-light boost**, optional **selfie letterbox pad**, one draw) and maps landmarks back to original-frame coords. Also hosts the **opt-in face anchor** (BlazeFace; entangle phones, below). |
 | `hand-worker.js` | Classic worker running the **hand landmarker** for every hands consumer (horns, `wantsHands` quales, fingers overlay): a whole-frame tracker plus **pose-guided wrist crops** for far/dark hands, on the RAW frame (no low-light boost). See *Hands in the dark* below. |
 | `horns.js` | Metal horns 🤘 — pure geometric classifier over MediaPipe hand landmarks + hold/re-arm debounce (node-testable: `scripts/check-qualia-horns.mjs`). |
 | `pose-features.js` | Shared normalization math + wire pack/unpack (8 floats) + skeleton pack/unpack/orient. Used by **both** the host engine and the participant client, so a participant's "wrist spread" means exactly what the performer's does. |
@@ -86,6 +87,33 @@ and saved in qualems (missing → 0); pose reset re-centres it.
 - **Dark stage** (pose card toggle, `qualia.pose.darkStage`). One switch: model `full` (only steps
   up from `lite`), linger 1600 ms, smoothing 0.7, detect 12 fps, night boost on. Previous values are stored (and persisted) so *off* returns
   exactly where you were. Thresholds are left alone — they already default to 0.05, the floor.
+
+**Keeping the skeleton on the performer** (`pose-sanity.js`, used by `pose.js`; checked by
+`scripts/check-qualia-pose-sanity.mjs`). The 0.05 confidence floors mean BlazePose also returns
+garbage in a dark, close or hatted frame, and two or three near-duplicates of the performer whose
+count and order change every few frames. Three layers deal with it, all automatic:
+
+- **Screening.** Every detection must look like a body: shoulders at least 3 % of the frame apart,
+  the nose off the shoulder line (≥ 0.18 spans), a torso at least half a span long, head and hips
+  on opposite sides of the shoulders, and the head within 70° of the screen's up (the preview's
+  rotation is taken into account; dual camera's per-camera rotation is already undone by then).
+  Bodies whose shoulder centres sit within half a span of each other are one person; the more
+  confident copy stays. Rejected frames count as empty, so linger holds the last good pose.
+- **Identity.** Smoothing matches each fresh body to the person it was last frame by shoulder
+  centre, so slot 0 keeps meaning the same performer, and a person missed for a frame keeps their
+  slot for `lingerMs`. It used to match by array index and restart whenever the count changed,
+  which made the skeleton jump between duplicates even on a clean frame.
+- **Tracker restart and rescue search** (worker path only). VIDEO-mode tracking keeps following
+  the one body it found first; under a wide-brim hat that was a ghost on the brim, forever. After
+  ~0.5 s of nothing but rejects the landmarker is rebuilt (from model bytes kept in memory) so
+  the next frame detects afresh. After 0.8 s with nobody believable, the worker switches to the
+  **rescue search**: a fixed strong lift (white 200, γ 0.6 — overrides the manual/auto boost) on an
+  IMAGE-mode landmarker, which runs the person detector on every frame and returns every
+  candidate. On the hat frame, the raw frame and the ~1.2× auto boost gave only ghosts, while the
+  lifted IMAGE-mode frame gave the performer. A rescue that finds nobody gives up after 4 s, rests
+  1.5 s and tries again. One that finds the performer stays for 4 s, then hands back to normal
+  tracking. If tracking loses them at once, rescue returns and the next stay doubles, up to a
+  minute. `qualia.pose.rescuing()` says whether it is on.
 
 The pose card also shows a live **confidence** readout (per-person mean landmark visibility, the
 same number `shapePerson` computes) so exposure/boost changes at soundcheck are measurable instead

@@ -12,6 +12,7 @@
 import { emptyPoseFrame } from './field.js';
 import { loadVision } from './vision-loader.js';
 import { getMirror, getRotation } from './video.js';
+import { cleanBodies, matchBodies, isUpright } from './pose-sanity.js';
 
 // Model versions pinned ('1', not 'latest') so an upstream reissue can't
 // change pose behavior between soundcheck and the set. Mirrors pose-worker.js
@@ -91,6 +92,10 @@ export function createPose() {
   // shape MediaPipe returns. We mutate these in place so smoothing carries
   // across frames; `frame.people` is rebuilt from them every detect.
   let smoothed = [];
+  // Last time each smoothed person was matched by a detection (parallel to
+  // `smoothed`): a person missed for one frame holds their slot for lingerMs
+  // instead of letting the next person slide into it.
+  let smoothedSeen = [];
 
   let smoothing = 0.5;
   let numPoses  = 3;
@@ -382,6 +387,122 @@ export function createPose() {
     return [headOnly(face)];
   }
 
+  // ── Garbage bodies + a stuck tracker ────────────────────────────────────
+  // With the 0.05 confidence floors a dark, close or hatted frame returns
+  // ghosts (all joints in a heap on a hat brim), impossible bodies and
+  // near-duplicates. screenBodies() drops / folds them (pose-sanity.js). The
+  // VIDEO-mode tracker then keeps following the ghost it found and stops
+  // looking for the real performer — the "took several tries to grab me"
+  // symptom. When everything it returns has been garbage for a while, the
+  // tracker is restarted so the next frame runs a fresh detection.
+  const GARBAGE_RESET_TICKS = 8;      // ~0.5 s of nothing but rejects at 15 fps
+  const GARBAGE_RESET_GAP_MS = 2500;  // at most one restart per this long
+  let garbageTicks = 0;
+  let lastTrackerReset = 0;
+  // Raw detections in, mapped (composite-frame) bodies out. The shape checks
+  // run on the raw feed; the upright check runs after mapping, where dual
+  // camera's per-camera rotation is already undone, against the preview's
+  // own rotation.
+  function screenBodies(raw) {
+    let kept = mapLandmarks(cleanBodies(raw));
+    if (kept.length) {
+      const [ux, uy] = screenUp();
+      kept = kept.filter(lms => isUpright(lms, ux, uy));
+    }
+    steerRescue(kept.length > 0);
+    if (raw.length && !kept.length) {
+      if (++garbageTicks >= GARBAGE_RESET_TICKS) {
+        const now = performance.now();
+        if (now - lastTrackerReset > GARBAGE_RESET_GAP_MS) {
+          lastTrackerReset = now;
+          garbageTicks = 0;
+          resetTracker();
+        }
+      }
+    } else {
+      garbageTicks = 0;
+    }
+    return kept;
+  }
+  // Rescue search (worker only — see pose-worker.js). Once nobody believable
+  // has come back for RESCUE_AFTER_MS, detection switches to a strong shadow
+  // lift on an IMAGE-mode landmarker, which re-runs the person detector every
+  // frame and returns every candidate. A hat brim's shadow over the face is
+  // the case it's for: there the tracker only ever followed a ghost.
+  //   - Finds nobody within RESCUE_TRY_MS → back to normal tracking, and
+  //     after RESCUE_REST_MS of nothing, rescue again.
+  //   - Finds the performer → stays for rescueStayMs, then tries normal
+  //     tracking again. If that loses them at once, rescue comes back within
+  //     RESCUE_AFTER_MS (the skeleton holds over the gap) and the next stay
+  //     doubles, up to a minute; if normal tracking holds, the stay resets.
+  const RESCUE_AFTER_MS = 800, RESCUE_TRY_MS = 4000, RESCUE_REST_MS = 1500;
+  const RESCUE_STAY_MIN_MS = 4000, RESCUE_STAY_MAX_MS = 60000;
+  let rescue = false;
+  let rescueToggledAt = 0;
+  let rescueStayMs = RESCUE_STAY_MIN_MS;
+  let restUntil = 0;     // no new rescue before this (after a fruitless one)
+  let leftRescueAt = 0;  // when a successful rescue handed back to tracking
+  let lastGoodMs = 0;
+  function steerRescue(found) {
+    const now = performance.now();
+    if (!lastGoodMs) lastGoodMs = now;
+    // Worker only; and not on the entangle phones' face-anchored selfies,
+    // where a strong lift was measured to cost accuracy (docs/entanglement.md).
+    if (!worker || !useWorker || !bodyWanted || faceWanted) {
+      lastGoodMs = now;
+      if (rescue) setRescue(false, now);
+      return;
+    }
+    if (found) {
+      lastGoodMs = now;
+      if (rescue && now - rescueToggledAt > rescueStayMs) {
+        setRescue(false, now);
+        leftRescueAt = now;
+      } else if (!rescue && leftRescueAt && now - leftRescueAt > 2 * RESCUE_AFTER_MS) {
+        rescueStayMs = RESCUE_STAY_MIN_MS;   // normal tracking held on its own
+        leftRescueAt = 0;
+      }
+      return;
+    }
+    const lost = now - lastGoodMs;
+    if (!rescue && lost > RESCUE_AFTER_MS && now >= restUntil) {
+      if (leftRescueAt && now - leftRescueAt < 2 * RESCUE_AFTER_MS) {
+        rescueStayMs = Math.min(RESCUE_STAY_MAX_MS, rescueStayMs * 2);
+      }
+      leftRescueAt = 0;
+      setRescue(true, now);
+    } else if (rescue && lost > RESCUE_TRY_MS && now - rescueToggledAt > RESCUE_TRY_MS) {
+      setRescue(false, now);
+      restUntil = now + RESCUE_REST_MS;
+    }
+  }
+  function setRescue(on, now) {
+    rescue = on;
+    rescueToggledAt = now;
+    worker?.postMessage({ type: 'rescue', on });
+    // Fresh detection on the new framing rather than tracking the old ROI.
+    lastTrackerReset = now;
+    garbageTicks = 0;
+    resetTracker();
+  }
+  /** True while the detector is getting the rescue lift (nobody found yet). */
+  function isRescuing() { return rescue; }
+
+  // The screen's "up" in landmark coordinates (same transform as
+  // landmarkOffset; the mirror only flips x, which "up" doesn't have).
+  function screenUp() {
+    switch (getRotation()) {
+      case  90: return [-1, 0];
+      case 180: return [0, 1];
+      case 270: return [1, 0];
+      default:  return [0, -1];
+    }
+  }
+  function resetTracker() {
+    if (worker && useWorker) { worker.postMessage({ type: 'reset' }); return; }
+    if (landmarker) buildLandmarker().catch(err => console.warn('[qualia] pose tracker restart failed:', err));
+  }
+
   /** cb(handLandmarkArrays, timestampMs, handedness) per hand-detection result. */
   function onHands(cb) { if (typeof cb === 'function') handsCbs.push(cb); }
 
@@ -409,7 +530,7 @@ export function createPose() {
       // switched to canvas mid-flight) so a ghost pose can't reappear.
       if (!detectSource || detectSource !== msg.source) return;
       const t = msg.t;
-      let fresh = mapLandmarks(msg.landmarks ?? []);
+      let fresh = screenBodies(msg.landmarks ?? []);
       if (faceWanted && !faceBroken) {
         if ('face' in msg) {
           frame.face = msg.face;
@@ -462,6 +583,7 @@ export function createPose() {
       });
       // A fresh worker starts with defaults — restore the low-light boost state.
       if (lowLightAmount > 0 || lowLightAuto) pushLowLight();
+      if (rescue) worker?.postMessage({ type: 'rescue', on: true });
       if (inputPad > 0 || detectZoom > 1) pushInputPad();
       if (faceWanted) worker?.postMessage({ type: 'face', on: true });
       return;
@@ -479,17 +601,28 @@ export function createPose() {
     });
   }
 
-  function smoothLandmarks(fresh) {
-    if (fresh.length !== smoothed.length) {
-      smoothed = fresh.map(lms => lms.map(lm => ({ ...lm })));
-      return;
-    }
+  // Fold fresh bodies into `smoothed`, person by person. Each fresh body is
+  // matched to the person it was last frame (matchBodies, by shoulder
+  // centre), so smoothing always blends a person with themselves and slot 0
+  // keeps meaning the same performer. Until Dec 2026 this matched by array
+  // index and restarted from the raw pose whenever the count changed — with
+  // BlazePose's flickering near-duplicates that was a jump every few frames.
+  function smoothLandmarks(fresh, t) {
+    const { slots, extra } = matchBodies(fresh, smoothed);
     const k = smoothing;
     const minA = Math.pow(1 - k, 1.8) * 0.97 + 0.03;
     const maxA = Math.pow(1 - k, 0.3) * 0.75 + 0.25;
-    for (let p = 0; p < fresh.length; p++) {
-      const src = fresh[p], dst = smoothed[p];
-      if (dst.length !== src.length) { smoothed[p] = src.map(lm => ({ ...lm })); continue; }
+    const next = [], seen = [];
+    for (let p = 0; p < smoothed.length; p++) {
+      const j = slots[p];
+      const dst = smoothed[p];
+      if (j < 0) {
+        // Not seen this frame: hold the slot through the linger window.
+        if (t - (smoothedSeen[p] ?? t) <= lingerMs) { next.push(dst); seen.push(smoothedSeen[p] ?? t); }
+        continue;
+      }
+      const src = fresh[j];
+      if (dst.length !== src.length) { next.push(src.map(lm => ({ ...lm }))); seen.push(t); continue; }
       for (let i = 0; i < src.length; i++) {
         const a = src[i], b = dst[i];
         const dx = a.x - b.x, dy = a.y - b.y;
@@ -501,7 +634,16 @@ export function createPose() {
         b.z = a.z;
         b.visibility = a.visibility;
       }
+      next.push(dst); seen.push(t);
     }
+    // New people join after the tracked ones, nearest the lens first.
+    for (const j of extra) {
+      if (next.length >= numPoses) break;
+      next.push(fresh[j].map(lm => ({ ...lm }))); seen.push(t);
+    }
+    smoothed = next;
+    smoothedSeen = seen;
+    return slots[0] >= 0 ? fresh[slots[0]] : (extra.length ? fresh[extra[0]] : null);
   }
 
   // Reused scaled-landmark buffers. `smoothed` can't be scaled in place — it's
@@ -568,6 +710,7 @@ export function createPose() {
   }
   function clearPeople() {
     smoothed = [];
+    smoothedSeen = [];
     ownPeople = [];
     publishPeople();
   }
@@ -586,14 +729,16 @@ export function createPose() {
   // into the smoothed pose, with a linger grace so a single dropped/empty
   // frame never snaps pose-driven fx off. Shared by both detect paths.
   function applyPoseResult(fresh, t) {
-    lastRawBody = fresh[0] || null;
     if (fresh.length > 0) {
-      smoothLandmarks(fresh);
+      lastRawBody = smoothLandmarks(fresh, t) || fresh[0];
       lastDetectMs = t;
       rebuildPeople(t);
-    } else if (lingerMs > 0 && t - lastDetectMs > lingerMs) {
-      frame.timestamp = t;
-      clearPeople();
+    } else {
+      lastRawBody = null;
+      if (lingerMs > 0 && t - lastDetectMs > lingerMs) {
+        frame.timestamp = t;
+        clearPeople();
+      }
     }
     // Within the linger window on an empty frame: hold the last pose.
   }
@@ -1201,7 +1346,7 @@ export function createPose() {
       if (w && h && (lowLightActive() || inputPad > 0 || detectZoom > 1)) ({ src: det, map } = prepFrame(source, w, h));
       if (!lowLightActive()) lowLightGain = 1;
       const result = landmarker.detectForVideo(det, t);
-      const fresh = mapLandmarks(unpadLandmarks(result.landmarks ?? [], map));
+      const fresh = screenBodies(unpadLandmarks(result.landmarks ?? [], map));
       applyPoseResult(fresh, t); // linger for both sources — see the worker path
     } catch { /* swallow timestamp regressions */ }
   }
@@ -1424,6 +1569,7 @@ export function createPose() {
     getDetectFps,
     getLowLight,
     getLowLightGain,
+    isRescuing,
     onPeople,
     setCamTag,
     /** True while the camera is a caller-provided stream (dual camera). */
