@@ -17,16 +17,21 @@
 // ONE re-textContent per event via per-key line reuse — no layout churn, no
 // per-frame work, nothing on the render/audio paths.
 
-import { getBool, setBool } from './prefs.js';
+import { getBool, setBool, getNum, setRaw } from './prefs.js';
 
 const KEY = 'voidstar.qualia.echo';
 const TETHER_KEY = 'voidstar.qualia.echo.tether';
 const TETHER_ZEN_KEY = 'voidstar.qualia.echo.tetherZen';
+const TETHER_FADE_KEY = 'voidstar.qualia.echo.tetherFade';
 const MAX_LINES = 3;
 const IDLE_FADE_MS = 8000;   // strip dims after a quiet spell
 const BURST_MAX = 16;        // a burst (code mode) can show this many lines at once
 const BURST_TTL_MS = 30000;  // burst shown with training mode OFF clears after this
-const TETHER_TTL_MS = 20000; // tether transmissions (training mode OFF) clear after a quiet spell
+// Each tether transmission fades out this many seconds after it last changed
+// (persisted; 0 = never — lines stay until newer ones push them off).
+export const TETHER_FADE_DEFAULT_S = 25;
+const TETHER_FADE_MAX_S = 600;
+const TETHER_FADE_OUT_MS = 1500; // opacity ramp before the line is removed (matches CSS)
 
 /** Format a JS value the way the docs write it: numbers rounded to ≤3
  *  decimals, strings single-quoted, booleans/others literal. */
@@ -49,9 +54,9 @@ export function createEcho() {
   // Keep transmissions visible in zen mode (CSS: #api-echo.zen.zen-tether).
   let tetherZen = getBool(TETHER_ZEN_KEY, false);
   strip?.classList.toggle('zen-tether', tetherZen);
+  let tetherFadeS = getNum(TETHER_FADE_KEY, TETHER_FADE_DEFAULT_S, 0, TETHER_FADE_MAX_S);
   let hushDepth = 0;
-  let tetherT = null;
-  /** @type {{key: string, el: HTMLElement, tether?: boolean}[]} newest last */
+  /** @type {{key: string, el: HTMLElement, tether?: boolean, t?: any}[]} newest last */
   const lines = [];
   let fadeT = null;
   // A burst is a block of lines printed together (live-coding mode's
@@ -159,6 +164,26 @@ export function createEcho() {
     }
   }
 
+  /** (Re)arm one tether line's fade: after tetherFadeS it dims to nothing
+   *  (CSS .fading), then leaves the strip. An update to the line (slider
+   *  drag) re-arms it, so it fades a fade-time after the LAST change. */
+  function armTetherFade(entry) {
+    if (entry.t) { clearTimeout(entry.t); entry.t = null; }
+    entry.el.classList.remove('fading');
+    if (!(tetherFadeS > 0)) return;
+    entry.t = setTimeout(() => {
+      entry.el.classList.add('fading');
+      entry.t = setTimeout(() => {
+        entry.t = null;
+        const i = lines.indexOf(entry);
+        if (i < 0) return;
+        entry.el.remove();
+        lines.splice(i, 1);
+        applyVisibility();
+      }, TETHER_FADE_OUT_MS);
+    }, tetherFadeS * 1000);
+  }
+
   function dropTetherLines() {
     for (let i = lines.length - 1; i >= 0; i--) {
       if (lines[i].tether) { lines[i].el.remove(); lines.splice(i, 1); }
@@ -191,8 +216,10 @@ export function createEcho() {
     if (burstOn) endBurst();
     const k = key || `tether:${label}`;
     const last = lines[lines.length - 1];
+    let entry;
     if (last && last.key === k) {
       fillTransmission(last.el, label, code);
+      entry = last;
     } else {
       const el = document.createElement('button');
       el.type = 'button';
@@ -206,14 +233,10 @@ export function createEcho() {
         setTimeout(() => el.classList.remove('copied'), 600);
       });
       pushLine(k, el, { tether: true });
+      entry = lines[lines.length - 1];
     }
-    // With training mode off the strip exists only for transmissions, so
-    // let it empty itself after a quiet spell instead of lingering.
-    if (tetherT) clearTimeout(tetherT);
-    tetherT = setTimeout(() => {
-      tetherT = null;
-      if (!enabled) { dropTetherLines(); applyVisibility(); }
-    }, TETHER_TTL_MS);
+    // Each transmission fades out on its own clock (training mode or not).
+    armTetherFade(entry);
     applyVisibility();
     poke();
   }
@@ -241,6 +264,16 @@ export function createEcho() {
     return tetherZen;
   }
 
+  /** Seconds before each tether transmission fades out (0 = never).
+   *  Re-arms the lines already on the strip with the new time. */
+  function setTetherFade(sec) {
+    const v = Number(sec);
+    tetherFadeS = Number.isFinite(v) ? Math.max(0, Math.min(TETHER_FADE_MAX_S, v)) : TETHER_FADE_DEFAULT_S;
+    setRaw(TETHER_FADE_KEY, tetherFadeS);
+    for (const l of lines) if (l.tether) armTetherFade(l);
+    return tetherFadeS;
+  }
+
   function setEnabled(on) {
     enabled = !!on;
     setBool(KEY, enabled);
@@ -256,5 +289,6 @@ export function createEcho() {
     log, burst, setEnabled, isEnabled: () => enabled,
     transmit, hush, setTetherEnabled, isTetherEnabled: () => tetherOn,
     setTetherZen, isTetherZen: () => tetherZen,
+    setTetherFade, getTetherFade: () => tetherFadeS,
   };
 }

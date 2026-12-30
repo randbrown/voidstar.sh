@@ -7927,6 +7927,22 @@ export function initQualiaPage() {
   function setTetherEchoZen(on) { echo.setTetherZen(on); refreshTetherEchoZenBtn(); return echo.isTetherZen(); }
   refreshTetherEchoZenBtn();
   btnTetherEchoZen?.addEventListener('click', () => setTetherEchoZen(!echo.isTetherZen()));
+  // …and how long each transmission stays up before fading (0 = never).
+  const selTetherFade = document.getElementById('tether-echo-fade');
+  function refreshTetherFadeSel() {
+    if (!selTetherFade) return;
+    const v = String(echo.getTetherFade());
+    // A code-set value off the menu (qualia.tetherEchoFade(17)) gets its own option.
+    if (![...selTetherFade.options].some(o => o.value === v)) {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = `${v} s`;
+      selTetherFade.appendChild(o);
+    }
+    selTetherFade.value = v;
+  }
+  function setTetherFade(sec) { echo.setTetherFade(sec); refreshTetherFadeSel(); return echo.getTetherFade(); }
+  refreshTetherFadeSel();
+  selTetherFade?.addEventListener('change', () => setTetherFade(Number(selTetherFade.value)));
 
   // Topbar CLIP indicator — lights whenever ANY track hits full scale, even
   // with the mixer panel closed (event-driven off audio.onClipChange, so no
@@ -9939,6 +9955,7 @@ export function initQualiaPage() {
       isEnabled: () => echo.isEnabled(), setEnabled: setEchoEnabled, burst: (lines) => echo.burst(lines),
       isTetherEnabled: () => echo.isTetherEnabled(), setTetherEnabled: setTetherEchoEnabled,
       isTetherZen: () => echo.isTetherZen(), setTetherZen: setTetherEchoZen,
+      getTetherFade: () => echo.getTetherFade(), setTetherFade,
     },
     page: {
       applySceneChange: (fn) => quantizedSceneChange(() => { runSceneTransition(); fn(); }),
