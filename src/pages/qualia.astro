@@ -877,8 +877,12 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       display: none;
       position: fixed;
       left:   max(0.5rem, env(safe-area-inset-left));
-      right:  max(0.5rem, env(safe-area-inset-right));
-      max-width: min(94vw, 620px);
+      /* Size to the tabs themselves and only scroll once the row runs out
+         of viewport: on a wide screen every tab fits on one line. The cap
+         keeps clear of the #hints key strip in the bottom-right corner
+         (~12rem wide); phones hide #hints and use the full width below. */
+      width: max-content;
+      max-width: calc(100vw - max(0.5rem, env(safe-area-inset-left)) - 13.5rem);
       bottom: max(0.5rem, env(safe-area-inset-bottom));
       z-index: 20;   /* above the floating editors — see #panel-stack */
       flex-direction: row; gap: 0.3rem;
@@ -2066,6 +2070,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
          keep their original alpha — they're thin chrome, not big slabs. */
       .qp-card { background: color-mix(in srgb, var(--void) 40%, transparent); }
       #hints        { display: none; }
+      /* No #hints strip here, so the tab bar may run edge to edge. */
+      .qp-tabs {
+        max-width: calc(100vw - max(0.5rem, env(safe-area-inset-left)) - max(0.5rem, env(safe-area-inset-right)));
+      }
       /* Mobile preview: anchor ABOVE the fixed tab bar so it doesn't
          disappear behind it. --tabs-h is published live from page-init.
          applyVideoOffset (drag) reads the same var. */
