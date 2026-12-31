@@ -621,6 +621,7 @@ export function installCodeApi(deps) {
       lowLight:   gsConfig(() => pose.getLowLight(), (c) => page.setLowLight?.(c)),
       /** Gain the low-light boost is applying right now (1 = passthrough). */
       lowLightGain: () => pose.getLowLightGain(),
+      lowLightRoom: () => pose.getLowLightRoom?.() ?? null,
       /** True while pose is in its rescue search: nobody believable was found,
        *  so the detector gets a strong shadow lift and re-detects every frame. */
       rescuing:   () => !!pose.isRescuing?.(),

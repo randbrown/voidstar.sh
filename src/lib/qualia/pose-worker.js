@@ -14,7 +14,7 @@
 //   → { type:'init'|'config', opts }      build/rebuild the landmarker (opts.body:false = none)
 //   ← { type:'ready' }                     landmarker is live
 //   → { type:'detect', bitmap, t, source } run inference on a transferred bmp
-//   ← { type:'result', landmarks, t, source[, gain][, face] }
+//   ← { type:'result', landmarks, t, source[, gain][, room][, face] }
 //   → { type:'lowlight', amount, auto }    configure the pre-inference boost
 //   → { type:'input', pad, zoom }          letterbox pad (selfie) / centre-crop zoom (far stage)
 //   → { type:'face', on }                  build/close the face anchor detector
@@ -501,6 +501,9 @@ self.onmessage = async (e) => {
       if (det !== bitmap) { try { det.close?.(); } catch {} }
       const out = { type: 'result', landmarks, t, source };
       if (gain !== undefined) out.gain = gain;
+      // Room brightness the auto tone map metered (median luma 0..1, raw frame)
+      // so the UI can say why it's lifting as much as it is.
+      if (lowLight.auto && !rescue && toneLut) out.room = Math.round(tone.mid) / 255;
       if (face !== undefined) out.face = face;
       self.postMessage(out);
       return;

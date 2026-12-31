@@ -62,8 +62,8 @@ and saved in qualems (missing → 0); pose reset re-centres it.
   don't render). Dragging shutter or iso auto-switches exposure to `manual`; exp-comp switches back
   to `continuous`. Persisted (except torch) and re-applied on the next camera open. Fixing light at
   the sensor beats everything below.
-- **Low-light boost** (camera card → *low light* / *auto boost*; pose card → *night boost*, same
-  switch; `qualia.pose.lowLight`). Brightens the frames **the detector sees** — the preview and
+- **Low-light boost** (camera card → *low light* off / manual / auto, one mode at a time; pose card
+  → *night boost* = auto on/off; `qualia.pose.lowLight`). Brightens the frames **the detector sees** — the preview and
   camera quale read the raw `<video>` and stay untouched. Runs in the pose worker on the
   already-transferred bitmap; hands get their own RAW frame (see *Hands in the dark*). Manual
   *amount* is a linear canvas-filter brightness+contrast (screen-blend fallback where `ctx.filter`
@@ -73,8 +73,14 @@ and saved in qualems (missing → 0); pose reset re-centres it.
   (b) stretches levels (black ≈ 1st percentile, white ≈ 99.5th but floored at 112 so a black room
   isn't stretched into noise), and (c) gamma-lifts until the median sits near 0.32 (γ ≥ 0.45).
   Every parameter EMA-settles so lighting changes don't pump the skeleton. The LUT pass is a
-  `getImageData` loop on a ≤960 px copy, in the worker. The readout
-  (`qualia.pose.lowLightGain()`, shown live in both cards) is the effective midtone gain.
+  `getImageData` loop on a ≤960 px copy, in the worker. The engine keeps `{amount, auto}` and auto
+  wins over the amount, so the UI treats them as alternatives: *manual* shows a boost slider
+  (1.1×–2.5×, remembered while you try the other modes), *auto* shows a *room* readout instead —
+  a word for the metered median luma (`qualia.pose.lowLightRoom()`: <0.1 very dark, <0.24 dark,
+  <0.4 dim, else bright) plus the effective midtone gain (`qualia.pose.lowLightGain()`). That gain
+  follows the room, the camera's own exposure and what's in frame, and settles over a few
+  seconds, which is why it reads in words first. *rescue lift* shows while the rescue search
+  (below) overrides both.
 - **Detect zoom** (pose card → *detect zoom*, `qualia.pose.detectZoom`). Crowd-phone case: the band
   is small figures mid-frame and BlazePose's 224² letterboxed detector input leaves each body a few
   dozen pixels tall. A centre crop (1 = off … 3×) hands the model the stage at more pixels; the

@@ -1905,19 +1905,28 @@ export function initQualiaPage() {
         ? people.map(p => `${Math.round((p.confidence || 0) * 100)}%`).join(' · ')
         : '—';
     }
-    // Auto / night boost readout: the midtone gain auto is applying — only
-    // while auto is on (the manual gain reads on the low light row itself).
-    // "rescue" whenever pose's rescue search is lifting the frames instead
-    // (it overrides both boosts while it runs; see pose.js steerRescue).
-    const boostText = () => pose.isRescuing?.() ? 'rescue'
-      : pose.getLowLight().auto ? `${pose.getLowLightGain().toFixed(1)}×` : '';
+    // Auto / night boost readout, in words first: how bright the room looks
+    // to the camera, then how much auto lifts a mid-grey to compensate. The
+    // number tracks the room (light, camera exposure, what's in frame) and
+    // settles over a few seconds, so the word is the thing to read.
+    // "rescue" = pose lost the body and its stronger recovery lift has taken
+    // over for a moment (pose.js steerRescue).
+    const boostText = () => {
+      if (pose.isRescuing?.()) return 'rescue lift';
+      if (!pose.getLowLight().auto) return '';
+      const room = pose.getLowLightRoom?.();
+      if (room == null) return 'metering…';
+      const word = room < 0.1 ? 'very dark' : room < 0.24 ? 'dark' : room < 0.4 ? 'dim' : 'bright';
+      const g = pose.getLowLightGain();
+      return g < 1.1 ? `${word} · no lift` : `${word} · ${g.toFixed(1)}× lift`;
+    };
     if (poseNightGain && poseCard && poseCard.style.display !== 'none'
         && !poseCard.classList.contains('collapsed')) {
       poseNightGain.textContent = boostText();
     }
     if (camLLGainVal && cameraCard && cameraCard.style.display !== 'none'
         && !cameraCard.classList.contains('collapsed')) {
-      camLLGainVal.textContent = boostText();
+      camLLGainVal.textContent = boostText() || 'metering…';
     }
   }, 300);
 
@@ -2595,46 +2604,55 @@ export function initQualiaPage() {
   });
 
   // ── Low-light boost controls (software — works on any camera) ────────────
+  // One mode, three choices: off / manual (fixed linear gain, slider) / auto
+  // (metered tone map). The engine stores {amount, auto}; auto wins over the
+  // amount, so the UI treats them as alternatives — picking manual turns auto
+  // off, picking auto parks the amount at 0, and only the chosen mode's row
+  // shows. The manual level is remembered while you try the other modes.
   const camLLRow   = document.querySelector('[data-qp="cam-lowlight"]');
   const camLLInput = camLLRow?.querySelector('input[type=range]');
   const camLLVal   = camLLRow?.querySelector('.qp-val');
-  const camLLAutoBtn = document.getElementById('btn-lowlight-auto');
-  // Pose-card mirror of the auto boost ("night boost") — same engine state.
+  const camLLAutoRow = document.querySelector('[data-qp="cam-lowlight-auto"]');
+  const camLLModeBtns = [...document.querySelectorAll('[data-ll-mode]')];
+  // Pose-card mirror of auto ("night boost") — same engine state.
   const poseNightBtn = document.getElementById('btn-pose-night');
+  const LL_MANUAL_DEFAULT = 0.4;   // 1.6×
+  let llLastManual = pose.getLowLight().amount > 0 ? pose.getLowLight().amount : LL_MANUAL_DEFAULT;
+  const llMode = (ll = pose.getLowLight()) => ll.auto ? 'auto' : (ll.amount > 0 ? 'manual' : 'off');
+  const llGainOf = (amount) => 1 + amount * 1.5;   // the worker's manual mapping
   function paintLowLight() {
     const ll = pose.getLowLight();
-    if (camLLInput) camLLInput.value = String(ll.amount);
-    // Auto overrides the manual amount, so while it's on the slider is
-    // greyed out and reads "auto"; otherwise it reads the gain it applies
-    // (amount 0..1 → 1×..2.5×, the worker's mapping).
-    if (camLLVal) {
-      camLLVal.textContent = ll.auto ? 'auto'
-        : (ll.amount > 0 ? `${(1 + ll.amount * 1.5).toFixed(1)}×` : 'off');
-    }
-    if (camLLInput) {
-      camLLInput.disabled = ll.auto;
-      camLLInput.closest('.qp-row')?.classList.toggle('qp-overridden', ll.auto);
-    }
-    for (const btn of [camLLAutoBtn, poseNightBtn]) {
-      btn?.classList.toggle('active', ll.auto);
-      if (btn) btn.textContent = ll.auto ? 'on' : 'off';
+    const mode = llMode(ll);
+    if (ll.amount > 0) llLastManual = ll.amount;
+    for (const btn of camLLModeBtns) btn.classList.toggle('active', btn.dataset.llMode === mode);
+    if (camLLRow) camLLRow.style.display = mode === 'manual' ? '' : 'none';
+    if (camLLAutoRow) camLLAutoRow.style.display = mode === 'auto' ? '' : 'none';
+    if (camLLInput) camLLInput.value = String(llLastManual);
+    if (camLLVal) camLLVal.textContent = `${llGainOf(llLastManual).toFixed(1)}×`;
+    if (poseNightBtn) {
+      poseNightBtn.classList.toggle('active', ll.auto);
+      poseNightBtn.textContent = ll.auto ? 'on' : 'off';
     }
   }
+  function setLowLightMode(mode) {
+    if (mode === 'auto')        pose.setLowLight({ auto: true, amount: 0 });
+    else if (mode === 'manual') pose.setLowLight({ auto: false, amount: llLastManual });
+    else                        pose.setLowLight({ auto: false, amount: 0 });
+    const ll = pose.getLowLight();
+    echo.log(`qualia.pose.lowLight({ auto: ${ll.auto}, amount: ${fmtVal(ll.amount)} })`);
+    paintLowLight();
+    settings.save();
+  }
   camLLInput?.addEventListener('input', () => {
-    pose.setLowLight({ amount: parseFloat(camLLInput.value) });
+    llLastManual = parseFloat(camLLInput.value);
+    pose.setLowLight({ auto: false, amount: llLastManual });
     echo.log(`qualia.pose.lowLight({ amount: ${fmtVal(pose.getLowLight().amount)} })`, 'pose.lowLight:amount');
     paintLowLight();
     settings.save();
   });
-  for (const btn of [camLLAutoBtn, poseNightBtn]) {
-    btn?.addEventListener('click', () => {
-      const on = !pose.getLowLight().auto;
-      echo.log(`qualia.pose.lowLight({ auto: ${on} })`);
-      pose.setLowLight({ auto: on });
-      paintLowLight();
-      settings.save();
-    });
-  }
+  for (const btn of camLLModeBtns) btn.addEventListener('click', () => setLowLightMode(btn.dataset.llMode));
+  // Night boost (pose card) is the auto switch: on = auto, off = no boost.
+  poseNightBtn?.addEventListener('click', () => setLowLightMode(pose.getLowLight().auto ? 'off' : 'auto'));
   paintLowLight();
 
   // ── Detect zoom (pose card) — detector-only centre crop for a far stage ──
@@ -2799,6 +2817,7 @@ export function initQualiaPage() {
   // / per-device restore), not part of the light pipeline.
   async function resetCamDefaults() {
     pose.setLowLight({ amount: 0, auto: false });
+    llLastManual = LL_MANUAL_DEFAULT;
     paintLowLight();
     for (const k of Object.keys(lastCamAdjust)) delete lastCamAdjust[k];
     const caps = pose.getCamCaps();
