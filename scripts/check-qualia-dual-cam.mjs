@@ -48,6 +48,16 @@ section('untouched settings are the layout it always was');
   check('pip: camera 2 is a 32 % inset, bottom right', rectEq(a, 0, 0, 1, 1) && rectEq(b, 1 - 0.32 - PIP_MARGIN, 1 - 0.32 - my, 0.32, 0.32));
   [a, b] = layoutRects('pip', true, 'br');
   check('pip, swapped: camera 1 is the inset', rectEq(b, 0, 0, 1, 1) && near(a.w, 0.32));
+  {
+    // Preview rotated a quarter turn clockwise: the composite's top-right
+    // corner shows at the bottom right, so "top right" must use top-left.
+    const tr90 = layoutRects('pip', false, 'tr', { rotation: 90 })[1];
+    check('pip: a rotated preview keeps the inset in the corner asked for (90°)', tr90.x === PIP_MARGIN && tr90.y === my, JSON.stringify(tr90));
+    const tr270 = layoutRects('pip', false, 'tr', { rotation: 270 })[1];
+    check('pip: … and at 270°', tr270.x > 0.5 && tr270.y > 0.5, JSON.stringify(tr270));
+    const tr180 = layoutRects('pip', false, 'tr', { rotation: 180 })[1];
+    check('pip: … and at 180°', tr180.x === PIP_MARGIN && tr180.y > 0.5, JSON.stringify(tr180));
+  }
   check('pip: the corner is as seen on screen (mirror flips the side)',
     layoutRects('pip', false, 'br', { mirror: true })[1].x === PIP_MARGIN && layoutRects('pip', false, 'tl', { mirror: true })[1].y === my);
 

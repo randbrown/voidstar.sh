@@ -63,14 +63,31 @@ export function cleanFrame(patch, base) {
 }
 
 /**
+ * The composite corner that the preview shows at screen corner `corner`
+ * ('tl' | 'tr' | 'bl' | 'br'). The preview applies rotate(rot) clockwise and
+ * then the mirror, so undo them in reverse: mirror first, then rotate back.
+ */
+export function compositeCorner(corner, mirror, rot) {
+  let x = corner[1] === 'l' ? -1 : 1, y = corner[0] === 't' ? -1 : 1;
+  if (mirror) x = -x;
+  switch (((Math.round(rot / 90) * 90) % 360 + 360) % 360) {
+    case  90: [x, y] = [y, -x]; break;   // undo a quarter turn clockwise
+    case 180: [x, y] = [-x, -y]; break;
+    case 270: [x, y] = [-y, x]; break;
+  }
+  return { right: x > 0, bottom: y > 0 };
+}
+
+/**
  * Rects (normalized 0..1 of the composite) for [camera 1, camera 2].
  * @param {string} layout
  * @param {boolean} swap      side/stack: the cameras trade places (each keeps
  *                            its share); pip: camera 1 becomes the inset.
- * @param {string} pipCorner  the corner AS SEEN ON SCREEN — with the (global)
- *                            mirror on, the composite is flipped, so the inset
- *                            goes to the opposite x side.
- * @param {{ split?: number, pipSize?: number, mirror?: boolean }} [o]
+ * @param {string} pipCorner  the corner AS SEEN ON SCREEN. The preview shows
+ *                            the composite through the global rotate + mirror
+ *                            (CSS `scaleX(-1) rotate(N)`), so the inset goes
+ *                            to whichever composite corner lands there.
+ * @param {{ split?: number, pipSize?: number, mirror?: boolean, rotation?: number }} [o]
  */
 export function layoutRects(layout, swap, pipCorner = 'br', o) {
   const split = cleanSplit(o?.split);
@@ -83,9 +100,7 @@ export function layoutRects(layout, swap, pipCorner = 'br', o) {
     case 'pip': {
       const w = cleanPipSize(o?.pipSize), h = w;   // same aspect as the frame (16:9 inset)
       const my = PIP_MARGIN * (OUT_W / OUT_H);     // same margin in px on both axes
-      let right = pipCorner[1] !== 'l';
-      if (o?.mirror) right = !right;
-      const bottom = pipCorner[0] !== 't';
+      const { right, bottom } = compositeCorner(pipCorner, !!o?.mirror, o?.rotation || 0);
       a = { x: 0, y: 0, w: 1, h: 1 };
       b = { x: right ? 1 - w - PIP_MARGIN : PIP_MARGIN, y: bottom ? 1 - h - my : my, w, h };
       if (swap) { const t = a; a = b; b = t; }

@@ -34,7 +34,7 @@
 // and reported as a clear "this device can't" instead of a broken preview.
 
 import { createPose } from './pose.js';
-import { getMirror } from './video.js';
+import { getMirror, getRotation } from './video.js';
 import {
   DUAL_LAYOUTS, DUAL_LAYOUT_LABELS, PIP_CORNERS, BLEND_MODES, BLEND_MODE_LABELS, BLEND_OPS,
   OUT_W, OUT_H, ZOOM_MAX, ZOOM_MIN_BLEND, SPLIT_MIN, SPLIT_MAX, PIP_SIZE_MIN, PIP_SIZE_MAX,
@@ -136,9 +136,10 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
     pose.frame.camLayout = active ? prefs.layout : null;
   }
 
-  const rectOpts = { split: 0.5, pipSize: 0.32, mirror: false };
+  const rectOpts = { split: 0.5, pipSize: 0.32, mirror: false, rotation: 0 };
   function rects() {
-    rectOpts.split = prefs.split; rectOpts.pipSize = prefs.pipSize; rectOpts.mirror = getMirror();
+    rectOpts.split = prefs.split; rectOpts.pipSize = prefs.pipSize;
+    rectOpts.mirror = getMirror(); rectOpts.rotation = getRotation();
     return layoutRects(prefs.layout, prefs.swap, prefs.pipCorner, rectOpts);
   }
   function rotOf(idx) { return idx === 0 ? prefs.rot1 : prefs.rot2; }
@@ -231,12 +232,12 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
     raf = requestAnimationFrame(loop);
     if (t - lastDraw < 1000 / OUT_FPS - 2) return;
     lastDraw = t;
-    // The PiP corner is on-screen, so a mirror toggle moves the inset.
-    const m = getMirror();
-    if (m !== lastMirror) { lastMirror = m; publishRects(); }
+    // The PiP corner is on-screen, so a mirror or rotate toggle moves the inset.
+    const m = getMirror(), r = getRotation();
+    if (m !== lastMirror || r !== lastRotation) { lastMirror = m; lastRotation = r; publishRects(); }
     drawComposite();
   }
-  let lastMirror = null;
+  let lastMirror = null, lastRotation = null;
 
   // Raw-feed landmark → composite coords, for camera index 0 / 1. Uses the
   // same fit the compositor draws with, so skeletons sit on the bodies however
