@@ -425,8 +425,13 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       z-index: 14;
     }
     /* Null quale: nothing is rendered in the fx slot, so there's nothing for
-       the 0.22 backdrop wash to reveal — show the camera undimmed. */
-    body.fx-null #video.visible.size-full { opacity: 1; }
+       the 0.22 backdrop wash to reveal — show the camera undimmed. At full
+       opacity the z14 backdrop would hide the pose overlay (z5: skeleton,
+       sparks, hands) and the post canvas (z3), so in null it drops to z2:
+       over Hydra (1), level with the empty fx canvas and after it in DOM
+       order (so its tap gestures still land), under every overlay. Split
+       panels keep their own stacking. */
+    body.fx-null:not(.split-v):not(.split-h) #video.visible.size-full { opacity: 1; z-index: 2; }
     /* Split-screen camera panel — fills the half opposite the fx stage.
        Higher specificity (body class + #video + .visible) than the size-*
        rules above, so it wins without needing to strip those classes; the

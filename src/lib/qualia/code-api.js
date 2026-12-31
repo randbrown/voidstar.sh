@@ -617,6 +617,9 @@ export function installCodeApi(deps) {
       lowLight:   gsConfig(() => pose.getLowLight(), (c) => page.setLowLight?.(c)),
       /** Gain the low-light boost is applying right now (1 = passthrough). */
       lowLightGain: () => pose.getLowLightGain(),
+      /** True while pose is in its rescue search: nobody believable was found,
+       *  so the detector gets a strong shadow lift and re-detects every frame. */
+      rescuing:   () => !!pose.isRescuing?.(),
       /** Detector-only centre-crop zoom for a far stage, 1..3 (1 = off).
        *  The preview stays wide; landmarks map back to the full frame. */
       detectZoom: gs(() => pose.getDetectZoom(), (v) => page.setDetectZoom?.(+v)),

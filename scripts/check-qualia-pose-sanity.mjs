@@ -1,0 +1,93 @@
+// Smoke tests for the body-pose sanity helpers (src/lib/qualia/pose-sanity.js):
+//   node scripts/check-qualia-pose-sanity.mjs
+//
+// The cases come from real BlazePose output on two performer frames (Dec
+// 2026): a dim close-up under a wide-brim hat, and the same performer with no
+// hat. The hat frame returned a collapsed ghost (every joint within ~0.01 of
+// the brim) that the VIDEO tracker locked onto, plus "shoulders at the chin"
+// bodies; both frames returned two or three near-duplicates of the performer
+// whose count changed from frame to frame.
+
+import { isPlausibleBody, isUpright, dedupeBodies, cleanBodies, matchBodies } from '../src/lib/qualia/pose-sanity.js';
+
+let failed = 0;
+function check(name, cond, detail = '') {
+  if (cond) console.log(`  ok   ${name}`);
+  else { failed++; console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ''}`); }
+}
+function section(title) { console.log(`\n${title}`); }
+
+// 33 landmarks from the five that matter; the rest sit at the torso centre.
+function body({ n, sL, sR, hL, hR, vis = 0.9 }) {
+  const c = { x: (sL[0] + sR[0]) / 2, y: (sL[1] + sR[1]) / 2 };
+  const lms = Array.from({ length: 33 }, () => ({ x: c.x, y: c.y, z: 0, visibility: vis }));
+  const put = (i, [x, y]) => { lms[i] = { x, y, z: 0, visibility: vis }; };
+  put(0, n); put(11, sL); put(12, sR); put(23, hL); put(24, hR);
+  return lms;
+}
+const shift = (lms, dx, dy) => lms.map(l => ({ ...l, x: l.x + dx, y: l.y + dy }));
+
+// No-hat frame, full model: a good body.
+const good = body({ n: [0.51, 0.36], sL: [0.67, 0.53], sR: [0.43, 0.56], hL: [0.65, 1.05], hR: [0.47, 1.06] });
+// Its near-duplicate (same frame, second result).
+const goodDup = body({ n: [0.51, 0.35], sL: [0.64, 0.51], sR: [0.41, 0.53], hL: [0.62, 0.96], hR: [0.45, 0.97], vis: 0.8 });
+// Hat frame, lite model, VIDEO mode: the collapsed ghost it locked onto.
+const ghost = body({ n: [0.32, 0.31], sL: [0.32, 0.32], sR: [0.32, 0.33], hL: [0.37, 0.37], hR: [0.36, 0.37] });
+// Head sitting on the shoulder line.
+const chin = body({ n: [0.51, 0.43], sL: [0.58, 0.42], sR: [0.45, 0.46], hL: [0.57, 0.64], hR: [0.49, 0.65] });
+// Hat frame, lifted: the real performer, nose put low by the brim's shadow.
+const hatted = body({ n: [0.49, 0.46], sL: [0.66, 0.48], sR: [0.40, 0.54], hL: [0.62, 0.80], hR: [0.44, 0.81] });
+// Hat frame, brightened: shoulders above the hips are below the head (hips up).
+const flipped = body({ n: [0.48, 0.39], sL: [0.58, 0.36], sR: [0.40, 0.36], hL: [0.53, 0.27], hR: [0.45, 0.27] });
+// A body seen on its side (camera turned 90°): head to the right of the shoulders.
+const sideways = body({ n: [0.75, 0.5], sL: [0.6, 0.38], sR: [0.6, 0.62], hL: [0.2, 0.4], hR: [0.2, 0.6] });
+
+section('plausibility');
+check('real body passes', isPlausibleBody(good));
+check('collapsed ghost is rejected', !isPlausibleBody(ghost));
+check('head on the shoulder line is rejected', !isPlausibleBody(chin));
+check('a hatted performer with a low nose passes', isPlausibleBody(hatted));
+check('hips on the head side are rejected', !isPlausibleBody(flipped));
+check('a rotated camera still passes', isPlausibleBody(sideways));
+check('missing landmarks are rejected', !isPlausibleBody(good.slice(0, 20)));
+
+section('upright');
+// Hat frame with the auto boost: a body laid on its side, shoulders stacked
+// vertically beside the head. Its shape is fine; its direction is not.
+const laidDown = body({ n: [0.63, 0.40], sL: [0.65, -0.11], sR: [0.71, 0.19], hL: [1.0, 0.0], hR: [1.0, 0.2] });
+check('upright body passes on an unrotated camera', isUpright(good));
+check('a body the model laid sideways is rejected', !isUpright(laidDown));
+check('a performer leaning over the gear still passes',
+  isUpright(body({ n: [0.62, 0.42], sL: [0.67, 0.53], sR: [0.43, 0.56], hL: [0.65, 1.05], hR: [0.47, 1.06] })));
+check('a camera turned 90° passes with its own "up"', isUpright(sideways, 1, 0) && !isUpright(sideways));
+
+section('duplicates');
+const d = dedupeBodies([goodDup, good]);
+check('two copies of one performer fold into one', d.length === 1, `got ${d.length}`);
+check('the more confident copy stays', d[0] === good);
+const other = shift(good, -0.4, 0);
+check('two people side by side both stay', dedupeBodies([good, other]).length === 2);
+check('cleanBodies drops the ghost and folds the copies',
+  cleanBodies([ghost, good, chin, goodDup]).length === 1);
+
+section('matching');
+{
+  const prev = [good, other];
+  // The model returns them in the other order this frame, slightly moved.
+  const fresh = [shift(other, 0.01, 0), shift(good, -0.01, 0.01)];
+  const { slots, extra } = matchBodies(fresh, prev);
+  check('each person keeps their slot when the model swaps the order', slots[0] === 1 && slots[1] === 0, JSON.stringify(slots));
+  check('nobody is left over', extra.length === 0);
+}
+{
+  const { slots, extra } = matchBodies([other], [good]);
+  check('a different person far away does not take slot 0', slots[0] === -1 && extra[0] === 0);
+}
+{
+  const small = shift(body({ n: [0.5, 0.4], sL: [0.53, 0.45], sR: [0.47, 0.45], hL: [0.52, 0.55], hR: [0.48, 0.55] }), 0.3, 0.2);
+  const { extra } = matchBodies([small, good], []);
+  check('new people join nearest the lens first', extra[0] === 1 && extra[1] === 0, JSON.stringify(extra));
+}
+
+console.log(failed ? `\n${failed} check(s) failed` : '\nall pose-sanity checks passed');
+process.exit(failed ? 1 : 0);

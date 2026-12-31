@@ -20,6 +20,8 @@
 //   → { type:'face', on }                  build/close the face anchor detector
 //   ← { type:'face-ready'|'face-error' }   face detector state (pose unaffected)
 //   ← result.face                          largest face | null (only while armed)
+//   → { type:'reset' }                     restart tracking (main saw only garbage bodies)
+//   → { type:'rescue', on }                strong detector-only lift while no body is found
 //   → { type:'close' }                     dispose
 //   ← { type:'error', error }              build/load failed (main falls back)
 //
@@ -52,6 +54,7 @@ let faceWanted = false;
 let faceFailed = false;
 let fileset = null;
 let landmarker = null;
+let resetting = false;
 // body:false = face-only (entangle phones' face + hands input): the pose model
 // is never fetched or run, only the face detector rides the detect tick.
 let opts = { numPoses: 3, detectConf: 0.05, presenceConf: 0.05, trackConf: 0.05, model: 'lite', body: true };
@@ -139,9 +142,33 @@ function buildToneLut() {
   }
 }
 
-function applyToneLut(ctx, w, h) {
+// ── Rescue lift ──────────────────────────────────────────────────────────────
+// Main turns this on when no believable body has come back for a while (see
+// screenBodies in pose.js). A fixed, strong lift — white point 200, gamma 0.6
+// — that blows out the bright parts of the frame and opens up the shadows.
+// Measured on a dim close-up under a wide-brim hat (Dec 2026): the raw frame
+// and the ~1.2× auto boost both gave only ghosts; this lift (and anything
+// from gamma 0.8 / white 200 up) gave the performer with lite and full. The
+// hat's shadow over the face is what the detector trips on, so it overrides
+// both the manual and the auto boost while it's on. Rescue frames also go to
+// the IMAGE-mode landmarker (stillLandmarker, below) rather than the tracker.
+let rescue = false;
+const RESCUE_WHITE = 200, RESCUE_GAMMA = 0.6;
+let rescueLut = null;
+function getRescueLut() {
+  if (!rescueLut) {
+    rescueLut = new Uint8Array(768);
+    for (let v = 0; v < 256; v++) {
+      const o = Math.round(255 * Math.pow(Math.min(1, v / RESCUE_WHITE), RESCUE_GAMMA));
+      rescueLut[v] = rescueLut[256 + v] = rescueLut[512 + v] = o;
+    }
+  }
+  return rescueLut;
+}
+
+function applyToneLut(ctx, w, h, lutIn = toneLut) {
   const img = ctx.getImageData(0, 0, w, h);
-  const d = img.data, lut = toneLut;
+  const d = img.data, lut = lutIn;
   for (let i = 0; i < d.length; i += 4) {
     d[i]     = lut[d[i]];
     d[i + 1] = lut[256 + d[i + 1]];
@@ -181,9 +208,11 @@ function prepFrame(bitmap) {
   const z = detectZoom;
   const sw = w / z, sh = h / z;                    // source crop (centre)
   const sx0 = (w - sw) / 2, sy0 = (h - sh) / 2;
-  const toneMap = lowLight.auto;
+  const toneMap = lowLight.auto || rescue;
   let gain = 1;
-  if (toneMap) {
+  if (rescue) {
+    // fixed LUT below; no gain to report (the readout keeps the last one)
+  } else if (toneMap) {
     if (--lumaTick <= 0 || !toneLut) {
       lumaTick = LL_LUMA_EVERY;
       try { probeTone(bitmap, sx0, sy0, sw, sh); } catch { /* keep the last tone */ }
@@ -192,8 +221,8 @@ function prepFrame(bitmap) {
   } else if (lowLight.amount > 0) {
     gain = 1 + lowLight.amount * 1.5;
   }
-  const rounded = lowLightActive() ? Math.round(gain * 100) / 100 : undefined;
-  const lift = toneMap ? !!toneLut : gain >= 1.05;  // below that: not worth a copy
+  const rounded = (!rescue && lowLightActive()) ? Math.round(gain * 100) / 100 : undefined;
+  const lift = rescue || (toneMap ? !!toneLut : gain >= 1.05);  // below 1.05: not worth a copy
   if (!lift && inputPad <= 0 && z <= 1) return { src: bitmap, gain: rounded, map: null };
   try {
     const pw = sw * (1 + 2 * inputPad), ph = sh * (1 + 2 * inputPad);
@@ -218,7 +247,7 @@ function prepFrame(bitmap) {
       ctx.drawImage(bitmap, sx0, sy0, sw, sh, dx, dy, dw, dh);
     } else if (toneMap) {
       ctx.drawImage(bitmap, sx0, sy0, sw, sh, dx, dy, dw, dh);
-      applyToneLut(ctx, cw, ch);
+      applyToneLut(ctx, cw, ch, rescue ? getRescueLut() : toneLut);
     } else if (typeof ctx.filter === 'string') {
       // Chrome/Firefox: GPU-accelerated canvas filter. Mild contrast rides
       // along so the lifted image doesn't wash flat.
@@ -312,12 +341,24 @@ function pickFace(detections, iw, ih, map) {
   };
 }
 
-async function buildLandmarker() {
-  await ensureVision();
-  if (landmarker) { try { landmarker.close(); } catch {} landmarker = null; }
-  if (opts.body === false) return;   // face-only: no pose model at all
+// Model bytes, kept after the first fetch so a tracker restart ('reset')
+// rebuilds from memory instead of going back to the network mid-set.
+const modelBytes = new Map();
+async function modelBuffer(url) {
+  let b = modelBytes.get(url);
+  if (!b) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`pose model fetch ${res.status}`);
+    b = new Uint8Array(await res.arrayBuffer());
+    modelBytes.set(url, b);
+  }
+  return b.slice();   // the landmarker may take ownership of what it's given
+}
+
+// One PoseLandmarker in the given running mode, from the current opts.
+async function createPoseLandmarker(runningMode) {
   const common = {
-    runningMode: 'VIDEO',
+    runningMode,
     numPoses: opts.numPoses,
     minPoseDetectionConfidence: opts.detectConf,
     minPosePresenceConfidence:  opts.presenceConf,
@@ -331,15 +372,48 @@ async function buildLandmarker() {
   // otherwise-idle core, off the main thread. GPU delegate is the fallback if
   // the WASM SIMD/CPU path is unavailable.
   const modelUrl = POSE_MODELS[opts.model] || POSE_MODELS.lite;
+  let model;
+  try { model = { modelAssetBuffer: await modelBuffer(modelUrl) }; }
+  catch { model = { modelAssetPath: modelUrl }; }   // let MediaPipe try the URL itself
   try {
-    landmarker = await PoseLandmarkerCls.createFromOptions(fileset, {
-      ...common, baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+    return await PoseLandmarkerCls.createFromOptions(fileset, {
+      ...common, baseOptions: { ...model, delegate: 'CPU' },
     });
   } catch (e) {
-    landmarker = await PoseLandmarkerCls.createFromOptions(fileset, {
-      ...common, baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+    if (model.modelAssetBuffer) model = { modelAssetBuffer: await modelBuffer(modelUrl) };
+    return await PoseLandmarkerCls.createFromOptions(fileset, {
+      ...common, baseOptions: { ...model, delegate: 'GPU' },
     });
   }
+}
+
+function closeStill() {
+  if (stillLandmarker) { try { stillLandmarker.close(); } catch {} stillLandmarker = null; }
+  stillBuilding = null;
+}
+
+async function buildLandmarker() {
+  await ensureVision();
+  if (landmarker) { try { landmarker.close(); } catch {} landmarker = null; }
+  closeStill();                      // options may have changed — rebuilt on demand
+  if (opts.body === false) return;   // face-only: no pose model at all
+  landmarker = await createPoseLandmarker('VIDEO');
+}
+
+// The rescue search's landmarker: IMAGE mode, so every frame runs the person
+// detector and returns every candidate it finds. VIDEO mode keeps only the
+// one body it started tracking — on the hat frame that was a ghost on the
+// brim, every time — while IMAGE mode on the same lifted frame also returned
+// the performer. Built the first time rescue turns on, kept until the
+// options change.
+let stillLandmarker = null;
+let stillBuilding = null;
+function ensureStill() {
+  if (stillLandmarker || stillBuilding || opts.body === false) return;
+  const want = stillBuilding = createPoseLandmarker('IMAGE').then((lm) => {
+    if (stillBuilding === want) stillLandmarker = lm;
+    else { try { lm.close(); } catch {} }   // options changed mid-build
+  }).catch(() => {}).finally(() => { if (stillBuilding === want) stillBuilding = null; });
 }
 
 self.onmessage = async (e) => {
@@ -350,6 +424,20 @@ self.onmessage = async (e) => {
       if (msg.opts) opts = { ...opts, ...msg.opts };
       await buildLandmarker();
       self.postMessage({ type: 'ready' });
+      return;
+    }
+    if (msg.type === 'rescue') {
+      rescue = !!msg.on;
+      return;
+    }
+    if (msg.type === 'reset') {
+      // The tracker has been following a ghost: a fresh landmarker has no
+      // previous ROI, so its first frame runs the person detector again.
+      // Detect messages that arrive meanwhile just come back empty.
+      if (landmarker && !resetting) {
+        resetting = true;
+        try { await buildLandmarker(); } finally { resetting = false; }
+      }
       return;
     }
     if (msg.type === 'lowlight') {
@@ -388,7 +476,13 @@ self.onmessage = async (e) => {
       // prepped frame and get mapped back through the same `map`.
       const { src: det, gain, map } = prepFrame(bitmap);
       let landmarks = [];
-      if (landmarker) {
+      if (rescue) ensureStill();
+      if (rescue && stillLandmarker) {
+        try {
+          const res = stillLandmarker.detect(det);
+          landmarks = unpadLandmarks(res?.landmarks ?? [], map);
+        } catch { /* transient — drop this frame */ }
+      } else if (landmarker) {
         try {
           const res = landmarker.detectForVideo(det, t);
           landmarks = unpadLandmarks(res?.landmarks ?? [], map);
@@ -414,6 +508,7 @@ self.onmessage = async (e) => {
     if (msg.type === 'close') {
       try { landmarker?.close(); } catch {}
       landmarker = null;
+      closeStill();
       try { faceDetector?.close(); } catch {}
       faceDetector = null;
       return;
