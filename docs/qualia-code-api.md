@@ -808,7 +808,11 @@ qualia.cam.next(); qualia.cam.prev()
 qualia.cam.show(false)             // hide the PREVIEW only — the camera keeps
                                    // running, so pose + camera quale carry on;
                                    // show(true) restores the last visible size
-qualia.cam.size('full')            // preview size: small | large | full | hidden
+qualia.cam.size('full')            // preview size: small | large | full | under | hidden
+                                   // full = over everything at 22% (100% in null);
+                                   // under = full size UNDER the quale + Hydra, which
+                                   // screen-blend over it (dark shows camera, light glows)
+qualia.cam.underOpacity(0.8)       // camera opacity in 'under' (0.1..1, default 1)
 qualia.cam.split('right')          // camera beside the visualizer: off | right |
                                    // left | below | above
 qualia.cam.dual(true)              // duo sets: 2nd camera in the same frame, pose on

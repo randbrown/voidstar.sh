@@ -510,9 +510,13 @@ export function installCodeApi(deps) {
       /** Cycle to the next / previous video input (wraps). Async. */
       next: () => safe(() => page.stepCam(1)),
       prev: () => safe(() => page.stepCam(-1)),
-      /** Preview size: 'small' | 'large' | 'full' | 'hidden'. 'hidden' only
-       *  hides the preview — the camera keeps running for pose + quales. */
+      /** Preview size: 'small' | 'large' | 'full' | 'under' | 'hidden'.
+       *  'under' = full size but UNDER the quale (the quale screen-blends over
+       *  the camera). 'hidden' only hides the preview — the camera keeps
+       *  running for pose + quales. */
       size: gs(() => page.getCamSize(), (v) => page.setCamSize(v)),
+      /** Camera opacity in size 'under', 0.1..1 (default 1). */
+      underOpacity: gs(() => page.getCamUnderOpacity(), (v) => page.setCamUnderOpacity(+v)),
       /** Preview on/off without touching the camera: show(false) hides it
        *  (pose keeps tracking), show(true) restores the last visible size. */
       show: gsBool(() => page.getCamSize() !== 'hidden', (on) => page.setCamShown(on)),

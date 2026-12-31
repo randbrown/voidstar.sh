@@ -374,6 +374,7 @@ export function initQualiaPage() {
   let hornsEyesWriting = false; // reentry gate for the setOption ownership wrap
 
   let camSizeIdx = 0;
+  let camUnderOpacity = 1;   // camera opacity in size 'under' (see setCamSize)
   // ── Split-screen state ────────────────────────────────────────────────────
   // splitMode: 'off' | 'vertical' | 'horizontal' | 'vertical-swap' |
   // 'horizontal-swap'. The plain modes put the camera on the right / below;
@@ -624,6 +625,7 @@ export function initQualiaPage() {
     zen:            core.isZen(),
     poseSource:     poseSelect.value,
     camSizeIdx,
+    camUnderOpacity,
     cameraRotation: getRotation(),
     mirrorMode:     getMirror(),
     showOverlay:    overlay.getOption('skeleton'),
@@ -705,6 +707,7 @@ export function initQualiaPage() {
   }));
   const stored = settings.load();
   camSizeIdx = stored.camSizeIdx ?? 0;
+  if (typeof stored.camUnderOpacity === 'number') camUnderOpacity = stored.camUnderOpacity;
   if (SPLIT_MODES.includes(stored.splitMode)) splitMode = stored.splitMode;
   if (typeof stored.splitRatio === 'number') {
     splitRatio = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, stored.splitRatio));
@@ -3100,16 +3103,30 @@ export function initQualiaPage() {
   refreshDualCam();
 
   // ── Cam size cycle ────────────────────────────────────────────────────────
-  const CAM_SIZES = ['small', 'large', 'full', 'hidden'];
+  // Stored as an index (settings + qualems), so new sizes go on the END of
+  // CAM_SIZES; CAM_CYCLE is the order the button / C key steps through.
+  //   under — the full-size camera UNDER the quale instead of over it: the
+  //   quale canvas already screen-blends, so its dark parts show the camera
+  //   at full strength and its light glows on top. The element keeps
+  //   size-full (so every full-size rule — no drag offset, fills the stage —
+  //   applies) plus size-under; body.cam-under drops it below Hydra and
+  //   screen-blends Hydra over it too (qualia.astro). Opacity: camUnderOpacity.
+  const CAM_SIZES = ['small', 'large', 'full', 'hidden', 'under'];
+  const CAM_CYCLE = [0, 1, 2, 4, 3];
   function setCamSize(idx) {
     camSizeIdx = ((idx % CAM_SIZES.length) + CAM_SIZES.length) % CAM_SIZES.length;
     const s = CAM_SIZES[camSizeIdx];
-    videoEl.classList.remove('hidden','size-large','size-full');
+    const fills = s === 'full' || s === 'under';
+    videoEl.classList.remove('hidden','size-large','size-full','size-under');
     if (s === 'hidden') videoEl.classList.add('hidden');
     if (s === 'large')  videoEl.classList.add('size-large');
-    if (s === 'full')   videoEl.classList.add('size-full');
+    if (fills)          videoEl.classList.add('size-full');
+    if (s === 'under')  videoEl.classList.add('size-under');
+    document.body.classList.toggle('cam-under', s === 'under');
+    syncCamUnderRow();
     btnCamera.classList.toggle('active', s !== 'hidden');
     btnCamera.textContent = s === 'full' ? 'cam full'
+                         : s === 'under' ? 'cam under'
                          : s === 'large' ? 'cam large'
                          : s === 'small' ? 'camera'
                          : 'cam off';
@@ -3117,7 +3134,7 @@ export function initQualiaPage() {
     // viewport and the bottom/right CSS is overridden). For all other
     // sizes, reapply so a previously-dragged placement survives.
     // applyVideoOffset is a hoisted function declaration further down.
-    if (s === 'full') {
+    if (fills) {
       videoEl.style.bottom = '';
       videoEl.style.right  = '';
     } else {
@@ -3125,8 +3142,31 @@ export function initQualiaPage() {
     }
     settings.save();
   }
+  // Camera opacity in "under" (0.1..1, default 1). The camera card's row only
+  // shows in that mode; persisted with the settings and saved in qualems.
+  const camUnderRow = document.querySelector('[data-qp="cam-under-opacity"]');
+  function setCamUnderOpacity(v, save = true) {
+    const n = Number(v);
+    camUnderOpacity = Math.max(0.1, Math.min(1, Number.isFinite(n) ? n : 1));
+    document.documentElement.style.setProperty('--cam-under-opacity', String(camUnderOpacity));
+    const input = camUnderRow?.querySelector('input[type=range]');
+    const val   = camUnderRow?.querySelector('.qp-val');
+    if (input) input.value = String(camUnderOpacity);
+    if (val) val.textContent = `${Math.round(camUnderOpacity * 100)}%`;
+    if (save) settings.save();
+    return camUnderOpacity;
+  }
+  function syncCamUnderRow() {
+    if (camUnderRow) camUnderRow.style.display = CAM_SIZES[camSizeIdx] === 'under' ? '' : 'none';
+  }
+  camUnderRow?.querySelector('input[type=range]')?.addEventListener('input', (e) => {
+    setCamUnderOpacity(e.target.value);
+    echo.log(`qualia.cam.underOpacity(${camUnderOpacity})`);
+  });
+  setCamUnderOpacity(camUnderOpacity, false);
   btnCamera.addEventListener('click', () => {
-    setCamSize(camSizeIdx + 1);
+    const at = CAM_CYCLE.indexOf(camSizeIdx);
+    setCamSize(CAM_CYCLE[(at + 1) % CAM_CYCLE.length]);
     echo.log(`qualia.cam.size('${CAM_SIZES[camSizeIdx]}')`);
   });
   setCamSize(camSizeIdx);
@@ -8696,6 +8736,7 @@ export function initQualiaPage() {
         zoom:        lastZoomValue,
         videoOffset: { ...videoOffset },
         sizeIdx:     camSizeIdx,
+        underOpacity: camUnderOpacity,
       },
       cards: {
         audio:  audioCard.classList.contains('collapsed'),
@@ -8957,6 +8998,8 @@ export function initQualiaPage() {
         };
         try { applyVideoOffset(); } catch {}
       }
+      // Older qualems carry no underOpacity — back to the default (1).
+      try { setCamUnderOpacity(typeof q.camera.underOpacity === 'number' ? q.camera.underOpacity : 1, false); } catch {}
       if (typeof q.camera.sizeIdx === 'number') {
         camSizeIdx = q.camera.sizeIdx;
         try { setCamSize(camSizeIdx); } catch {}
@@ -10161,6 +10204,8 @@ export function initQualiaPage() {
       },
       getCamSize: getCamSizeName,
       setCamSize: setCamSizeByName,
+      getCamUnderOpacity: () => camUnderOpacity,
+      setCamUnderOpacity: (v) => setCamUnderOpacity(v),
       setCamShown,
       getCamSplit: () => SPLIT_ALIAS_OUT[splitMode] || splitMode,
       setCamSplit: setSplitByName,

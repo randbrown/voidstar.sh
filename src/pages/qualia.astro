@@ -432,6 +432,16 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
        order (so its tap gestures still land), under every overlay. Split
        panels keep their own stacking. */
     body.fx-null:not(.split-v):not(.split-h) #video.visible.size-full { opacity: 1; z-index: 2; }
+    /* Camera "under" (cam size 'under'): the full-size camera at the very
+       bottom (z0), at its own opacity, with Hydra (1) and the quale (2) both
+       screen-blended over it — their black leaves the camera untouched,
+       their light glows on top. Hydra normally paints an opaque frame, so it
+       gets the screen blend only in this mode. Overlays stay above. Wins
+       over the null rule above (one more class). Split panels keep theirs. */
+    body.cam-under:not(.split-v):not(.split-h) #video.visible.size-full.size-under {
+      opacity: var(--cam-under-opacity, 1); z-index: 0;
+    }
+    body.cam-under:not(.split-v):not(.split-h) #hydra-canvas { mix-blend-mode: screen; }
     /* Split-screen camera panel — fills the half opposite the fx stage.
        Higher specificity (body class + #video + .visible) than the size-*
        rules above, so it wins without needing to strip those classes; the
@@ -4193,6 +4203,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       <div class="qp-row" data-qp="cam-zoom-unsupported" id="cam-zoom-unsupported" style="display:none">
         <label style="color:var(--muted); font-size:0.65rem;">zoom unavailable on this camera</label>
         <span></span>
+      </div>
+      <div class="qp-row" data-qp="cam-under-opacity" style="display:none" title="Camera opacity while the camera sits under the quale (cam size: under). The quale screen-blends over it: dark parts show the camera, light parts glow on top. Double-click for 100%.">
+        <label>under opacity<span class="qp-val">100%</span></label>
+        <input type="range" min="0.1" max="1" step="0.05" value="1" data-reset="1">
       </div>
       <div class="qp-row" data-qp="cam-lens-gap" title="Lens gap — keeps the centre of the top bar empty so a clip-on wide-angle lens over the built-in camera doesn't cover any controls. Drag until the chips clear the lens; 0 = off. Stored on this device only.">
         <label>lens gap<span class="qp-val">off</span></label>
