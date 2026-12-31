@@ -39,7 +39,7 @@ import {
   DUAL_LAYOUTS, DUAL_LAYOUT_LABELS, PIP_CORNERS, BLEND_MODES, BLEND_MODE_LABELS, BLEND_OPS,
   OUT_W, OUT_H, ZOOM_MAX, ZOOM_MIN_BLEND, SPLIT_MIN, SPLIT_MAX, PIP_SIZE_MIN, PIP_SIZE_MAX,
   cleanSplit, cleanPipSize, cleanMix, cleanBlendMode, cleanFrame,
-  layoutRects, makeFit, fitFeed, mapPoint,
+  layoutRects, makeFit, fitFeed, fitZoom, mapPoint,
 } from './dual-cam-layout.js';
 
 export {
@@ -159,6 +159,11 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   function emit() {
     try { onChange?.(getState()); } catch (err) { console.warn('[qualia] dual cam onChange:', err); }
   }
+  function zoomMinOf(idx) {
+    if (prefs.layout === 'blend') return ZOOM_MIN_BLEND;
+    const v = idx === 0 ? vA : vB;
+    return fitZoom(v?.videoWidth, v?.videoHeight, rects()[idx], rotOf(idx));
+  }
   function getState() {
     return {
       active, busy, error: lastError,
@@ -167,6 +172,9 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
       split: prefs.split, pipSize: prefs.pipSize,
       blendMode: prefs.blendMode, blendMix: prefs.blendMix,
       frame1: { ...prefs.frame1 }, frame2: { ...prefs.frame2 },
+      // Lowest zoom each camera's frame slider can reach in this layout:
+      // blend's fixed floor, or the zoom at which that feed just fits whole.
+      zoomMin: [0, 1].map(zoomMinOf),
       wanted: prefs.on, cam2: deviceB || prefs.cam2,
       labelA: streamA?.getVideoTracks()[0]?.label || '',
       labelB: streamB?.getVideoTracks()[0]?.label || '',
@@ -212,9 +220,14 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
       return;
     }
     // PiP: big feed first, inset on top (rect order already handles swap).
+    // A feed zoomed out to fit leaves bars in its panel: black them first, so
+    // the inset's bars don't show the big feed through.
+    ctx.fillStyle = '#000';
     const big = ra.w * ra.h >= rb.w * rb.h;
-    if (big) { drawFeed(vA, ra, fits[0]); drawFeed(vB, rb, fits[1]); }
-    else     { drawFeed(vB, rb, fits[1]); drawFeed(vA, ra, fits[0]); }
+    const inset = big ? rb : ra;
+    const blackInset = () => ctx.fillRect(inset.x * OUT_W, inset.y * OUT_H, inset.w * OUT_W, inset.h * OUT_H);
+    if (big) { drawFeed(vA, ra, fits[0]); blackInset(); drawFeed(vB, rb, fits[1]); }
+    else     { drawFeed(vB, rb, fits[1]); blackInset(); drawFeed(vA, ra, fits[0]); }
     if (prefs.layout === 'pip') {
       const r = big ? rb : ra;
       ctx.strokeStyle = 'rgba(255,255,255,0.35)';

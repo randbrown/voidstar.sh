@@ -829,6 +829,9 @@ qualia.cam.dualFrame(2, { x: 0.4, zoom: 1.5 })
                                    // frame a camera inside its panel (performer not in
                                    // the middle of their camera): x / y in [-1, 1] slide
                                    // the picture right / down, zoom 1–4. Skeletons follow.
+                                   // Below 1 (side/stack/pip: down to where the feed
+                                   // fits whole, e.g. ~0.32 for a camera turned 90°):
+                                   // the whole picture with black bars, no crop
 qualia.cam.dualFrame(1, 'x', sine.range(-1, 1).slow(8).segment(16))
                                    // one value — or a pattern, as a lane
 qualia.cam.dualFrame(2, null)      // re-centre;  dualFrame(2) reads { x, y, zoom }

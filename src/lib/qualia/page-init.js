@@ -2985,7 +2985,8 @@ export function initQualiaPage() {
     if (camDualBlendMix) camDualBlendMix.value = String(Math.round(st.blendMix * 100));
     if (camDualBlendMixVal) camDualBlendMixVal.textContent = `${Math.round(st.blendMix * 100)}%`;
     const fr = camDualFrameIdx === 0 ? st.frame1 : st.frame2;
-    const zMin = blend ? DUAL_ZOOM_MIN_BLEND : 1;      // only blend may shrink a feed
+    // Blend's fixed floor, or (side / stack / pip) where this feed just fits whole.
+    const zMin = st.zoomMin?.[camDualFrameIdx] ?? (blend ? DUAL_ZOOM_MIN_BLEND : 1);
     const zoom = Math.max(zMin, fr.zoom);
     camDualFrameBtns.forEach((b, i) => {
       if (!b) return;

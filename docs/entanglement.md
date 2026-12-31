@@ -282,7 +282,10 @@ Two cameras on one qualia screen, pose tracked on each:
   - *Framing* — each camera can be zoomed and slid inside its own panel, for a performer who is not
     in the middle of their camera's picture (`qualia.cam.dualFrame(2, { x: 0.4, zoom: 1.5 })`).
     `x` / `y` in [-1, 1] slide the picture right / down by a share of the travel: in side / stacked
-    / pip that is exactly what the cover-fit crops off, so a panel is always filled; in blend it is
+    / pip that is exactly what the cover-fit crops off, so at zoom ≥ 1 a panel is always filled.
+    Zoom may go below 1 there too, but only as far as the feed then fits whole (`fitZoom` — ~0.32
+    for a camera turned 90° in a landscape panel): black bars, nothing cut off, and x / y slide it
+    within the bars. A camera whose shape matches its panel stays at ≥ 1. In blend it is
     half the frame more (and zoom may go down to 0.5), so two performers can be set side by side or
     overlapped. Pan is in the composite's own axes, before the whole-frame mirror, so a framing
     keeps showing the same part of the camera when mirror is toggled.
