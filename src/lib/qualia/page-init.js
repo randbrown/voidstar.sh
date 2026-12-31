@@ -374,6 +374,7 @@ export function initQualiaPage() {
   let hornsEyesWriting = false; // reentry gate for the setOption ownership wrap
 
   let camSizeIdx = 0;
+  let camUnderOpacity = 1;   // camera opacity in size 'under' (see setCamSize)
   // ── Split-screen state ────────────────────────────────────────────────────
   // splitMode: 'off' | 'vertical' | 'horizontal' | 'vertical-swap' |
   // 'horizontal-swap'. The plain modes put the camera on the right / below;
@@ -624,6 +625,7 @@ export function initQualiaPage() {
     zen:            core.isZen(),
     poseSource:     poseSelect.value,
     camSizeIdx,
+    camUnderOpacity,
     cameraRotation: getRotation(),
     mirrorMode:     getMirror(),
     showOverlay:    overlay.getOption('skeleton'),
@@ -705,6 +707,7 @@ export function initQualiaPage() {
   }));
   const stored = settings.load();
   camSizeIdx = stored.camSizeIdx ?? 0;
+  if (typeof stored.camUnderOpacity === 'number') camUnderOpacity = stored.camUnderOpacity;
   if (SPLIT_MODES.includes(stored.splitMode)) splitMode = stored.splitMode;
   if (typeof stored.splitRatio === 'number') {
     splitRatio = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, stored.splitRatio));
@@ -1870,6 +1873,15 @@ export function initQualiaPage() {
     });
     pose.setModelQuality('lite');
     if (poseModelSelect) poseModelSelect.value = 'lite';
+    // The card's toggles and the max-poses picker, which the slider sweep
+    // above doesn't reach: night boost off (the camera card's manual boost
+    // amount is the camera reset's), max poses 3, horns "needs body" on.
+    pose.setLowLight({ auto: false });
+    paintLowLight();
+    pose.setNumPoses(3)?.catch?.(() => {});
+    if (posesSelect) posesSelect.value = '3';
+    patchHornsConfig({ needsBody: HORNS_DEFAULTS.needsBody });
+    syncHornsCard();
     settings.save();
   }
   document.getElementById('btn-pose-defaults')?.addEventListener('click', () => {
@@ -1893,16 +1905,28 @@ export function initQualiaPage() {
         ? people.map(p => `${Math.round((p.confidence || 0) * 100)}%`).join(' · ')
         : '—';
     }
+    // Auto / night boost readout, in words first: how bright the room looks
+    // to the camera, then how much auto lifts a mid-grey to compensate. The
+    // number tracks the room (light, camera exposure, what's in frame) and
+    // settles over a few seconds, so the word is the thing to read.
+    // "rescue" = pose lost the body and its stronger recovery lift has taken
+    // over for a moment (pose.js steerRescue).
+    const boostText = () => {
+      if (pose.isRescuing?.()) return 'rescue lift';
+      if (!pose.getLowLight().auto) return '';
+      const room = pose.getLowLightRoom?.();
+      if (room == null) return 'metering…';
+      const word = room < 0.1 ? 'very dark' : room < 0.24 ? 'dark' : room < 0.4 ? 'dim' : 'bright';
+      const g = pose.getLowLightGain();
+      return g < 1.1 ? `${word} · no lift` : `${word} · ${g.toFixed(1)}× lift`;
+    };
     if (poseNightGain && poseCard && poseCard.style.display !== 'none'
         && !poseCard.classList.contains('collapsed')) {
-      poseNightGain.textContent = pose.getLowLight().auto
-        ? `${pose.getLowLightGain().toFixed(1)}×` : '';
+      poseNightGain.textContent = boostText();
     }
     if (camLLGainVal && cameraCard && cameraCard.style.display !== 'none'
         && !cameraCard.classList.contains('collapsed')) {
-      const ll = pose.getLowLight();
-      camLLGainVal.textContent = (ll.auto || ll.amount > 0)
-        ? `${pose.getLowLightGain().toFixed(2)}×` : '';
+      camLLGainVal.textContent = boostText() || 'metering…';
     }
   }, 300);
 
@@ -2580,39 +2604,55 @@ export function initQualiaPage() {
   });
 
   // ── Low-light boost controls (software — works on any camera) ────────────
+  // One mode, three choices: off / manual (fixed linear gain, slider) / auto
+  // (metered tone map). The engine stores {amount, auto}; auto wins over the
+  // amount, so the UI treats them as alternatives — picking manual turns auto
+  // off, picking auto parks the amount at 0, and only the chosen mode's row
+  // shows. The manual level is remembered while you try the other modes.
   const camLLRow   = document.querySelector('[data-qp="cam-lowlight"]');
   const camLLInput = camLLRow?.querySelector('input[type=range]');
   const camLLVal   = camLLRow?.querySelector('.qp-val');
-  const camLLAutoBtn = document.getElementById('btn-lowlight-auto');
-  // Pose-card mirror of the auto boost ("night boost") — same engine state.
+  const camLLAutoRow = document.querySelector('[data-qp="cam-lowlight-auto"]');
+  const camLLModeBtns = [...document.querySelectorAll('[data-ll-mode]')];
+  // Pose-card mirror of auto ("night boost") — same engine state.
   const poseNightBtn = document.getElementById('btn-pose-night');
+  const LL_MANUAL_DEFAULT = 0.4;   // 1.6×
+  let llLastManual = pose.getLowLight().amount > 0 ? pose.getLowLight().amount : LL_MANUAL_DEFAULT;
+  const llMode = (ll = pose.getLowLight()) => ll.auto ? 'auto' : (ll.amount > 0 ? 'manual' : 'off');
+  const llGainOf = (amount) => 1 + amount * 1.5;   // the worker's manual mapping
   function paintLowLight() {
     const ll = pose.getLowLight();
-    if (camLLInput) camLLInput.value = String(ll.amount);
-    if (camLLVal) {
-      camLLVal.textContent = ll.auto ? 'auto'
-        : (ll.amount > 0 ? `${Math.round(ll.amount * 100)}%` : 'off');
-    }
-    for (const btn of [camLLAutoBtn, poseNightBtn]) {
-      btn?.classList.toggle('active', ll.auto);
-      if (btn) btn.textContent = ll.auto ? 'on' : 'off';
+    const mode = llMode(ll);
+    if (ll.amount > 0) llLastManual = ll.amount;
+    for (const btn of camLLModeBtns) btn.classList.toggle('active', btn.dataset.llMode === mode);
+    if (camLLRow) camLLRow.style.display = mode === 'manual' ? '' : 'none';
+    if (camLLAutoRow) camLLAutoRow.style.display = mode === 'auto' ? '' : 'none';
+    if (camLLInput) camLLInput.value = String(llLastManual);
+    if (camLLVal) camLLVal.textContent = `${llGainOf(llLastManual).toFixed(1)}×`;
+    if (poseNightBtn) {
+      poseNightBtn.classList.toggle('active', ll.auto);
+      poseNightBtn.textContent = ll.auto ? 'on' : 'off';
     }
   }
+  function setLowLightMode(mode) {
+    if (mode === 'auto')        pose.setLowLight({ auto: true, amount: 0 });
+    else if (mode === 'manual') pose.setLowLight({ auto: false, amount: llLastManual });
+    else                        pose.setLowLight({ auto: false, amount: 0 });
+    const ll = pose.getLowLight();
+    echo.log(`qualia.pose.lowLight({ auto: ${ll.auto}, amount: ${fmtVal(ll.amount)} })`);
+    paintLowLight();
+    settings.save();
+  }
   camLLInput?.addEventListener('input', () => {
-    pose.setLowLight({ amount: parseFloat(camLLInput.value) });
+    llLastManual = parseFloat(camLLInput.value);
+    pose.setLowLight({ auto: false, amount: llLastManual });
     echo.log(`qualia.pose.lowLight({ amount: ${fmtVal(pose.getLowLight().amount)} })`, 'pose.lowLight:amount');
     paintLowLight();
     settings.save();
   });
-  for (const btn of [camLLAutoBtn, poseNightBtn]) {
-    btn?.addEventListener('click', () => {
-      const on = !pose.getLowLight().auto;
-      echo.log(`qualia.pose.lowLight({ auto: ${on} })`);
-      pose.setLowLight({ auto: on });
-      paintLowLight();
-      settings.save();
-    });
-  }
+  for (const btn of camLLModeBtns) btn.addEventListener('click', () => setLowLightMode(btn.dataset.llMode));
+  // Night boost (pose card) is the auto switch: on = auto, off = no boost.
+  poseNightBtn?.addEventListener('click', () => setLowLightMode(pose.getLowLight().auto ? 'off' : 'auto'));
   paintLowLight();
 
   // ── Detect zoom (pose card) — detector-only centre crop for a far stage ──
@@ -2772,11 +2812,12 @@ export function initQualiaPage() {
   }
 
   // ── Camera light defaults reset — software boost off, hardware back to
-  // the camera's own automatics. Deliberately narrow: zoom, facing, rotation
+  // the camera's own automatics, under-opacity 100%. Deliberately narrow: zoom, facing, rotation
   // and mirror are framing choices with their own reset paths (double-click
   // / per-device restore), not part of the light pipeline.
   async function resetCamDefaults() {
     pose.setLowLight({ amount: 0, auto: false });
+    llLastManual = LL_MANUAL_DEFAULT;
     paintLowLight();
     for (const k of Object.keys(lastCamAdjust)) delete lastCamAdjust[k];
     const caps = pose.getCamCaps();
@@ -2785,6 +2826,9 @@ export function initQualiaPage() {
     }
     if (caps?.torch) await pose.setCamConstraint('torch', false);
     buildCamHwRows();
+    // How the camera is laid over the quale in size 'under' — a look, not
+    // framing, so it goes back to 100% with the rest.
+    setCamUnderOpacity(1, false);
     settings.save();
   }
   document.getElementById('btn-cam-defaults')?.addEventListener('click', () => {
@@ -2982,7 +3026,8 @@ export function initQualiaPage() {
     if (camDualBlendMix) camDualBlendMix.value = String(Math.round(st.blendMix * 100));
     if (camDualBlendMixVal) camDualBlendMixVal.textContent = `${Math.round(st.blendMix * 100)}%`;
     const fr = camDualFrameIdx === 0 ? st.frame1 : st.frame2;
-    const zMin = blend ? DUAL_ZOOM_MIN_BLEND : 1;      // only blend may shrink a feed
+    // Blend's fixed floor, or (side / stack / pip) where this feed just fits whole.
+    const zMin = st.zoomMin?.[camDualFrameIdx] ?? (blend ? DUAL_ZOOM_MIN_BLEND : 1);
     const zoom = Math.max(zMin, fr.zoom);
     camDualFrameBtns.forEach((b, i) => {
       if (!b) return;
@@ -3100,16 +3145,30 @@ export function initQualiaPage() {
   refreshDualCam();
 
   // ── Cam size cycle ────────────────────────────────────────────────────────
-  const CAM_SIZES = ['small', 'large', 'full', 'hidden'];
+  // Stored as an index (settings + qualems), so new sizes go on the END of
+  // CAM_SIZES; CAM_CYCLE is the order the button / C key steps through.
+  //   under — the full-size camera UNDER the quale instead of over it: the
+  //   quale canvas already screen-blends, so its dark parts show the camera
+  //   at full strength and its light glows on top. The element keeps
+  //   size-full (so every full-size rule — no drag offset, fills the stage —
+  //   applies) plus size-under; body.cam-under drops it below Hydra and
+  //   screen-blends Hydra over it too (qualia.astro). Opacity: camUnderOpacity.
+  const CAM_SIZES = ['small', 'large', 'full', 'hidden', 'under'];
+  const CAM_CYCLE = [0, 1, 2, 4, 3];
   function setCamSize(idx) {
     camSizeIdx = ((idx % CAM_SIZES.length) + CAM_SIZES.length) % CAM_SIZES.length;
     const s = CAM_SIZES[camSizeIdx];
-    videoEl.classList.remove('hidden','size-large','size-full');
+    const fills = s === 'full' || s === 'under';
+    videoEl.classList.remove('hidden','size-large','size-full','size-under');
     if (s === 'hidden') videoEl.classList.add('hidden');
     if (s === 'large')  videoEl.classList.add('size-large');
-    if (s === 'full')   videoEl.classList.add('size-full');
+    if (fills)          videoEl.classList.add('size-full');
+    if (s === 'under')  videoEl.classList.add('size-under');
+    document.body.classList.toggle('cam-under', s === 'under');
+    syncCamUnderRow();
     btnCamera.classList.toggle('active', s !== 'hidden');
     btnCamera.textContent = s === 'full' ? 'cam full'
+                         : s === 'under' ? 'cam under'
                          : s === 'large' ? 'cam large'
                          : s === 'small' ? 'camera'
                          : 'cam off';
@@ -3117,7 +3176,7 @@ export function initQualiaPage() {
     // viewport and the bottom/right CSS is overridden). For all other
     // sizes, reapply so a previously-dragged placement survives.
     // applyVideoOffset is a hoisted function declaration further down.
-    if (s === 'full') {
+    if (fills) {
       videoEl.style.bottom = '';
       videoEl.style.right  = '';
     } else {
@@ -3125,8 +3184,31 @@ export function initQualiaPage() {
     }
     settings.save();
   }
+  // Camera opacity in "under" (0.1..1, default 1). The camera card's row only
+  // shows in that mode; persisted with the settings and saved in qualems.
+  const camUnderRow = document.querySelector('[data-qp="cam-under-opacity"]');
+  function setCamUnderOpacity(v, save = true) {
+    const n = Number(v);
+    camUnderOpacity = Math.max(0.1, Math.min(1, Number.isFinite(n) ? n : 1));
+    document.documentElement.style.setProperty('--cam-under-opacity', String(camUnderOpacity));
+    const input = camUnderRow?.querySelector('input[type=range]');
+    const val   = camUnderRow?.querySelector('.qp-val');
+    if (input) input.value = String(camUnderOpacity);
+    if (val) val.textContent = `${Math.round(camUnderOpacity * 100)}%`;
+    if (save) settings.save();
+    return camUnderOpacity;
+  }
+  function syncCamUnderRow() {
+    if (camUnderRow) camUnderRow.style.display = CAM_SIZES[camSizeIdx] === 'under' ? '' : 'none';
+  }
+  camUnderRow?.querySelector('input[type=range]')?.addEventListener('input', (e) => {
+    setCamUnderOpacity(e.target.value);
+    echo.log(`qualia.cam.underOpacity(${camUnderOpacity})`);
+  });
+  setCamUnderOpacity(camUnderOpacity, false);
   btnCamera.addEventListener('click', () => {
-    setCamSize(camSizeIdx + 1);
+    const at = CAM_CYCLE.indexOf(camSizeIdx);
+    setCamSize(CAM_CYCLE[(at + 1) % CAM_CYCLE.length]);
     echo.log(`qualia.cam.size('${CAM_SIZES[camSizeIdx]}')`);
   });
   setCamSize(camSizeIdx);
@@ -8696,6 +8778,7 @@ export function initQualiaPage() {
         zoom:        lastZoomValue,
         videoOffset: { ...videoOffset },
         sizeIdx:     camSizeIdx,
+        underOpacity: camUnderOpacity,
       },
       cards: {
         audio:  audioCard.classList.contains('collapsed'),
@@ -8957,6 +9040,8 @@ export function initQualiaPage() {
         };
         try { applyVideoOffset(); } catch {}
       }
+      // Older qualems carry no underOpacity — back to the default (1).
+      try { setCamUnderOpacity(typeof q.camera.underOpacity === 'number' ? q.camera.underOpacity : 1, false); } catch {}
       if (typeof q.camera.sizeIdx === 'number') {
         camSizeIdx = q.camera.sizeIdx;
         try { setCamSize(camSizeIdx); } catch {}
@@ -10161,6 +10246,8 @@ export function initQualiaPage() {
       },
       getCamSize: getCamSizeName,
       setCamSize: setCamSizeByName,
+      getCamUnderOpacity: () => camUnderOpacity,
+      setCamUnderOpacity: (v) => setCamUnderOpacity(v),
       setCamShown,
       getCamSplit: () => SPLIT_ALIAS_OUT[splitMode] || splitMode,
       setCamSplit: setSplitByName,

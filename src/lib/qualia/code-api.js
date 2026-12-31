@@ -510,9 +510,13 @@ export function installCodeApi(deps) {
       /** Cycle to the next / previous video input (wraps). Async. */
       next: () => safe(() => page.stepCam(1)),
       prev: () => safe(() => page.stepCam(-1)),
-      /** Preview size: 'small' | 'large' | 'full' | 'hidden'. 'hidden' only
-       *  hides the preview — the camera keeps running for pose + quales. */
+      /** Preview size: 'small' | 'large' | 'full' | 'under' | 'hidden'.
+       *  'under' = full size but UNDER the quale (the quale screen-blends over
+       *  the camera). 'hidden' only hides the preview — the camera keeps
+       *  running for pose + quales. */
       size: gs(() => page.getCamSize(), (v) => page.setCamSize(v)),
+      /** Camera opacity in size 'under', 0.1..1 (default 1). */
+      underOpacity: gs(() => page.getCamUnderOpacity(), (v) => page.setCamUnderOpacity(+v)),
       /** Preview on/off without touching the camera: show(false) hides it
        *  (pose keeps tracking), show(true) restores the last visible size. */
       show: gsBool(() => page.getCamSize() !== 'hidden', (on) => page.setCamShown(on)),
@@ -590,8 +594,8 @@ export function installCodeApi(deps) {
        *  torch) and re-applied on the next camera open. Resolves to caps. */
       adjust: (patch) => safe(() => page.applyCamAdjust?.(patch)),
       /** Reset the light pipeline: low-light boost off, hardware overrides
-       *  cleared, exposure back to continuous, torch off. Zoom / facing /
-       *  rotation are untouched. */
+       *  cleared, exposure back to continuous, torch off; under-opacity 100%.
+       *  Zoom / facing / rotation / size / lens gap / dual layout are untouched. */
       reset: () => safe(() => page.resetCamDefaults?.()),
     },
 
@@ -617,6 +621,7 @@ export function installCodeApi(deps) {
       lowLight:   gsConfig(() => pose.getLowLight(), (c) => page.setLowLight?.(c)),
       /** Gain the low-light boost is applying right now (1 = passthrough). */
       lowLightGain: () => pose.getLowLightGain(),
+      lowLightRoom: () => pose.getLowLightRoom?.() ?? null,
       /** True while pose is in its rescue search: nobody believable was found,
        *  so the detector gets a strong shadow lift and re-detects every frame. */
       rescuing:   () => !!pose.isRescuing?.(),
@@ -631,7 +636,8 @@ export function installCodeApi(deps) {
       /** Per-person tracking confidence (mean landmark visibility, 0..1). */
       confidence: () => core.field.pose.people.map(p => p.confidence),
       /** Reset every pose setting to its default — smoothing, rate,
-       *  thresholds, linger, scale, model (lite), dark stage off. */
+       *  thresholds, linger, scale, shift, detect zoom, horns sliders and
+       *  needs-body, model (lite), dark stage + night boost off, 3 poses. */
       reset: () => safe(() => page.resetPoseDefaults?.()),
     },
 

@@ -432,6 +432,16 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
        order (so its tap gestures still land), under every overlay. Split
        panels keep their own stacking. */
     body.fx-null:not(.split-v):not(.split-h) #video.visible.size-full { opacity: 1; z-index: 2; }
+    /* Camera "under" (cam size 'under'): the full-size camera at the very
+       bottom (z0), at its own opacity, with Hydra (1) and the quale (2) both
+       screen-blended over it — their black leaves the camera untouched,
+       their light glows on top. Hydra normally paints an opaque frame, so it
+       gets the screen blend only in this mode. Overlays stay above. Wins
+       over the null rule above (one more class). Split panels keep theirs. */
+    body.cam-under:not(.split-v):not(.split-h) #video.visible.size-full.size-under {
+      opacity: var(--cam-under-opacity, 1); z-index: 0;
+    }
+    body.cam-under:not(.split-v):not(.split-h) #hydra-canvas { mix-blend-mode: screen; }
     /* Split-screen camera panel — fills the half opposite the fx stage.
        Higher specificity (body class + #video + .visible) than the size-*
        rules above, so it wins without needing to strip those classes; the
@@ -1042,6 +1052,9 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       padding: 0.1rem 0.55rem; cursor: pointer; transition: all 0.15s;
     }
     .qp-toggle.active { border-color: var(--pink); color: var(--pink); }
+    /* A row of mutually exclusive qp-toggles (one mode of several). */
+    .qp-seg { display: inline-flex; gap: 0.25rem; }
+    .qp-readout .qp-val { white-space: nowrap; }
     /* Anchor styled as a toggle chip (diag "source" link). */
     a.diag-source-link { text-decoration: none; display: inline-block; }
     a.diag-source-link:hover { border-color: var(--cyan); color: var(--cyan); }
@@ -4046,7 +4059,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
         <label>dark stage</label>
         <button class="qp-toggle" id="btn-dark-stage">off</button>
       </div>
-      <div class="qp-row" data-qp="pose-night" title="Night boost — tone-maps the frames the pose detector sees (the preview stays untouched): meters the room ~1×/s, neutralises coloured stage wash (purple / red light), stretches levels and lifts the shadows. Same switch as camera ▸ auto boost. The readout is the midtone gain applied.">
+      <div class="qp-row" data-qp="pose-night" title="Night boost — tone-maps the frames the pose detector sees (the preview stays untouched): meters the room ~1×/s, neutralises coloured stage wash (purple / red light), stretches levels and lifts the shadows. Same as camera ▸ low light ▸ auto. The readout says how bright the room looks to the camera and how much auto lifts a mid-grey to match.">
         <label>night boost<span class="qp-val" id="pose-night-gain"></span></label>
         <button class="qp-toggle" id="btn-pose-night">off</button>
       </div>
@@ -4194,17 +4207,33 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
         <label style="color:var(--muted); font-size:0.65rem;">zoom unavailable on this camera</label>
         <span></span>
       </div>
+      <div class="qp-row" data-qp="cam-under-opacity" style="display:none" title="Camera opacity while the camera sits under the quale (cam size: under). The quale screen-blends over it: dark parts show the camera, light parts glow on top. Double-click for 100%.">
+        <label>under opacity<span class="qp-val">100%</span></label>
+        <input type="range" min="0.1" max="1" step="0.05" value="1" data-reset="1">
+      </div>
       <div class="qp-row" data-qp="cam-lens-gap" title="Lens gap — keeps the centre of the top bar empty so a clip-on wide-angle lens over the built-in camera doesn't cover any controls. Drag until the chips clear the lens; 0 = off. Stored on this device only.">
         <label>lens gap<span class="qp-val">off</span></label>
         <input type="range" min="0" max="400" step="10" value="0">
       </div>
-      <div class="qp-row" data-qp="cam-lowlight" title="Software low-light boost for the pose detector only — brightens the frames the model sees; the preview and camera quale stay untouched. Works on any camera. Prefer the hardware exposure rows below when the camera offers them.">
-        <label>low light<span class="qp-val">off</span></label>
-        <input type="range" min="0" max="1" step="0.05" value="0">
+      <!-- Low light: ONE mode (off / manual / auto) — manual and auto are
+           alternatives, never stacked. Only the row for the chosen mode
+           shows under it. All of it touches the pose detector's copy of the
+           frame only; the preview and camera quale stay as they are. -->
+      <div class="qp-row" data-qp="cam-lowlight-mode" title="Low light: brightens the copy of the frame the pose detector sees, so it can find you in a dark room. The preview and the camera quale are not changed. off = no boost. manual = a fixed brightness boost you set. auto = meters the room about once a second and lifts only as much as the room needs (also corrects coloured stage light). Same as pose ▸ night boost. Prefer the hardware exposure rows below when your camera has them.">
+        <label>low light</label>
+        <span class="qp-seg" role="group" aria-label="low light mode">
+          <button class="qp-toggle" data-ll-mode="off">off</button>
+          <button class="qp-toggle" data-ll-mode="manual">manual</button>
+          <button class="qp-toggle" data-ll-mode="auto">auto</button>
+        </span>
       </div>
-      <div class="qp-row" data-qp="cam-lowlight-auto" title="Auto low-light (night boost): meters the room (~1×/s) and tone-maps the detector frames — neutralises coloured stage wash, stretches levels, lifts the shadows. The readout shows the midtone gain currently applied. Same switch as pose ▸ night boost.">
-        <label>auto boost<span class="qp-val" id="cam-lowlight-gain"></span></label>
-        <button class="qp-toggle" id="btn-lowlight-auto">off</button>
+      <div class="qp-row" data-qp="cam-lowlight" style="display:none" title="Manual boost: how much brighter the pose detector's frame is made (1× = unchanged, 2.5× = strongest). Double-click for 1.6×.">
+        <label>boost<span class="qp-val">1.6×</span></label>
+        <input type="range" min="0.05" max="1" step="0.05" value="0.4" data-reset="0.4">
+      </div>
+      <div class="qp-row qp-readout" data-qp="cam-lowlight-auto" style="display:none" title="What auto is doing right now. It meters how bright the room looks to the camera (very dark / dark / dim / bright) and lifts the detector's frame to match. The number is how much brighter it makes a mid-grey part of the picture, so it changes when the light, the camera exposure or what's in frame changes, and settles over a few seconds. 'rescue' means pose has lost you and is running its stronger recovery lift for a moment.">
+        <label>room</label>
+        <span class="qp-val" id="cam-lowlight-gain">metering…</span>
       </div>
       <!-- Hardware controls (exposure / shutter / iso / torch …). Rows are
            built at runtime from the active track's reported capabilities and

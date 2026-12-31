@@ -808,7 +808,11 @@ qualia.cam.next(); qualia.cam.prev()
 qualia.cam.show(false)             // hide the PREVIEW only — the camera keeps
                                    // running, so pose + camera quale carry on;
                                    // show(true) restores the last visible size
-qualia.cam.size('full')            // preview size: small | large | full | hidden
+qualia.cam.size('full')            // preview size: small | large | full | under | hidden
+                                   // full = over everything at 22% (100% in null);
+                                   // under = full size UNDER the quale + Hydra, which
+                                   // screen-blend over it (dark shows camera, light glows)
+qualia.cam.underOpacity(0.8)       // camera opacity in 'under' (0.1..1, default 1)
 qualia.cam.split('right')          // camera beside the visualizer: off | right |
                                    // left | below | above
 qualia.cam.dual(true)              // duo sets: 2nd camera in the same frame, pose on
@@ -825,6 +829,9 @@ qualia.cam.dualFrame(2, { x: 0.4, zoom: 1.5 })
                                    // frame a camera inside its panel (performer not in
                                    // the middle of their camera): x / y in [-1, 1] slide
                                    // the picture right / down, zoom 1–4. Skeletons follow.
+                                   // Below 1 (side/stack/pip: down to where the feed
+                                   // fits whole, e.g. ~0.32 for a camera turned 90°):
+                                   // the whole picture with black bars, no crop
 qualia.cam.dualFrame(1, 'x', sine.range(-1, 1).slow(8).segment(16))
                                    // one value — or a pattern, as a lane
 qualia.cam.dualFrame(2, null)      // re-centre;  dualFrame(2) reads { x, y, zoom }
@@ -861,6 +868,7 @@ qualia.pose.lowLight({ auto: true })
                                    // meters the room ~1×/s and tone-maps (white
                                    // balance + levels + shadow lift) = "night boost"
 qualia.pose.lowLightGain()         // midtone gain the boost is applying now (1 = off)
+qualia.pose.lowLightRoom()         // auto only: metered room brightness, median luma 0..1 (null = off / not yet)
 qualia.pose.rescuing()             // true while pose searches for a lost performer (strong lift, re-detect each frame)
 qualia.pose.detectZoom(2)          // detector-only centre crop for a far stage (1..3,
                                    // 1 = off); preview stays wide

@@ -134,6 +134,7 @@ export function createPose() {
   let lowLightAmount = 0;
   let lowLightAuto   = false;
   let lowLightGain   = 1;   // last gain actually applied (worker-reported)
+  let lowLightRoom   = null; // auto only: metered room brightness, median luma 0..1
   // Selfie letterbox — fraction of the frame added as a black border on EACH
   // side before inference, so a close-up face leaves the model room to place
   // shoulders/elbows (see pose-worker.js prepFrame). Landmarks come back in
@@ -526,6 +527,7 @@ export function createPose() {
       const rt = performance.now() - msg.t;
       if (rt > 0 && rt < 5000) inferMs = inferMs ? inferMs + (rt - inferMs) * 0.2 : rt;
       if (typeof msg.gain === 'number') lowLightGain = msg.gain;
+      lowLightRoom = typeof msg.room === 'number' ? msg.room : (lowLightAuto ? lowLightRoom : null);
       // Drop stale results whose source no longer matches (camera stopped or
       // switched to canvas mid-flight) so a ghost pose can't reappear.
       if (!detectSource || detectSource !== msg.source) return;
@@ -1272,6 +1274,7 @@ export function createPose() {
       gain = 1 + lowLightAmount * 1.5;
     }
     lowLightGain = Math.round(gain * 100) / 100;
+    lowLightRoom = (toneMap && toneLut) ? Math.round(tone.mid) / 255 : null;
     const lift = toneMap ? !!toneLut : gain >= 1.05;
     if (!lift && inputPad <= 0 && z <= 1) return { src: source, map: null };
     try {
@@ -1417,16 +1420,21 @@ export function createPose() {
     if (cfg.auto != null) {
       const on = !!cfg.auto;
       if (!on && lowLightAuto) { tone.fresh = true; toneLut = null; }   // fresh meter next time
+      if (on && !lowLightAuto) { lowLightGain = 1; lowLightRoom = null; }  // readout waits for the first meter
       lowLightAuto = on;
       lumaTick = 0;
     }
     if (!lowLightAuto && lowLightAmount === 0) lowLightGain = 1;
+    if (!lowLightAuto) lowLightRoom = null;
     pushLowLight();
     return getLowLight();
   }
   function getLowLight() { return { amount: lowLightAmount, auto: lowLightAuto }; }
   /** Gain the boost is actually applying right now (1 = passthrough). */
   function getLowLightGain() { return lowLightGain; }
+  /** Auto boost only: the room brightness it metered (median luma of the raw
+   *  frame, 0..1), or null when auto is off / hasn't metered yet. */
+  function getLowLightRoom() { return lowLightRoom; }
 
   /** Selfie letterbox pad, fraction of the frame per side (0..0.5). */
   function setInputPad(v) {
@@ -1569,6 +1577,7 @@ export function createPose() {
     getDetectFps,
     getLowLight,
     getLowLightGain,
+    getLowLightRoom,
     isRescuing,
     onPeople,
     setCamTag,

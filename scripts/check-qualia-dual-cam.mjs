@@ -9,7 +9,7 @@
 
 import {
   OUT_W, OUT_H, BLEND_MODES, BLEND_OPS, PIP_MARGIN,
-  SPLIT_MIN, SPLIT_MAX, PIP_SIZE_MIN, PIP_SIZE_MAX, ZOOM_MAX, ZOOM_MIN_BLEND,
+  SPLIT_MIN, SPLIT_MAX, PIP_SIZE_MIN, PIP_SIZE_MAX, ZOOM_MAX, ZOOM_MIN_BLEND, ZOOM_MIN_FIT, fitZoom,
   cleanSplit, cleanPipSize, cleanMix, cleanBlendMode, cleanFrame,
   layoutRects, makeFit, fitFeed, mapPoint,
 } from '../src/lib/qualia/dual-cam-layout.js';
@@ -48,6 +48,16 @@ section('untouched settings are the layout it always was');
   check('pip: camera 2 is a 32 % inset, bottom right', rectEq(a, 0, 0, 1, 1) && rectEq(b, 1 - 0.32 - PIP_MARGIN, 1 - 0.32 - my, 0.32, 0.32));
   [a, b] = layoutRects('pip', true, 'br');
   check('pip, swapped: camera 1 is the inset', rectEq(b, 0, 0, 1, 1) && near(a.w, 0.32));
+  {
+    // Preview rotated a quarter turn clockwise: the composite's top-right
+    // corner shows at the bottom right, so "top right" must use top-left.
+    const tr90 = layoutRects('pip', false, 'tr', { rotation: 90 })[1];
+    check('pip: a rotated preview keeps the inset in the corner asked for (90°)', tr90.x === PIP_MARGIN && tr90.y === my, JSON.stringify(tr90));
+    const tr270 = layoutRects('pip', false, 'tr', { rotation: 270 })[1];
+    check('pip: … and at 270°', tr270.x > 0.5 && tr270.y > 0.5, JSON.stringify(tr270));
+    const tr180 = layoutRects('pip', false, 'tr', { rotation: 180 })[1];
+    check('pip: … and at 180°', tr180.x === PIP_MARGIN && tr180.y > 0.5, JSON.stringify(tr180));
+  }
   check('pip: the corner is as seen on screen (mirror flips the side)',
     layoutRects('pip', false, 'br', { mirror: true })[1].x === PIP_MARGIN && layoutRects('pip', false, 'tl', { mirror: true })[1].y === my);
 
@@ -128,16 +138,41 @@ section('framing — slide and zoom a camera inside its panel');
   const down = fit({ x: 0, y: 1, zoom: 1 }, 0, strip, 'stack');
   check('stacked: y = +1 slides down: the camera\'s top edge meets the strip\'s top edge', near(mapPoint(down, 0.5, 0)[1], 0.5));
 
-  // However it is framed, a split / pip panel is always filled — never a black bar.
+  // At zoom ≥ 1, however it is framed, a split / pip panel is always filled — never a black bar.
   let filled = true, worst = '';
   const rectsToTry = [r, strip, { x: 0.7, y: 0, w: 0.3, h: 1 }, { x: 0.65, y: 0.63, w: 0.32, h: 0.32 }, { x: 0, y: 0, w: 1, h: 0.2 }];
   for (const rect of rectsToTry) for (const rot of [0, 90, 180, 270]) for (const [vw, vh] of [[1280, 720], [640, 480], [720, 1280]])
-    for (const zoom of [0.5, 1, 1.7, ZOOM_MAX]) for (const x of [-1, -0.3, 0, 1]) for (const y of [-1, 0, 0.6, 1]) {
+    for (const zoom of [1, 1.7, ZOOM_MAX]) for (const x of [-1, -0.3, 0, 1]) for (const y of [-1, 0, 0.6, 1]) {
       const f = fit({ x, y, zoom }, rot, rect, 'side', vw, vh);
       if (!covers(drawnBox(f), panelBox(rect))) { filled = false; worst = JSON.stringify({ rect, rot, vw, vh, zoom, x, y }); }
     }
-  check('split / pip: every framing, rotation and camera shape still fills its panel', filled, worst);
-  check('split / pip: a zoom below 1 is held at 1 (it would leave bars)', near(fit({ x: 0, y: 0, zoom: 0.5 }).s, c.s));
+  check('split / pip: at zoom ≥ 1 every framing, rotation and camera shape still fills its panel', filled, worst);
+
+  // Zoomed out: a feed may shrink only until it fits whole, and never leaves its panel.
+  let inside = true, worstIn = '';
+  for (const rect of rectsToTry) for (const rot of [0, 90, 180, 270]) for (const [vw, vh] of [[1280, 720], [640, 480], [720, 1280]])
+    for (const zoom of [ZOOM_MIN_FIT, 0.5, 0.8]) for (const x of [-1, -0.3, 0, 1]) for (const y of [-1, 0, 0.6, 1]) {
+      const f = fit({ x, y, zoom }, rot, rect, 'side', vw, vh);
+      const d = drawnBox(f), p = panelBox(rect), e = 1e-6;
+      // Either it still overhangs on an axis (then it covers that axis) or it sits within it.
+      const okX = (d.l <= p.l + e && d.r >= p.r - e) || (d.l >= p.l - e && d.r <= p.r + e);
+      const okY = (d.t <= p.t + e && d.b >= p.b - e) || (d.t >= p.t - e && d.b <= p.b + e);
+      if (!okX || !okY) { inside = false; worstIn = JSON.stringify({ rect, rot, vw, vh, zoom, x, y }); }
+    }
+  check('split / pip: zoomed out, a feed never pokes out of its panel on an axis it doesn\'t cover', inside, worstIn);
+  check('split / pip: a matching shape can\'t zoom below 1 (only bars to gain)',
+    near(fit({ x: 0, y: 0, zoom: 0.5 }, 0, { x: 0, y: 0, w: 1, h: 1 }, 'pip').s, fit(CENTRED, 0, { x: 0, y: 0, w: 1, h: 1 }, 'pip').s));
+  {
+    // The case from the rig: a camera turned 90° filling a landscape pip frame.
+    const full = { x: 0, y: 0, w: 1, h: 1 };
+    const zf = fitZoom(1280, 720, full, 90);
+    check('a 90° camera in a landscape frame can zoom out to ~0.32 (9:16 inside 16:9)', near(zf, (9 / 16) / (16 / 9), 1e-6), String(zf));
+    const f = fit({ x: 0, y: 0, zoom: 0.1 }, 90, full, 'pip');
+    const d = drawnBox(f);
+    check('…and there the whole picture fits, top to bottom', near(d.t, 0, 1e-6) && near(d.b, OUT_H, 1e-6) && d.l > 0 && d.r < OUT_W, JSON.stringify(d));
+    const slid = drawnBox(fit({ x: -1, y: 0, zoom: zf }, 90, full, 'pip'));
+    check('…and slides within its bars: x = −1 puts it against the left edge', near(slid.l, 0, 1e-6), JSON.stringify(slid));
+  }
 
   // Rotated camera: the framing slides the picture as drawn, landmarks follow.
   const rot90 = fit({ x: 1, y: 1, zoom: 1.5 }, 90);
@@ -175,7 +210,7 @@ section('junk never reaches the compositor');
   const f0 = cleanFrame();
   check('no frame = centred, zoom 1', f0.x === 0 && f0.y === 0 && f0.zoom === 1);
   const j = cleanFrame({ x: 9, y: 'abc', zoom: -3 }, { x: 0.1, y: 0.2, zoom: 2 });
-  check('out-of-range clamps, non-numbers keep the old value', j.x === 1 && j.y === 0.2 && j.zoom === ZOOM_MIN_BLEND);
+  check('out-of-range clamps, non-numbers keep the old value', j.x === 1 && j.y === 0.2 && j.zoom === ZOOM_MIN_FIT);
   const p = cleanFrame({ zoom: 3 }, { x: -0.5, y: 0.25, zoom: 1 });
   check('a partial change keeps the rest', p.x === -0.5 && p.y === 0.25 && p.zoom === 3);
   check('zoom tops out', cleanFrame({ zoom: 99 }).zoom === ZOOM_MAX);

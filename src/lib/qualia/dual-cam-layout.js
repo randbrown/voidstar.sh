@@ -30,7 +30,11 @@ export const PIP_MARGIN = 0.03;
 export const SPLIT_DEFAULT = 0.5, SPLIT_MIN = 0.2, SPLIT_MAX = 0.8;
 export const PIP_SIZE_DEFAULT = 0.32, PIP_SIZE_MIN = 0.15, PIP_SIZE_MAX = 0.6;
 export const ZOOM_MAX = 4;
-export const ZOOM_MIN_BLEND = 0.5;        // blend may shrink a feed; the others must fill their panel
+export const ZOOM_MIN_BLEND = 0.5;        // blend may shrink a feed this far
+// Side / stack / pip may shrink a feed only as far as it takes to fit it whole
+// in its panel (black bars, nothing cut off) — e.g. a camera turned 90° in a
+// landscape panel. Never below this, whatever the shapes.
+export const ZOOM_MIN_FIT = 0.25;
 
 const num = (v, d) => { const n = typeof v === 'string' && v.trim() === '' ? NaN : +v; return Number.isFinite(n) ? n : d; };
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -48,8 +52,10 @@ export function cleanBlendMode(v) { return BLEND_MODES.includes(v) ? v : 'screen
  *   x, y  [-1, +1] slide the picture right / down, as a fraction of the travel
  *         available (see fitFeed) — 0 is centred, ±1 is an edge of the feed
  *         against the edge of the panel.
- *   zoom  1 = just fills the panel; up to ZOOM_MAX. Blend accepts down to
- *         ZOOM_MIN_BLEND (the stored value is kept, each layout clamps it).
+ *   zoom  1 = just fills the panel; up to ZOOM_MAX. Below 1 the feed shrinks:
+ *         side / stack / pip down to where it just fits whole (fitZoom),
+ *         blend down to ZOOM_MIN_BLEND. The stored value is kept as given
+ *         (down to ZOOM_MIN_FIT); each layout clamps it.
  * Merges `patch` over `base`; junk falls back to the base value.
  */
 export function cleanFrame(patch, base) {
@@ -58,8 +64,24 @@ export function cleanFrame(patch, base) {
   return {
     x: clamp(num(p.x, b.x), -1, 1),
     y: clamp(num(p.y, b.y), -1, 1),
-    zoom: clamp(num(p.zoom, b.zoom), ZOOM_MIN_BLEND, ZOOM_MAX),
+    zoom: clamp(num(p.zoom, b.zoom), ZOOM_MIN_FIT, ZOOM_MAX),
   };
+}
+
+/**
+ * The composite corner that the preview shows at screen corner `corner`
+ * ('tl' | 'tr' | 'bl' | 'br'). The preview applies rotate(rot) clockwise and
+ * then the mirror, so undo them in reverse: mirror first, then rotate back.
+ */
+export function compositeCorner(corner, mirror, rot) {
+  let x = corner[1] === 'l' ? -1 : 1, y = corner[0] === 't' ? -1 : 1;
+  if (mirror) x = -x;
+  switch (((Math.round(rot / 90) * 90) % 360 + 360) % 360) {
+    case  90: [x, y] = [y, -x]; break;   // undo a quarter turn clockwise
+    case 180: [x, y] = [-x, -y]; break;
+    case 270: [x, y] = [-y, x]; break;
+  }
+  return { right: x > 0, bottom: y > 0 };
 }
 
 /**
@@ -67,10 +89,11 @@ export function cleanFrame(patch, base) {
  * @param {string} layout
  * @param {boolean} swap      side/stack: the cameras trade places (each keeps
  *                            its share); pip: camera 1 becomes the inset.
- * @param {string} pipCorner  the corner AS SEEN ON SCREEN — with the (global)
- *                            mirror on, the composite is flipped, so the inset
- *                            goes to the opposite x side.
- * @param {{ split?: number, pipSize?: number, mirror?: boolean }} [o]
+ * @param {string} pipCorner  the corner AS SEEN ON SCREEN. The preview shows
+ *                            the composite through the global rotate + mirror
+ *                            (CSS `scaleX(-1) rotate(N)`), so the inset goes
+ *                            to whichever composite corner lands there.
+ * @param {{ split?: number, pipSize?: number, mirror?: boolean, rotation?: number }} [o]
  */
 export function layoutRects(layout, swap, pipCorner = 'br', o) {
   const split = cleanSplit(o?.split);
@@ -83,9 +106,7 @@ export function layoutRects(layout, swap, pipCorner = 'br', o) {
     case 'pip': {
       const w = cleanPipSize(o?.pipSize), h = w;   // same aspect as the frame (16:9 inset)
       const my = PIP_MARGIN * (OUT_W / OUT_H);     // same margin in px on both axes
-      let right = pipCorner[1] !== 'l';
-      if (o?.mirror) right = !right;
-      const bottom = pipCorner[0] !== 't';
+      const { right, bottom } = compositeCorner(pipCorner, !!o?.mirror, o?.rotation || 0);
       a = { x: 0, y: 0, w: 1, h: 1 };
       b = { x: right ? 1 - w - PIP_MARGIN : PIP_MARGIN, y: bottom ? 1 - h - my : my, w, h };
       if (swap) { const t = a; a = b; b = t; }
@@ -113,7 +134,9 @@ export function makeFit() {
  * Unframed it is a centred cover-fit. `zoom` scales that up; x / y then slide
  * the picture by a fraction of the travel:
  *   · side / stack / pip — the travel is exactly how far the feed overhangs
- *     the panel, so the panel is always filled (no black bars);
+ *     the panel, so at zoom ≥ 1 the panel is always filled (no black bars).
+ *     Zoomed out (down to fitZoom) the feed sits inside its panel with bars
+ *     and slides within them;
  *   · blend — half the frame more, so two performers can be set side by side
  *     or overlapped; whatever a feed doesn't cover stays black, which adds
  *     nothing under the light blend modes.
@@ -121,16 +144,33 @@ export function makeFit() {
  * so a framing keeps showing the same part of the camera when the mirror is
  * toggled. Writes into `out` (see makeFit) and returns it.
  */
+/**
+ * The zoom at which a vw×vh feed (rotated by `rot`) just fits whole inside
+ * rect `r` — the contain-fit as a fraction of the cover-fit (1 when the
+ * shapes match). Side / stack / pip can zoom out this far, never further.
+ */
+export function fitZoom(vw, vh, r, rot) {
+  vw = vw || 16; vh = vh || 9;
+  const side = rot === 90 || rot === 270;
+  const ew = side ? vh : vw, eh = side ? vw : vh;
+  const dw = r.w * OUT_W, dh = r.h * OUT_H;
+  const cover = Math.max(dw / ew, dh / eh), contain = Math.min(dw / ew, dh / eh);
+  return Math.max(ZOOM_MIN_FIT, contain / cover);
+}
+
 export function fitFeed(out, vw, vh, r, rot, frame, layout) {
   vw = vw || 16; vh = vh || 9;
   const side = rot === 90 || rot === 270;
   const ew = side ? vh : vw, eh = side ? vw : vh;
   const dw = r.w * OUT_W, dh = r.h * OUT_H;
   const blend = layout === 'blend';
-  const z = clamp(frame ? frame.zoom : 1, blend ? ZOOM_MIN_BLEND : 1, ZOOM_MAX);
+  const z = clamp(frame ? frame.zoom : 1, blend ? ZOOM_MIN_BLEND : fitZoom(vw, vh, r, rot), ZOOM_MAX);
   const s = Math.max(dw / ew, dh / eh) * z;
-  const tx = Math.max(0, (ew * s - dw) / 2) + (blend ? dw / 2 : 0);
-  const ty = Math.max(0, (eh * s - dh) / 2) + (blend ? dh / 2 : 0);
+  // Travel: how far the feed overhangs the panel — or, zoomed out to fit,
+  // how much room it has inside it (so a fitted feed can still be slid
+  // within its black bars).
+  const tx = blend ? Math.max(0, (ew * s - dw) / 2) + dw / 2 : Math.abs(ew * s - dw) / 2;
+  const ty = blend ? Math.max(0, (eh * s - dh) / 2) + dh / 2 : Math.abs(eh * s - dh) / 2;
   out.s = s;
   out.dw = dw; out.dh = dh;
   out.vw = vw; out.vh = vh;
