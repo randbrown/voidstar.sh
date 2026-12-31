@@ -431,6 +431,9 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
        over Hydra (1), level with the empty fx canvas and after it in DOM
        order (so its tap gestures still land), under every overlay. Split
        panels keep their own stacking. */
+    /* A card row whose control is overridden by another (low light while
+       auto boost is on): greyed, not clickable, label still readable. */
+    .qp-row.qp-overridden input[type=range] { opacity: 0.35; pointer-events: none; }
     body.fx-null:not(.split-v):not(.split-h) #video.visible.size-full { opacity: 1; z-index: 2; }
     /* Camera "under" (cam size 'under'): the full-size camera at the very
        bottom (z0), at its own opacity, with Hydra (1) and the quale (2) both

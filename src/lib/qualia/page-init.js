@@ -1905,16 +1905,19 @@ export function initQualiaPage() {
         ? people.map(p => `${Math.round((p.confidence || 0) * 100)}%`).join(' · ')
         : '—';
     }
+    // Auto / night boost readout: the midtone gain auto is applying — only
+    // while auto is on (the manual gain reads on the low light row itself).
+    // "rescue" whenever pose's rescue search is lifting the frames instead
+    // (it overrides both boosts while it runs; see pose.js steerRescue).
+    const boostText = () => pose.isRescuing?.() ? 'rescue'
+      : pose.getLowLight().auto ? `${pose.getLowLightGain().toFixed(1)}×` : '';
     if (poseNightGain && poseCard && poseCard.style.display !== 'none'
         && !poseCard.classList.contains('collapsed')) {
-      poseNightGain.textContent = pose.getLowLight().auto
-        ? `${pose.getLowLightGain().toFixed(1)}×` : '';
+      poseNightGain.textContent = boostText();
     }
     if (camLLGainVal && cameraCard && cameraCard.style.display !== 'none'
         && !cameraCard.classList.contains('collapsed')) {
-      const ll = pose.getLowLight();
-      camLLGainVal.textContent = (ll.auto || ll.amount > 0)
-        ? `${pose.getLowLightGain().toFixed(2)}×` : '';
+      camLLGainVal.textContent = boostText();
     }
   }, 300);
 
@@ -2601,9 +2604,16 @@ export function initQualiaPage() {
   function paintLowLight() {
     const ll = pose.getLowLight();
     if (camLLInput) camLLInput.value = String(ll.amount);
+    // Auto overrides the manual amount, so while it's on the slider is
+    // greyed out and reads "auto"; otherwise it reads the gain it applies
+    // (amount 0..1 → 1×..2.5×, the worker's mapping).
     if (camLLVal) {
       camLLVal.textContent = ll.auto ? 'auto'
-        : (ll.amount > 0 ? `${Math.round(ll.amount * 100)}%` : 'off');
+        : (ll.amount > 0 ? `${(1 + ll.amount * 1.5).toFixed(1)}×` : 'off');
+    }
+    if (camLLInput) {
+      camLLInput.disabled = ll.auto;
+      camLLInput.closest('.qp-row')?.classList.toggle('qp-overridden', ll.auto);
     }
     for (const btn of [camLLAutoBtn, poseNightBtn]) {
       btn?.classList.toggle('active', ll.auto);
