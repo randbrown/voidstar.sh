@@ -256,10 +256,21 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   // same fit the compositor draws with, so skeletons sit on the bodies however
   // a panel is framed. Fits are refreshed once per composited frame, so the
   // per-landmark map is just arithmetic.
+  // Raw-feed landmark → composite coords, plus whether that point is actually
+  // on screen in this camera's panel. The model guesses joints it can't see
+  // (a head-and-shoulders cam still returns hips and wrists, well below the
+  // frame); single-cam those land off screen, but in a picture-in-picture
+  // they'd spill over the other camera. Off-panel joints come back with
+  // inside=false and pose.js zeroes their visibility.
   function mapperFor(idx) {
     return (x, y) => {
       if (!fitsReady) refreshFits();
-      return mapPoint(fits[idx], x, y);
+      const [mx, my] = mapPoint(fits[idx], x, y);
+      const r = rects()[idx];
+      const e = 0.005;
+      const inside = x >= -e && x <= 1 + e && y >= -e && y <= 1 + e
+        && mx >= r.x - e && mx <= r.x + r.w + e && my >= r.y - e && my <= r.y + r.h + e;
+      return [mx, my, inside];
     };
   }
 
@@ -304,6 +315,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
       pose.setCompanion(null);
       poseB.stopCanvasDetection();
       poseB.setLandmarkMap(null);
+      poseB.setDetectRotation(null);
     }
     stopStream(streamA); stopStream(streamB); stopStream(outStream);
     streamA = streamB = outStream = null;
@@ -399,6 +411,8 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
         controlTrack: trackA,          // zoom / exposure / keep-alive follow camera 1
         detectOn: vA,
         mapLandmarks: mapperFor(0),
+        // The detector gets camera 1's frame turned upright (its panel rotation).
+        detectRotation: () => rotOf(0),
         // Any other camera path (source off, flip, picker, recovery) stops the
         // composite through pose.stopCamera() — release both lenses with it.
         onStop: () => {
@@ -458,6 +472,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
         poseB.setCamTag(1);
       }
       poseB.setLandmarkMap(mapperFor(1));
+      poseB.setDetectRotation(() => rotOf(1));
       pose.setCompanion(poseB);   // syncs every pose setting from camera 1
       poseB.startCanvasDetection(vB).catch((err) => {
         console.warn('[qualia] dual cam: camera 2 pose unavailable:', err);

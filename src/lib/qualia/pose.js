@@ -180,6 +180,11 @@ export function createPose() {
   let detectVideo = null;      // raw feed to detect on (null = videoEl)
   let landmarkMap = null;      // (x, y) => [x, y] into composite coords
   let camTag = 0;              // stamped on every person as person.cam
+  // Dual camera: () => this feed's rotation inside the composite (0/90/180/
+  // 270). Added to the preview rotation to get how far the RAW frame must
+  // turn to stand the performer upright for the detector (BlazePose finds a
+  // sideways body far less reliably). null = single camera (preview only).
+  let detectRotationFn = null;
   let ownPeople = [];          // this instance's people (pre-companion merge)
   let companion = null;        // another createPose() whose people we append
   const peopleCbs = [];        // fired whenever frame.people is republished
@@ -719,12 +724,24 @@ export function createPose() {
 
   // Raw-feed landmarks → composite-frame coords (dual camera). Identity when
   // no map is installed, so the single-camera path allocates nothing extra.
+  // A map may return a third element, false when the point falls outside
+  // this camera's panel (a joint the model guessed past the frame edge): its
+  // visibility drops to 0 so nothing draws it over the other camera.
   function mapLandmarks(list) {
     if (!landmarkMap || !list.length) return list;
     return list.map(lms => lms.map(lm => {
-      const [x, y] = landmarkMap(lm.x, lm.y);
-      return { ...lm, x, y };
+      const [x, y, inside] = landmarkMap(lm.x, lm.y);
+      return inside === false ? { ...lm, x, y, visibility: 0 } : { ...lm, x, y };
     }));
+  }
+
+  /** Degrees the raw detect frame is turned before inference (worker path). */
+  function detectRotationNow() {
+    // The preview rotation only turns camera feeds (and dual cam's composite,
+    // which camera 2's canvas detection feeds from) — not other canvases.
+    if (!detectRotationFn && detectSource !== 'camera') return 0;
+    const own = detectRotationFn ? (+detectRotationFn() || 0) : 0;
+    return (((own + getRotation()) % 360) + 360) % 360;
   }
 
   // Fold a detection result (from the worker or the main-thread landmarker)
@@ -747,7 +764,8 @@ export function createPose() {
 
   async function startCamera({ deviceId, video, facing, width = 1920, frameRate, zoomOut = false,
                                stream: givenStream = null, controlTrack = null, detectOn = null,
-                               mapLandmarks: givenMap = null, onStop = null } = {}) {
+                               mapLandmarks: givenMap = null, detectRotation: givenRot = null,
+                               onStop = null } = {}) {
     // Pose inference is best-effort: if the landmarker can't build (e.g. the
     // MediaPipe CDN is unreachable at an offline gig), the camera preview
     // must still open — the detect loop just idles until a landmarker
@@ -811,6 +829,7 @@ export function createPose() {
       onExternalStop = onStop;
       detectVideo = detectOn;
       landmarkMap = givenMap;
+      detectRotationFn = typeof givenRot === 'function' ? givenRot : null;
     }
     if (!stream) {
       console.error('[qualia] getUserMedia failed for all attempts:', lastErr);
@@ -1036,6 +1055,7 @@ export function createPose() {
       externalStream = false;
       detectVideo = null;
       landmarkMap = null;
+      detectRotationFn = null;
       const cb = onExternalStop;
       onExternalStop = null;
       try { cb?.(); } catch (err) { console.warn('[qualia] external camera teardown:', err); }
@@ -1173,7 +1193,7 @@ export function createPose() {
     workerSentAt = t;
     createImageBitmap(source).then((bitmap) => {
       if (!worker || !useWorker) { try { bitmap.close?.(); } catch {} workerBusy = false; return; }
-      worker.postMessage({ type: 'detect', bitmap, t, source: src }, [bitmap]);
+      worker.postMessage({ type: 'detect', bitmap, t, source: src, rot: detectRotationNow() }, [bitmap]);
     }).catch(() => { workerBusy = false; });
   }
 
@@ -1585,6 +1605,7 @@ export function createPose() {
     isExternalStream: () => externalStream,
     /** Landmark map for the canvas-detection path (dual camera's 2nd feed). */
     setLandmarkMap: (fn) => { landmarkMap = typeof fn === 'function' ? fn : null; },
+    setDetectRotation: (fn) => { detectRotationFn = typeof fn === 'function' ? fn : null; },
     setCompanion,
     getCompanion: () => companion,
   };

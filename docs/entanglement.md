@@ -313,6 +313,13 @@ Two cameras on one qualia screen, pose tracked on each:
   compositor draws (`mapLandmarks`). Camera 2 is a *companion*: its people are appended after
   camera 1's, and every pose setter (model, thresholds, smoothing, scale, low light, …) is
   forwarded to it, so the one pose card drives both. *pose on cam 2* off halves the cost.
+- **Upright detect + panel clip.** Each feed's detector gets its raw frame turned upright first
+  (its panel rotation plus the preview rotation; the worker's `rot`, mapped back after) — a camera
+  mounted sideways handed BlazePose a sideways performer, which it found far less reliably. And a
+  joint that maps outside its own camera's panel (the model guesses hips/wrists a head-and-shoulders
+  camera can't see) gets visibility 0, so a picture-in-picture skeleton no longer spills over the
+  other camera. Single camera: the preview rotation turns the detect frame the same way. The
+  main-thread fallback (no worker) doesn't turn frames.
 - **Channels.** `pose.*`, `pose.rel.*` and `pose.motion` follow camera 1's first person; camera 2's
   people carry `person.cam = 1` and its first one drives **`pose.b.*`** (same eight features; 0
   when dual is off). Both are picked **by camera, not by index** (`primaryPerson` / `secondPerson`
