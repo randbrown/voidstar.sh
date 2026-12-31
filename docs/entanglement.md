@@ -122,10 +122,13 @@ of eyeballed.
 **Resets.** Sliders reset individually on double-click (the app-wide idiom — back to the markup
 default; exposure compensation resets to 0 EV via `data-reset`). Each card also has a *defaults*
 button: the pose card's (`qualia.pose.reset()`) returns every pose setting to factory — smoothing,
-rate, thresholds, linger, scale, detect zoom, model lite, dark stage off; the camera card's
-(`qualia.cam.reset()`) resets the light pipeline only — boost off, hardware overrides cleared,
-exposure handed back to `continuous`, torch off — leaving zoom/facing/rotation (framing choices
-with their own reset paths) alone.
+rate, thresholds, linger, scale, shift, detect zoom, horns sensitivity / hold / needs-body, model
+lite, dark stage off, night boost off, max poses 3; the camera card's (`qualia.cam.reset()`)
+resets the light pipeline only — boost off (manual and auto), hardware overrides cleared, exposure
+handed back to `continuous`, torch off — plus the under-opacity (100 %). Left alone on purpose:
+zoom, facing, rotation, mirror and camera size (framing choices with their own controls), the lens
+gap (it matches a physical clip-on lens on this device), and the dual-camera layout (its framing
+has its own *reset* button).
 
 **Metal horns 🤘 (pose menu → *horns*, `qualia.horns`).** Opt-in hand-gesture detection: while on,
 `hand-worker.js` runs MediaPipe's `HandLandmarker` (pinned model, CPU-first like pose) on its own

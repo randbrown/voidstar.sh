@@ -1873,6 +1873,15 @@ export function initQualiaPage() {
     });
     pose.setModelQuality('lite');
     if (poseModelSelect) poseModelSelect.value = 'lite';
+    // The card's toggles and the max-poses picker, which the slider sweep
+    // above doesn't reach: night boost off (the camera card's manual boost
+    // amount is the camera reset's), max poses 3, horns "needs body" on.
+    pose.setLowLight({ auto: false });
+    paintLowLight();
+    pose.setNumPoses(3)?.catch?.(() => {});
+    if (posesSelect) posesSelect.value = '3';
+    patchHornsConfig({ needsBody: HORNS_DEFAULTS.needsBody });
+    syncHornsCard();
     settings.save();
   }
   document.getElementById('btn-pose-defaults')?.addEventListener('click', () => {
@@ -2775,7 +2784,7 @@ export function initQualiaPage() {
   }
 
   // ── Camera light defaults reset — software boost off, hardware back to
-  // the camera's own automatics. Deliberately narrow: zoom, facing, rotation
+  // the camera's own automatics, under-opacity 100%. Deliberately narrow: zoom, facing, rotation
   // and mirror are framing choices with their own reset paths (double-click
   // / per-device restore), not part of the light pipeline.
   async function resetCamDefaults() {
@@ -2788,6 +2797,9 @@ export function initQualiaPage() {
     }
     if (caps?.torch) await pose.setCamConstraint('torch', false);
     buildCamHwRows();
+    // How the camera is laid over the quale in size 'under' — a look, not
+    // framing, so it goes back to 100% with the rest.
+    setCamUnderOpacity(1, false);
     settings.save();
   }
   document.getElementById('btn-cam-defaults')?.addEventListener('click', () => {
