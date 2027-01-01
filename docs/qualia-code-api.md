@@ -1130,8 +1130,10 @@ toggles, `mixer.*`) all still exist unchanged.
   chrome repaints and the change persists to localStorage exactly as if
   clicked.
 - **Trusted-performer surface.** Like `setParam` before it, values are clamped
-  by the receiving engines but not validated here; nothing is reachable
-  remotely.
+  by the receiving engines but not range-checked here (a pattern may drive a knob
+  past its slider); nothing is reachable remotely. `setParam` does refuse what no
+  quale can draw — a non-finite number for a range param, or an option a select
+  doesn't have — and returns `false`.
 - **Run-once calls are top-level statements, not stack entries.** The buffer
   is JavaScript: statements before the final pattern expression run once per
   eval, so the canonical "run once" is simply

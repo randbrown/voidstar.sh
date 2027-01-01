@@ -539,10 +539,24 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
   /** Programmatic param set — used by Strudel live-coding hook. */
   function setParam(fxId, paramId, value) {
     if (!activeMod || activeMod.id !== fxId || !activePanel) return false;
+    const spec = activeMod.params?.find((p) => p.id === paramId);
     // A pattern (or a live coder) writes the option "6" as the number 6.
     if (typeof value === 'number') {
-      const opts = activeMod.params?.find((p) => p.id === paramId)?.options;
+      const opts = spec?.options;
       if (opts && !opts.includes(value) && opts.includes(String(value))) value = String(value);
+    }
+    // Refuse what no quale can draw. A pattern that divides by zero hands us
+    // NaN/Infinity, which goes straight into a shader uniform (a black or
+    // white stage) and into the saved params. An unknown select option used to
+    // leave the panel on the default while the fx got the bad value.
+    // Deliberately NOT a range clamp: driving a knob past its slider is a
+    // live-coding move, and the engines bound what they must.
+    if (spec?.type === 'range') {
+      const n = typeof value === 'number' ? value : Number(value);
+      if (!Number.isFinite(n)) return false;
+      value = n;
+    } else if (spec?.type === 'select' && Array.isArray(spec.options) && spec.options.length && !spec.options.includes(value)) {
+      return false;
     }
     activePanel.setValue(paramId, value);
     baseParams[paramId] = value;
