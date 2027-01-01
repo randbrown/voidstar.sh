@@ -395,6 +395,9 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
       const gl = c.getContext('webgl2', {
         alpha: true, premultipliedAlpha: false, antialias: false,
         preserveDrawingBuffer: true,
+        // On a two-GPU laptop the browser may otherwise put the stage on the
+        // integrated chip. A hint, not a demand: single-GPU machines ignore it.
+        powerPreference: 'high-performance',
       });
       if (!gl) throw new Error('webgl2 not available');
       opts = { ...fxOptsBase, gl };
@@ -416,6 +419,7 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
           // Match the existing webgl2 quales so mix-blend-mode: screen behaves
           // consistently across all WebGL backends.
           premultipliedAlpha: false,
+          powerPreference: 'high-performance',   // see the webgl2 branch above
         });
         // Core has already DPR-scaled canvas.width/height; tell Three to leave
         // pixel ratio at 1 so it doesn't multiply on top of that.

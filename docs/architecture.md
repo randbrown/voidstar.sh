@@ -49,6 +49,12 @@ CDN ESM at runtime**, never bundled — this keeps the static build tiny and let
 a CDN is unavailable. Bundled npm deps are deliberately few: `astro`, `three`, `tone`,
 `signalsmith-stretch`, `fix-webm-duration` (+ astro integrations).
 
+One first-party module is split out the same way: the **Code** quale scrolls the project's own
+source, a ~5 MB `?raw` glob that lives in its own chunk (`fx/code-source.js`) and is imported on
+the quale's first activation, so `/qualia` doesn't parse it at boot (the main script went 8.4 →
+2.9 MB). `page-init.js` fetches the chunk once, ~20 s after boot at idle, purely so the service
+worker has it cached for an offline set.
+
 ---
 
 ## 3. Page topology
@@ -253,7 +259,9 @@ Cross-context audio is bridged for two consumers:
 **Visuals**
 - Target **30+ fps at 1080p on an integrated GPU**; stretch 60.
 - Global DPR cap **1.5×** (a 1920×1080 viewport → ≤ 2880×1620 backing buffer). Heavy fragment
-  shaders may declare `maxDpr: 1.0` to halve fragment work on hi-DPI screens. A quale that governs
+  shaders may declare `maxDpr: 1.0` to halve fragment work on hi-DPI screens (Fractal, at 800
+  iterations a pixel, declares 1.25). The fx GL contexts ask for `powerPreference:
+  'high-performance'` so a dual-GPU laptop lands on the discrete GPU. A quale that governs
   its own internal resolution (Guardian) may declare more than 1.5: phones then get a finer canvas,
   never more than 1080p's pixels, and never more than a cap the performer set.
 - The hot path (`update` + `render`) must allocate **zero** per frame. Pre-allocate in `create()`,

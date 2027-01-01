@@ -82,7 +82,7 @@ import telemetry       from './fx/telemetry.js';
 import camera          from './fx/camera.js';
 import nullPortal      from './fx/null-portal.js';
 import darkSpace       from './fx/dark-space.js';
-import code            from './fx/code.js';
+import code, { preloadCodeSource } from './fx/code.js';
 import anomaly         from './fx/anomaly.js';
 import atomicOrbital   from './fx/atomic-orbital.js';
 import galaxy          from './fx/galaxy.js';
@@ -10890,6 +10890,16 @@ export function initQualiaPage() {
       if (fallback) await core.setActive(fallback.id);
     }
     core.start();
+
+    // The Code quale's source text is a separate ~5 MB chunk, fetched on first
+    // use. Pull it once the rig has settled so the service worker holds it and
+    // the quale still opens at a venue with no network. Fetch only — nothing
+    // is built until the quale is activated.
+    setTimeout(() => {
+      if (navigator.onLine === false) return;
+      const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 2000));
+      idle(() => { preloadCodeSource(); }, { timeout: 10000 });
+    }, 20000);
 
     // Entanglement — audience participation layer. Self-mounts its launcher
     // (stage card), QR/moderation modal, and crowd HUD, and registers the

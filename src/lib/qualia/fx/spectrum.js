@@ -103,6 +103,27 @@ export default {
       }
     }
 
+    // Colour strings by whole-degree hue, built on first use. The renderers
+    // used to format three or four hsla() strings per bar per frame (~560 kB/s
+    // of garbage in bars mode); a degree of hue is far below what the eye
+    // resolves in a moving spectrum.
+    const hueTable = (fmt) => {
+      const t = new Array(512);
+      return (hue) => { const k = Math.round(hue) & 511; return t[k] || (t[k] = fmt(k)); };
+    };
+    const colBarLo  = hueTable((h) => `hsla(${h},80%,55%,0.05)`);
+    const colBarHi  = hueTable((h) => `hsla(${h},85%,65%,0.65)`);
+    const colMirror = hueTable((h) => `hsla(${h},80%,65%,0.45)`);
+    const colRadial = hueTable((h) => `hsla(${h},85%,62%,0.7)`);
+    // Waterfall: hue is fixed per bar, lightness is 18–40 % in whole steps,
+    // and the alpha rides globalAlpha.
+    const waterCols = [];
+    const colWater = (i, hue, l) => {
+      const row = waterCols[i] || (waterCols[i] = []);
+      const k = Math.round(l);
+      return row[k] || (row[k] = `hsl(${Math.round(hue)},75%,${k}%)`);
+    };
+
     // ── Renderers ─────────────────────────────────────────────────────────
     function drawBars(audio) {
       const spectrum = audio.spectrum;
@@ -121,8 +142,8 @@ export default {
         const frac = i / BAR_COUNT;
         const hue  = 260 + frac * 160 + hueShift;
         const grad = ctx.createLinearGradient(0, baseY, 0, baseY - h);
-        grad.addColorStop(0, `hsla(${hue},80%,55%,0.05)`);
-        grad.addColorStop(1, `hsla(${hue},85%,65%,0.65)`);
+        grad.addColorStop(0, colBarLo(hue));
+        grad.addColorStop(1, colBarHi(hue));
         ctx.fillStyle = grad;
         ctx.fillRect(x, baseY - h, bw, h);
       }
@@ -135,7 +156,7 @@ export default {
         const h = Math.min(1, v) * H * 0.35;
         const frac = i / BAR_COUNT;
         const hue  = 260 + frac * 160 + hueShift;
-        ctx.fillStyle = `hsla(${hue},80%,65%,0.45)`;
+        ctx.fillStyle = colMirror(hue);
         ctx.fillRect(x, 0, bw, h);
       }
       ctx.globalAlpha = 1;
@@ -163,7 +184,7 @@ export default {
         const x2 = cx + Math.cos(ang) * (r0 + len);
         const y2 = cy + Math.sin(ang) * (r0 + len);
         const hue = 260 + (i / BAR_COUNT) * 160 + hueShift;
-        ctx.strokeStyle = `hsla(${hue},85%,62%,0.7)`;
+        ctx.strokeStyle = colRadial(hue);
         ctx.lineWidth = lineW;
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
       }
@@ -193,9 +214,11 @@ export default {
         const hue = 260 + (i / BAR_COUNT) * 160;
         const l   = 18 + Math.min(1, v) * 22;   // 18–40%
         const a   = Math.min(0.55, v * 0.8);
-        waterCtx.fillStyle = `hsla(${hue},75%,${l}%,${a})`;
+        waterCtx.globalAlpha = a;
+        waterCtx.fillStyle = colWater(i, hue, l);
         waterCtx.fillRect(x0, 0, x1 - x0, 2);
       }
+      waterCtx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 0.55;
       ctx.drawImage(waterCanvas, 0, 0);
