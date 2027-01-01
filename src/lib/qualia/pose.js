@@ -185,6 +185,9 @@ export function createPose() {
   // turn to stand the performer upright for the detector (BlazePose finds a
   // sideways body far less reliably). null = single camera (preview only).
   let detectRotationFn = null;
+  // Dual camera: () => {x,y,w,h} raw-picture box the panel shows (or null);
+  // body detection runs on that crop only. See dual-cam-layout visibleCrop.
+  let detectCropFn = null;
   let ownPeople = [];          // this instance's people (pre-companion merge)
   let companion = null;        // another createPose() whose people we append
   const peopleCbs = [];        // fired whenever frame.people is republished
@@ -784,7 +787,7 @@ export function createPose() {
 
   async function startCamera({ deviceId, video, facing, width = 1920, frameRate, zoomOut = false,
                                stream: givenStream = null, controlTrack = null, detectOn = null,
-                               mapLandmarks: givenMap = null, detectRotation: givenRot = null,
+                               mapLandmarks: givenMap = null, detectRotation: givenRot = null, detectCrop: givenCrop = null,
                                onStop = null } = {}) {
     // Pose inference is best-effort: if the landmarker can't build (e.g. the
     // MediaPipe CDN is unreachable at an offline gig), the camera preview
@@ -850,6 +853,7 @@ export function createPose() {
       detectVideo = detectOn;
       landmarkMap = givenMap;
       detectRotationFn = typeof givenRot === 'function' ? givenRot : null;
+      detectCropFn = typeof givenCrop === 'function' ? givenCrop : null;
     }
     if (!stream) {
       console.error('[qualia] getUserMedia failed for all attempts:', lastErr);
@@ -1076,6 +1080,7 @@ export function createPose() {
       detectVideo = null;
       landmarkMap = null;
       detectRotationFn = null;
+      detectCropFn = null;
       const cb = onExternalStop;
       onExternalStop = null;
       try { cb?.(); } catch (err) { console.warn('[qualia] external camera teardown:', err); }
@@ -1213,7 +1218,7 @@ export function createPose() {
     workerSentAt = t;
     createImageBitmap(source).then((bitmap) => {
       if (!worker || !useWorker) { try { bitmap.close?.(); } catch {} workerBusy = false; return; }
-      worker.postMessage({ type: 'detect', bitmap, t, source: src, rot: detectRotationNow() }, [bitmap]);
+      worker.postMessage({ type: 'detect', bitmap, t, source: src, rot: detectRotationNow(), crop: detectCropFn?.() || null }, [bitmap]);
     }).catch(() => { workerBusy = false; });
   }
 
@@ -1626,6 +1631,7 @@ export function createPose() {
     /** Landmark map for the canvas-detection path (dual camera's 2nd feed). */
     setLandmarkMap: (fn) => { landmarkMap = typeof fn === 'function' ? fn : null; },
     setDetectRotation: (fn) => { detectRotationFn = typeof fn === 'function' ? fn : null; },
+    setDetectCrop: (fn) => { detectCropFn = typeof fn === 'function' ? fn : null; },
     setCompanion,
     getCompanion: () => companion,
   };

@@ -320,6 +320,11 @@ Two cameras on one qualia screen, pose tracked on each:
   camera can't see) gets visibility 0, so a picture-in-picture skeleton no longer spills over the
   other camera. Single camera: the preview rotation turns the detect frame the same way. The
   main-thread fallback (no worker) doesn't turn frames.
+- **Detect only what the panel shows.** Each feed's body detector gets just the part of its raw
+  picture its panel displays (`dual-cam-layout.js` `visibleCrop`, +4 % margin; none when the
+  whole picture shows), cropped and turned upright in the worker and mapped back. Zoom and slide
+  used to change only the drawing, so the model still searched off-screen clutter, and the
+  performer filled less of its input. Hands already ran on the shown composite.
 - **Hand anchor for camera 2.** While hand tracking is on, a camera-2 body is kept only while one
   of its wrists (or elbows) is near a tracked hand (`pose-sanity.js` `nearHands`: reach ≥ 0.08 or
   0.8 × shoulder span), held 1.5 s after the last contact. An overhead camera over the steel tracks

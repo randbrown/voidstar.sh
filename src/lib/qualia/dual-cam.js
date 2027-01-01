@@ -37,6 +37,7 @@ import { createPose } from './pose.js';
 import { getMirror, getRotation } from './video.js';
 import {
   DUAL_LAYOUTS, DUAL_LAYOUT_LABELS, PIP_CORNERS, BLEND_MODES, BLEND_MODE_LABELS, BLEND_OPS,
+  visibleCrop,
   OUT_W, OUT_H, ZOOM_MAX, ZOOM_MIN_BLEND, SPLIT_MIN, SPLIT_MAX, PIP_SIZE_MIN, PIP_SIZE_MAX,
   cleanSplit, cleanPipSize, cleanMix, cleanBlendMode, cleanFrame,
   layoutRects, makeFit, fitFeed, fitZoom, mapPoint,
@@ -262,6 +263,15 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   // frame); single-cam those land off screen, but in a picture-in-picture
   // they'd spill over the other camera. Off-panel joints come back with
   // inside=false and pose.js zeroes their visibility.
+  // The raw-picture box this camera's panel shows — body detection runs on
+  // just that (see visibleCrop). null = whole picture.
+  function cropFor(idx) {
+    return () => {
+      if (!active) return null;
+      if (!fitsReady) refreshFits();
+      return visibleCrop(fits[idx], rects()[idx]);
+    };
+  }
   function mapperFor(idx) {
     return (x, y) => {
       if (!fitsReady) refreshFits();
@@ -318,6 +328,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
       poseB.stopCanvasDetection();
       poseB.setLandmarkMap(null);
       poseB.setDetectRotation(null);
+      poseB.setDetectCrop(null);
     }
     stopStream(streamA); stopStream(streamB); stopStream(outStream);
     streamA = streamB = outStream = null;
@@ -415,6 +426,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
         mapLandmarks: mapperFor(0),
         // The detector gets camera 1's frame turned upright (its panel rotation).
         detectRotation: () => rotOf(0),
+        detectCrop: cropFor(0),
         // Any other camera path (source off, flip, picker, recovery) stops the
         // composite through pose.stopCamera() — release both lenses with it.
         onStop: () => {
@@ -475,6 +487,7 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
       }
       poseB.setLandmarkMap(mapperFor(1));
       poseB.setDetectRotation(() => rotOf(1));
+      poseB.setDetectCrop(cropFor(1));
       pose.setCompanion(poseB);   // syncs every pose setting from camera 1
       poseB.startCanvasDetection(vB).catch((err) => {
         console.warn('[qualia] dual cam: camera 2 pose unavailable:', err);

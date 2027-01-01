@@ -11,7 +11,7 @@ import {
   OUT_W, OUT_H, BLEND_MODES, BLEND_OPS, PIP_MARGIN,
   SPLIT_MIN, SPLIT_MAX, PIP_SIZE_MIN, PIP_SIZE_MAX, ZOOM_MAX, ZOOM_MIN_BLEND, ZOOM_MIN_FIT, fitZoom,
   cleanSplit, cleanPipSize, cleanMix, cleanBlendMode, cleanFrame,
-  layoutRects, makeFit, fitFeed, mapPoint,
+  layoutRects, makeFit, fitFeed, mapPoint, unmapPoint, visibleCrop,
 } from '../src/lib/qualia/dual-cam-layout.js';
 
 let failed = 0;
@@ -225,6 +225,28 @@ section('junk never reaches the compositor');
   check('no camera size yet / junk frames: every number stays finite', finite);
   const out = makeFit();
   check('fitFeed writes into the record it is given (no per-frame garbage)', fitFeed(out, 1280, 720, { x: 0, y: 0, w: 1, h: 1 }, 0, CENTRED, 'blend') === out);
+}
+
+section('detect crop — body tracking sees only what the panel shows');
+{
+  const full = { x: 0, y: 0, w: 1, h: 1 };
+  const half = { x: 0, y: 0, w: 0.5, h: 1 };
+  let ok = true;
+  for (const rot of [0, 90, 180, 270]) for (const fr of [CENTRED, { x: 0.6, y: -0.3, zoom: 1.7 }]) {
+    const f = fitFeed(makeFit(), 1920, 1080, half, rot, fr, 'side');
+    for (const [x, y] of [[0.2, 0.3], [0.7, 0.9], [0.5, 0.5]]) {
+      const [X, Y] = mapPoint(f, x, y); const [u, v] = unmapPoint(f, X, Y);
+      if (!near(u, x, 1e-9) || !near(v, y, 1e-9)) ok = false;
+    }
+  }
+  check('unmapPoint undoes mapPoint at every rotation and framing', ok);
+  check('a feed shown whole needs no crop', visibleCrop(fitFeed(makeFit(), 1920, 1080, full, 0, CENTRED, 'side'), full) === null);
+  const c = visibleCrop(fitFeed(makeFit(), 1920, 1080, half, 0, CENTRED, 'side'), half, 0);
+  check('a 16:9 feed in a half-width panel crops to its middle half', c && near(c.x, 0.25, 1e-6) && near(c.w, 0.5, 1e-6) && near(c.y, 0, 1e-6) && near(c.h, 1, 1e-6), JSON.stringify(c));
+  // Camera turned 270° filling a 16:9 panel: the panel shows a band across the raw picture's width.
+  const r = visibleCrop(fitFeed(makeFit(), 1920, 1080, full, 270, { x: 0, y: 0.42, zoom: 1 }, 'pip'), full, 0);
+  check('a 270° camera filling the main panel crops to a band of the raw picture', r && r.h > 0.99 && r.w < 0.4, JSON.stringify(r));
+  check('the margin grows the crop but stays inside the picture', (() => { const m = visibleCrop(fitFeed(makeFit(), 1920, 1080, half, 0, CENTRED, 'side'), half); return m.x < 0.25 && m.x >= 0 && m.x + m.w <= 1; })());
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall dual-cam checks passed');
