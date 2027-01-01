@@ -169,7 +169,9 @@ delay and reverb switches glide their dry/wet gains (10 ms) instead. Measured on
 A worklet processor that throws is dead for good (its node outputs silence). The octave is in
 series with the whole rig and the amp's wet path is the whole signal at mix 1, so the strip
 listens for `processorerror` on both and routes around the dead node (octave → straight wire, amp
-→ dry path) rather than going silent.
+→ dry path) rather than going silent, and reports it through `createRigStrip`'s `onFault(stage,
+message)` option — the rig panel shows it on its status line ("⚠ amp model crashed — bypassed,
+reload the capture"), so a tone that suddenly went clean has an explanation on screen.
 
 ```
 in → trim → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth gate → Metal(drive) → metal gate
@@ -234,7 +236,8 @@ in → trim → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) �
   pre-gain — no curve rebuild per knob tick. **Cab** + **reverb** are `ConvolverNode`s (reverb IR is generated
   decaying noise from a fixed seed, so a decay value always gives the same tail; recent tails are
   cached and a fresh build waits 150 ms for the decay knob to settle, like the spring tank. The
-  buffer is dropped 300 ms after bypass — a bypassed convolver still convolves). **Delay** is a true ping-pong. The two time fx run
+  buffer is dropped 300 ms after bypass — a bypassed convolver still convolves; the **cab** does the
+  same with its loaded IR, which the strip keeps and reinstalls on engage). **Delay** is a true ping-pong. The two time fx run
   **in series** — the delay's output (dry + repeats) feeds the reverb, so echoes get reverberated
   and share the dry signal's room. **Comp** sits up front as an instrument compressor (clarity /
   attack into the drives); output limiting stays at the rig master (`limiter.js`), never in the

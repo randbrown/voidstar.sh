@@ -81,7 +81,7 @@ const LOCK_TOL_SEC = 0.03;
 const LOCK_STRIKES = 2;
 const LOCK_CPS_TOL = 0.01;   // relative tempo change that forces a re-lock (fit rate)
 
-export function createLooperAudio({ audio, syncStrudel } = {}) {
+export function createLooperAudio({ audio, syncStrudel, onStripFault } = {}) {
   let ctx = null;
   let workletReady = null;          // Promise<boolean> — memoised module load
   let neuralReady = null;           // Promise<boolean> — neural-amp worklet module
@@ -427,7 +427,11 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     // monitor + the mix carry the PROCESSED signal. The RECORDER taps the strip's
     // OUTPUT (post-fx, see recTap below) so loops bake in the effects that were on
     // at record time; the scope + tuner stay PRE-strip for a clean signal.
-    strip = createRigStrip(ctx, _stripConfig, { interfaceDbu: _interfaceDbu ?? undefined });
+    strip = createRigStrip(ctx, _stripConfig, {
+      interfaceDbu: _interfaceDbu ?? undefined,
+      // A pedal whose worklet died has been routed around; tell the panel.
+      onFault: (stage, message) => { try { onStripFault?.(stage, message); } catch {} },
+    });
     if (_cabBuffer) strip.setCabBuffer(_cabBuffer);
     if (_ampModel) strip.setAmpModel(_ampModel).catch((e) => console.warn('[qualia] amp reload failed:', e));
     inputNode.connect(strip.input);

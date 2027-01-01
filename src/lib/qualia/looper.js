@@ -603,7 +603,12 @@ export function createLooper({ audio, syncStrudel } = {}) {
   function notifyCode() { for (const fn of _codeListeners) { try { fn(); } catch (e) { console.warn('[qualia] looper code listener:', e); } } }
   let _everOpened = false;
 
-  const looperAudio = createLooperAudio({ audio, syncStrudel });
+  const looperAudio = createLooperAudio({
+    audio, syncStrudel,
+    // The strip keeps the signal flowing when a pedal's processor crashes;
+    // say so where the performer looks, not only in the console.
+    onStripFault: (_stage, message) => { setStatus(`⚠ ${message}`); },
+  });
   // Freeze pad settings — persisted; applied before any freeze can start.
   try { looperAudio.setFreezeConfig(JSON.parse(lsGet(FREEZE_KEY, 'null')) || {}); } catch {}
   looperAudio.setMaster(model.master);

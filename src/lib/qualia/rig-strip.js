@@ -846,6 +846,7 @@ export function createRigStrip(ctx, cfg, opts = {}) {
       try { dead.disconnect(); } catch {}
       try { geqLevel.connect(compIn); } catch {}
       if (octave === dead) octave = null;
+      try { opts.onFault?.('octave', 'octave pedal crashed — bypassed'); } catch {}
     };
   }
   if (neural) {
@@ -858,6 +859,7 @@ export function createRigStrip(ctx, cfg, opts = {}) {
       try { ack?.reject(new Error('the amp processor crashed')); } catch {}
       ampLoaded = false;
       applyAmp();   // not active → dry at unity, wet to zero
+      try { opts.onFault?.('amp', 'amp model crashed — bypassed, reload the capture'); } catch {}
     };
   }
 
@@ -1415,16 +1417,31 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     }
     return seq === ampLoadSeq;
   }
+  let cabIdleTimer = 0;
   function applyCab() {
     // Transparent until an IR is loaded; bypass (or no IR) = full dry, no wet.
     const active = state.cab.on && !!cabBuf;
     const mix = clamp(state.cab.mix, 0, 1);
     put(cabDry.gain, active ? (1 - mix) : 1);
     put(cabWet.gain, active ? mix * clamp(state.cab.level, 0, 2) : 0);
+    // Like the spring and the reverb: a bypassed convolver still convolves, so
+    // the IR is only installed while the cab is on, and dropped once the wet
+    // fade is done.
+    clearTimeout(cabIdleTimer);
+    if (active) {
+      if (cabConv.buffer !== cabBuf) { try { cabConv.buffer = cabBuf; } catch {} }
+    } else if (cabConv.buffer) {
+      cabIdleTimer = setTimeout(() => {
+        if (state.cab.on && cabBuf) return;
+        try { cabConv.buffer = null; } catch {}
+      }, 300);
+    }
   }
   function setCabBuffer(buf) {
     cabBuf = buf || null;
-    try { cabConv.buffer = cabBuf; } catch {}
+    // A new IR while the cab is on swaps straight in; otherwise applyCab
+    // installs it when the cab is engaged.
+    if (state.cab.on || !cabBuf) { try { cabConv.buffer = cabBuf; } catch {} }
     applyCab();
   }
   // The interface's instrument-input level (dBu at 0 dBFS) — a property of the
@@ -1526,7 +1543,7 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     // the strip is rebuilt on every capture reopen.
     clearTimeout(springTimer); clearTimeout(springIdleTimer);
     clearTimeout(irTimer); clearTimeout(irIdleTimer);
-    clearTimeout(duckTimer); clearTimeout(ampBypassTimer);
+    clearTimeout(duckTimer); clearTimeout(ampBypassTimer); clearTimeout(cabIdleTimer);
     try { neural?.port?.postMessage({ cmd: 'dispose' }); } catch {}
     try { neural?.disconnect(); } catch {}
     try { octave?.port?.postMessage({ cmd: 'dispose' }); } catch {}
