@@ -69,7 +69,10 @@ export function emptyPoseFrame() {
   // setFaceAnchor). Raw camera-frame coords, like hands.
   // camRects: dual camera only — [cam1, cam2] normalized rects in the
   // composite frame (dual-cam.js), camLayout its layout name; null otherwise.
-  return { people: [], timestamp: 0, hands: null, face: null, poseScale: 1, poseOffsetX: 0, poseOffsetY: 0, camRects: null, camLayout: null };
+  // hat: the tracked hat (hat-runtime.js) or null while hat tracking is off —
+  // { seen, x, y, size, angle, major, minor, t, tipAt, tips }, raw frame coords
+  // like hands.
+  return { people: [], timestamp: 0, hands: null, face: null, hat: null, poseScale: 1, poseOffsetX: 0, poseOffsetY: 0, camRects: null, camLayout: null };
 }
 
 // Aggregated audience input (Entanglement). The host reduces every connected

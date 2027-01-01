@@ -113,6 +113,20 @@ export function applyPreviewTransform(ctx, W, H) {
  *   180:     (-dx, -dy)
  *   270 CW:  ( dy, -dx)
  */
+/** Inverse of lmToCanvas: a stage point (px) → raw frame coords (0..1). */
+export function canvasToLm(x, y, W, H) {
+  if (mirrorMode) x = W - x;
+  if (cameraRotation !== 0) {
+    const cx = W / 2, cy = H / 2;
+    const dx = x - cx, dy = y - cy;
+    switch (cameraRotation) {
+      case  90: x = cx + dy; y = cy - dx; break;
+      case 180: x = cx - dx; y = cy - dy; break;
+      case 270: x = cx - dy; y = cy + dx; break;
+    }
+  }
+  return [x / W, y / H];
+}
 export function lmToCanvas(lmx, lmy, W, H) {
   let x = lmx * W, y = lmy * H;
   if (cameraRotation !== 0) {
