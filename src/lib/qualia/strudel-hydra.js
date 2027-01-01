@@ -469,6 +469,18 @@ function saveAutocomplete(on) {
   try { localStorage.setItem(AUTOCOMPLETE_KEY, on ? '1' : '0'); } catch {}
 }
 
+const BRACKETS_KEY = 'voidstar.qualia.strudel.closeBrackets';
+// Default OFF: the editor no longer types the closing half of ( [ { " ' `
+// for you. Mid-set, an auto-inserted ")" is one more character to step over
+// or delete, and it fights edits made inside existing code. Strudel's own
+// default is on; the "( )" button in the tab bar brings it back.
+function loadCloseBrackets() {
+  try { return localStorage.getItem(BRACKETS_KEY) === '1'; } catch { return false; }
+}
+function saveCloseBrackets(on) {
+  try { localStorage.setItem(BRACKETS_KEY, on ? '1' : '0'); } catch {}
+}
+
 export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onPlayStateChange, autoModes, onEcho } = {}) {
   // Snapshot the previous-session panel state ONCE at init. open()/close()
   // mutate the flag for next time, but the answer to "should we restore the
@@ -492,6 +504,7 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
   const btnLines   = document.getElementById('btn-strudel-lines');
   const btnWrap    = document.getElementById('btn-strudel-wrap');
   const btnAuto    = document.getElementById('btn-strudel-autocomplete');
+  const btnBrackets = document.getElementById('btn-strudel-brackets');
   const btnPerf    = document.getElementById('btn-strudel-perf');
   const btnBlur    = document.getElementById('btn-strudel-blur');
   const btnGhost   = document.getElementById('btn-strudel-ghost');
@@ -781,6 +794,7 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
   let _lineNumbers = loadLineNumbers();   // opt-in; default off (CDN default)
   let _lineWrap    = loadLineWrap();      // default on at phone widths only
   let _autocomplete = loadAutocomplete(); // built-in intellisense; default on
+  let _closeBrackets = loadCloseBrackets(); // auto-typed closing ) ] } quotes; default off
   let _fontSize    = loadFontSize();      // editor font px; slider + dblclick-reset
   function applyEditorSettings() {
     const ed = getEditor();
@@ -810,6 +824,10 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
         // perf mode (event-driven: completion on keystroke, tooltip on hover).
         isAutoCompletionEnabled: _autocomplete,
         isTooltipEnabled: _autocomplete,
+        // CodeMirror's closeBrackets: the auto-typed closing bracket / quote
+        // (and its paired delete). Explicit, so the component's own stored
+        // default (on) never wins over the toggle.
+        isBracketClosingEnabled: _closeBrackets,
       });
       return true;
     } catch (e) {
@@ -919,6 +937,26 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
   if (btnAuto) {
     refreshAutoBtn();
     btnAuto.addEventListener('click', () => setAutocomplete(!_autocomplete));
+  }
+
+  // Auto-closing brackets / quotes — the "( )" button. Default off (see
+  // loadCloseBrackets).
+  function refreshBracketsBtn() {
+    if (!btnBrackets) return;
+    btnBrackets.classList.toggle('active', _closeBrackets);
+    btnBrackets.setAttribute('aria-pressed', _closeBrackets ? 'true' : 'false');
+  }
+  function setCloseBrackets(on) {
+    _closeBrackets = !!on;
+    saveCloseBrackets(_closeBrackets);
+    applyEditorSettings();
+    refreshBracketsBtn();
+    return _closeBrackets;
+  }
+  function getCloseBrackets() { return _closeBrackets; }
+  if (btnBrackets) {
+    refreshBracketsBtn();
+    btnBrackets.addEventListener('click', () => setCloseBrackets(!_closeBrackets));
   }
 
   // Optional frosted backdrop behind the editor — persisted, default off.
@@ -2187,6 +2225,8 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
     /** Built-in Strudel intellisense (autocomplete + hover docs) toggle. */
     setAutocomplete,
     getAutocomplete,
+    setCloseBrackets,
+    getCloseBrackets,
     /** Fullscreen editor mode (⛶ / ⇧X; Esc exits). Exported — unlike ghost —
      *  because the page-level hotkey and quick menu drive it. */
     setFullscreenEditor: setFs,

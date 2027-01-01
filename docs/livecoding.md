@@ -180,5 +180,9 @@ taps keep the caret (so ▶ re-evaluates without folding the keyboard). Nothing 
 panel's saved geometry is untouched. A keyboard raised by some other panel's input only gets the
 older max-height clamp.
 
+The **( )** toggle turns CodeMirror's auto-closing brackets and quotes on
+(`isBracketClosingEnabled`, persisted at `voidstar.qualia.strudel.closeBrackets`). It is **off by
+default** here — Strudel's own default is on — so typing `(` types only `(`.
+
 The ↩ toggle in the tab bar wraps long lines (`isLineWrappingEnabled`); it defaults on at phone
 widths, off on desktop, and an explicit choice is stored (`voidstar.qualia.strudel.lineWrap`).
