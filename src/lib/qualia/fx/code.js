@@ -1,7 +1,7 @@
 // Code — streams the qualia lab's own source code on screen, with multiple
-// visualization modes. Self-referential: the source it renders is loaded at
-// build time from this folder via `import.meta.glob`, so the quale visualizes
-// the very code that draws it.
+// visualization modes. Self-referential: the source it renders is gathered at
+// build time from this folder via `import.meta.glob` (see code-source.js), so
+// the quale visualizes the very code that draws it.
 //
 // Modes:
 //   greenscreen  Retro CRT terminal. Optional rotated, overlapping panels
@@ -39,34 +39,25 @@ import { scaleAudio, VOID } from '../field.js';
 import { createMeltEngine } from './code-meltdown.js';
 
 // ── Source code ingestion ──────────────────────────────────────────────────
-// Pull every .js file in src/lib/qualia/** as raw text at build time. Vite
-// resolves the glob and inlines the strings into the bundle. Self-reference
-// is fine — code.js sees itself.
-const SOURCE_MODULES = import.meta.glob('../**/*.js', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-});
-
-/** Build a flat array of { text, file } line records, with file headers. */
-function buildSourceLines() {
-  const out = [];
-  const paths = Object.keys(SOURCE_MODULES).sort();
-  for (const path of paths) {
-    const src = SOURCE_MODULES[path];
-    if (typeof src !== 'string') continue;
-    const short = path.replace(/^\.\.\//, '');
-    out.push({ text: `// ─── ${short} ───`.padEnd(80, '─'), file: short, header: true });
-    const lines = src.split('\n');
-    for (const line of lines) {
-      out.push({ text: line, file: short, header: false });
-    }
-    out.push({ text: '', file: short, header: false });
+// The source text lives in its own chunk (code-source.js) and is fetched the
+// first time this quale is activated. It used to be inlined here, which put
+// 5 MB of strings into the main /qualia script and built ~100k line records at
+// boot for a quale that most sets never open.
+let sourceLinesPromise = null;
+/** @returns {Promise<Array<{text:string, file:string, header:boolean}>>} */
+function loadSourceLines() {
+  if (!sourceLinesPromise) {
+    sourceLinesPromise = import('./code-source.js')
+      .then((m) => m.buildSourceLines())
+      .catch((err) => { sourceLinesPromise = null; throw err; });   // retry on the next activation
   }
-  return out;
+  return sourceLinesPromise;
 }
-
-const SOURCE_LINES = buildSourceLines();
+/** Fetch the source chunk without building anything — the page calls this when
+ *  idle so the service worker has it cached and the quale still opens offline. */
+export function preloadCodeSource() {
+  return import('./code-source.js').then(() => true, () => false);
+}
 
 // ── Palettes ───────────────────────────────────────────────────────────────
 const SYNTAX_PALETTES = {
@@ -240,6 +231,7 @@ export default {
   },
 
   async create(canvas, { ctx }) {
+    const SOURCE_LINES = await loadSourceLines();
     let W = canvas.width, H = canvas.height;
 
     const FONT_FAMILY = "'Menlo', 'Consolas', 'DejaVu Sans Mono', 'Courier New', monospace";

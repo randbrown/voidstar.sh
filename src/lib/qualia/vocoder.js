@@ -48,6 +48,7 @@ import { createVoiceShifter } from './voice-shifter.js';
 import { VOX_PRESETS } from './vox-presets.js';
 import { makeDraggablePanel } from './panel-pos.js';
 import { makeLimiter, setLimiterEngaged } from './limiter.js';
+import { rampParam } from './param-ramp.js';
 
 const NS              = 'voidstar.qualia.vocoder';
 const PANEL_OPEN_KEY  = `${NS}.panelOpen`;
@@ -584,19 +585,13 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
       const on = i < freqs.length;
       // Active slots share level ~1/√k so a fat chord doesn't clip the sum.
       const g = on ? slot.baseNorm / Math.sqrt(k) : 0;
-      try {
-        slot.outGain.gain.cancelScheduledValues(t);
-        slot.outGain.gain.linearRampToValueAtTime(g, t + 0.012);
-      } catch {}
+      rampParam(slot.outGain.gain, g, t, 0.012);
       if (!on) continue;
       for (const s of slot.sources) {
         if (!s.isOsc) continue;
-        try {
-          s.node.frequency.cancelScheduledValues(t);
-          // Short ramp — long enough to stay click-free, short enough that
-          // the pitch snap still reads as "instant" auto-tune.
-          s.node.frequency.linearRampToValueAtTime(freqs[i] * s.ratio, t + 0.012);
-        } catch {}
+        // Short ramp — long enough to stay click-free, short enough that
+        // the pitch snap still reads as "instant" auto-tune.
+        rampParam(s.node.frequency, freqs[i] * s.ratio, t, 0.012);
       }
     }
   }
@@ -1086,9 +1081,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
   function applyVoiceHarmony(hz) {
     if (!harmonyBuilt || !ctx || !voiceShifter) return;
     const t = ctx.currentTime;
-    const ramp = (param, v) => {
-      try { param.cancelScheduledValues(t); param.linearRampToValueAtTime(v, t + 0.03); } catch {}
-    };
+    const ramp = (param, v) => rampParam(param, v, t, 0.03);
     const tuned = !!(harmonizer?.isTuned?.()) && hz > 0;
     const N = shifterPool.length;
     const ratios = new Array(N).fill(0);   // 0 = voice unused
@@ -1192,13 +1185,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
   function setMuted(on) {
     muted = !!on;
     if (muteGate && ctx) {
-      try {
-        const t = ctx.currentTime;
-        muteGate.gain.cancelScheduledValues(t);
-        muteGate.gain.linearRampToValueAtTime(muted ? 0 : 1, t + 0.04);
-      } catch {
-        try { muteGate.gain.value = muted ? 0 : 1; } catch {}
-      }
+      rampParam(muteGate.gain, muted ? 0 : 1, ctx.currentTime, 0.04);
     }
     refreshMuteBtn();
     refreshButton();
@@ -1366,11 +1353,7 @@ export function createVocoder({ getDeviceId, onFeedChange, harmonizer } = {}) {
     persistSoon();
     refreshVocFxBtn();
     if (vocoderMix && ctx) {
-      try {
-        const t = ctx.currentTime;
-        vocoderMix.gain.cancelScheduledValues(t);
-        vocoderMix.gain.linearRampToValueAtTime(cfg.vocoderEnabled ? 1 : 0, t + 0.04);
-      } catch {}
+      rampParam(vocoderMix.gain, cfg.vocoderEnabled ? 1 : 0, ctx.currentTime, 0.04);
     }
   }
   function setConsonant(v) {

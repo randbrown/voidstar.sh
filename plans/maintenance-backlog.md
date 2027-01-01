@@ -250,3 +250,41 @@ key parses from chart text) is already **done** — these are the items still op
    a capo edit affordance again, a number→shape mapping per key/capo, and a display toggle on
    the song page + perform mode. Parked, not rejected — revisit when a real charts-with-capo
    set makes it concrete.
+
+## H. Performance-rig review (2026-12) — what is still open
+
+Two batches from this review are in. Pre-show: tether re-auth + volatile sends, core sizing /
+switch token / context-loss recovery, the 15 fps rig-panel cap, anchored gain ramps, stomp duck,
+reverb IR cache, looper take pinning, key-repeat guard, offline-safe reset-all, retired Strudel
+editors. Follow-up: lazy Code-quale source chunk, `powerPreference`, ripple/spectrum colour-string
+caches, Fractal `maxDpr`, cab idle, looper settings overlay (no PCM rewrite per tweak), pose rebuild
+without a tracking gap + settled threshold sliders, MIDI device/channel filter, `setParam` refusing
+non-finite / unknown-option values, on-screen worklet crash notice, recording bitrate by frame
+size, 720p-class alt camera, 340 ms default beat cooldown, exact-length cut for hand-stopped
+synced takes.
+
+Still open:
+
+- **Stomp duck when the main thread is busy.** The swap timer is a `setTimeout`; when it runs more
+  than ~60 ms late the level has already returned and the swap clicks as before. A worklet-side
+  swap (or a crossfading twin insert) would be sample-accurate. A redesign, not a patch.
+- **`setParam` range clamp** — deliberately not done: driving a knob past its slider from a
+  pattern is a live-coding move. Only NaN/Infinity and unknown select options are refused. Revisit
+  only if a specific quale misbehaves out of range (fix it in that quale).
+- **`btn-qualem-random`** clears live performance state without a confirm (the comment says
+  deliberate). Performer's call — a two-tap like the looper trash is the obvious shape if wanted.
+- **`spectrum` bars** still build a `createLinearGradient` per bar per frame (~80 kB/s, was ~560
+  with the colour strings). One gradient per frame in bar-local space would remove the rest.
+- **Recording frame rate** is still a fixed `captureStream(30)`; only the bitrate follows the
+  frame size. 60 fps doubles encoder load — make it an opt-in, not a default.
+- **Pose rebuild swap** (`pose-worker.js` builds the new landmarker before closing the old) is
+  not covered by a headless check — MediaPipe doesn't load in CI. Needs a look on real hardware:
+  drag a threshold with a body in frame; the skeleton should not freeze.
+
+Checked and dropped (the review was wrong, or the cost wasn't real):
+
+- *Spring engage/bypass click* — measured in the offline harness: no step above steady state
+  (ratio 0.9) with the oversample swap where it is. Nothing to fix.
+- *Gargantua `maxDpr`* — its loops are ≤ 4 iterations; it is not a heavy raymarcher.
+- *Looper "WAV-encodes on close"* — it doesn't; `encodeWav` is only used to hand a take to
+  Strudel as a sample.

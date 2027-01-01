@@ -102,6 +102,10 @@ toggles the tuner on and off.
 
 ## Notes
 
+- **Held keys don't repeat.** Every pad action is a toggle or a step, so the page
+  ignores keyboard auto-repeat (`e.repeat`) for all of them — a pad held a moment
+  too long can't flap a pedal or run through a dozen quales. Only the knob keys
+  (`[ ]`, `- =`, `, .`) repeat.
 - **Freeze** is on Layers 0 **and** 1 so the live grab (`;`) is always a tap away,
   while pop / re-frz / clear ride the audio layer. `⌫` clears the whole stack.
 - **`⇧S` / `⇧W`** act on the *transport / mute* (strudel play-stop, vox mute) —
@@ -138,7 +142,16 @@ toggles the tuner on and off.
 The default keymap sends keystrokes, which only reach the **focused** window.
 For lid-shut / screen-off gigs, reflash the pad to send **MIDI** instead: Note-On
 messages reach a backgrounded or occluded tab, and (unlike HID keystrokes) don't
-wake a sleeping macOS display. qualia listens on **any channel** (Chromium only).
+wake a sleeping macOS display. qualia listens on **any channel** of **every
+connected input** by default (Chromium only).
+
+**Input filter.** If another device on the machine also sends MIDI (a synth, a
+sequencer's clock port, an interface's own MIDI), keep it out of the pad map from
+the **midi monitor** header in the controls panel: each connected input is a chip
+(lit = listening, click to ignore it by name), and the channel picker pins the pad
+map to one channel (`any ch` by default). Both are remembered
+(`voidstar.qualia.midi.off`, `voidstar.qualia.midi.channel`). Ignored messages
+still show in the monitor, marked `ignored (input off)` / `ignored (not chN)`.
 
 MIDI is **off by default** so qualia doesn't ask for MIDI permission on first
 open. Switch it on with the **midi** button in the controls panel (`?`); the

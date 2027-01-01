@@ -649,6 +649,11 @@ qualia.nullQuale()                 // blank the fx layer (the "null" quale)
 qualia.quale(null)                 // same — JS null resolves to the null quale
 ```
 
+**Shade** (id `shade`) runs pasted shader fragments from a library; its text
+param `fragment` names the entry on stage, and `k1`…`k8` are the fragment's
+knobs — `quale("shade")` with `qset("fragment", "<dunes seascape>")` and
+`qset("k1", sine.segment(16))`. See [`shade-quale.md`](shade-quale.md).
+
 The **null quale** (id `null`) is the blank default: it vacates the fx layer
 while Hydra (below) and the overlay (above) keep running — unlike
 `qualia.blackout(true)`, which darkens the whole stage. It's what shows on a
@@ -853,7 +858,7 @@ qualia.cam.reset()                 // light pipeline back to defaults: boost off
                                    // overrides cleared, exposure continuous, torch off
                                    // (zoom/facing/rotation untouched)
 
-qualia.pose.smoothing(0.7)
+qualia.pose.smoothing(1.4)         // 0 raw … 1 default (the old max) … 2 trails ~2 s
 qualia.pose.poses(2)               // tracked people 1..6
 qualia.pose.thresholds({ detect: 0.1 })
 qualia.pose.linger(1200)           // ms a vanished pose lingers
@@ -1139,8 +1144,10 @@ toggles, `mixer.*`) all still exist unchanged.
   chrome repaints and the change persists to localStorage exactly as if
   clicked.
 - **Trusted-performer surface.** Like `setParam` before it, values are clamped
-  by the receiving engines but not validated here; nothing is reachable
-  remotely.
+  by the receiving engines but not range-checked here (a pattern may drive a knob
+  past its slider); nothing is reachable remotely. `setParam` does refuse what no
+  quale can draw — a non-finite number for a range param, or an option a select
+  doesn't have — and returns `false`.
 - **Run-once calls are top-level statements, not stack entries.** The buffer
   is JavaScript: statements before the final pattern expression run once per
   eval, so the canonical "run once" is simply

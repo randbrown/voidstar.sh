@@ -68,6 +68,12 @@ That's it. UI controls are generated from `params`. Persistence is automatic. Th
 - **`autoPhase: { steps: [...] }`** — declares the topbar `phase` button's behaviour (one partial
   param dict applied per interval). Omit it and the button reads "phase n/a".
 - **`maxDpr`** — per-quale DPR cap on top of the global 1.5× (heavy raymarchers declare `1.0`).
+- **`opts.paramsContainer` + `opts.panel`** — a quale that needs UI beyond the generated rows
+  mounts its own into `opts.paramsContainer` (Video's playlist, Shade's paste box) and removes it
+  in `dispose()`. `opts.panel.relabel(id, text)` and `opts.panel.setHidden(id, hidden)` rename or
+  hide one of the generated rows at run time; Shade uses them to show its knob slots `k1`…`k8`
+  under the name of the constant each one drives, and to hide the unbound ones. A param that is
+  relabelled or hidden is still an ordinary param (persisted, in qualems, settable from code).
   A quale that governs its own internal resolution may declare more (Guardian: `2.25`): on a small
   dense screen (a phone) it then gets a finer canvas, up to 1080p's worth of pixels, unless the
   performer has set a cap (`qualia.perf.dpr`).

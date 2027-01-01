@@ -181,6 +181,10 @@ export default {
   id: 'fractal',
   name: 'Fractal',
   contextType: 'webgl2',
+  // Up to 800 iterations per pixel inside the set: cap the canvas a notch
+  // under the app default (1.5) so a HiDPI panel doesn't pay 2.25× the pixels.
+  // No change on a 1× display or a stage output.
+  maxDpr: 1.25,
 
   params: [
     { id: 'target',     label: 'target',     type: 'select', options: ['cycle', ...TARGET_IDS], default: 'cycle' },

@@ -83,7 +83,8 @@ import telemetry       from './fx/telemetry.js';
 import camera          from './fx/camera.js';
 import nullPortal      from './fx/null-portal.js';
 import darkSpace       from './fx/dark-space.js';
-import code            from './fx/code.js';
+import code, { preloadCodeSource } from './fx/code.js';
+import { SMOOTH_DEFAULT, SMOOTH_MAX, clampSmoothing } from './pose-smooth.js';
 import anomaly         from './fx/anomaly.js';
 import atomicOrbital   from './fx/atomic-orbital.js';
 import galaxy          from './fx/galaxy.js';
@@ -110,6 +111,7 @@ import thread         from './fx/thread.js';
 import deathLogo      from './fx/death-logo.js';
 import mahakala       from './fx/mahakala.js';
 import guardian       from './fx/guardian.js';
+import shade, { addFragmentToLibrary } from './fx/shade.js';
 
 // Auto-phase: walks modes/presets WITHIN the active qfx (one quale's
 // internal phases — palettes, modes, etc.). The qfx declares the steps via
@@ -257,6 +259,7 @@ export function initQualiaPage() {
   mesh.register(deathLogo);
   mesh.register(mahakala);
   mesh.register(guardian);
+  mesh.register(shade);
 
   // ── Topbar refs ───────────────────────────────────────────────────────────
   const topbarEl   = document.getElementById('topbar');
@@ -855,9 +858,9 @@ export function initQualiaPage() {
   if (stored.voxelConfig) overlay.setVoxelConfig(stored.voxelConfig);
 
   // ── Pose smoothing + thresholds restore ──────────────────────────────────
-  let poseSmoothingValue = 0.5;
+  let poseSmoothingValue = SMOOTH_DEFAULT;
   if (typeof stored.poseSmoothing === 'number') {
-    poseSmoothingValue = stored.poseSmoothing;
+    poseSmoothingValue = clampSmoothing(stored.poseSmoothing);
     pose.setSmoothing(poseSmoothingValue);
   }
   if (stored.poseThresh) pose.setThresholds(stored.poseThresh);
@@ -1628,6 +1631,10 @@ export function initQualiaPage() {
   const smoothInput = document.querySelector('[data-qp="pose-smooth"] input[type=range]');
   const smoothVal   = document.querySelector('[data-qp="pose-smooth"] .qp-val');
   if (smoothInput) {
+    // Range and factory value come from pose-smooth.js, so the "reset" button
+    // (which returns each slider to its defaultValue) follows the default too.
+    smoothInput.max = String(SMOOTH_MAX);
+    smoothInput.defaultValue = String(SMOOTH_DEFAULT);
     smoothInput.value = String(poseSmoothingValue);
     if (smoothVal) smoothVal.textContent = `${Math.round(poseSmoothingValue * 100)}%`;
     smoothInput.addEventListener('input', () => {
@@ -1661,13 +1668,25 @@ export function initQualiaPage() {
     const initial = pose.getThresholds()[key];
     input.value = String(initial);
     val.textContent = initial.toFixed(2);
-    input.addEventListener('input', async () => {
+    // A threshold change rebuilds the pose model in the worker, so the label
+    // follows the drag but the rebuild waits for the slider to settle (or be
+    // released) — it used to fire on every tick of the drag.
+    let settle = 0;
+    const apply = async () => {
+      clearTimeout(settle); settle = 0;
+      const v = parseFloat(input.value);
+      if (pose.getThresholds()[key] === v) return;
+      await pose.setThresholds({ [key]: v });
+      settings.save();
+    };
+    input.addEventListener('input', () => {
       const v = parseFloat(input.value);
       val.textContent = v.toFixed(2);
       echo.log(`qualia.pose.thresholds({ ${key}: ${fmtVal(v)} })`, `pose.thresholds:${key}`);
-      await pose.setThresholds({ [key]: v });
-      settings.save();
+      clearTimeout(settle);
+      settle = setTimeout(apply, 300);
     });
+    input.addEventListener('change', apply);
   }
   wirePoseThresh('pose-detect',   'detect');
   wirePoseThresh('pose-presence', 'presence');
@@ -1813,7 +1832,10 @@ export function initQualiaPage() {
   // stored (and persisted) so off = exactly where you were.
   // The full model is markedly more robust than lite on dark / low-contrast
   // stages; 12fps keeps its ~2-3× cost comfortable on a phone (worker CPU).
-  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 0.7, fps: 12, model: 'full' };
+  // smoothing is a floor, not a target: dark stage never makes the skeleton
+  // twitchier than the performer already had it (it used to set 0.7 outright,
+  // which with the default now at 1 would have been a step down).
+  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 1.3, fps: 12, model: 'full' };
   const btnDarkStage = document.getElementById('btn-dark-stage');
   function paintDarkStage() {
     btnDarkStage?.classList.toggle('active', darkStageOn);
@@ -1834,13 +1856,13 @@ export function initQualiaPage() {
       // Only step UP to full — never downgrade someone already on heavy.
       if (pose.getModelQuality() === 'lite') pose.setModelQuality(DARK_STAGE_PRESET.model);
       pose.setLingerMs(DARK_STAGE_PRESET.lingerMs);
-      pose.setSmoothing(DARK_STAGE_PRESET.smoothing);
+      pose.setSmoothing(Math.max(pose.getSmoothing(), DARK_STAGE_PRESET.smoothing));
       pose.setDetectFps(DARK_STAGE_PRESET.fps);
       pose.setLowLight({ auto: true });
     } else {
       const p = darkStagePrev || {};
       pose.setLingerMs(typeof p.lingerMs === 'number' ? p.lingerMs : 800);
-      pose.setSmoothing(typeof p.smoothing === 'number' ? p.smoothing : 0.5);
+      pose.setSmoothing(typeof p.smoothing === 'number' ? p.smoothing : SMOOTH_DEFAULT);
       pose.setDetectFps(typeof p.fps === 'number' ? p.fps : 15);
       pose.setLowLight(p.lowLight || { auto: false });
       if (typeof p.model === 'string') pose.setModelQuality(p.model);
@@ -2030,29 +2052,57 @@ export function initQualiaPage() {
   // localStorage key, every CacheStorage cache (the SW + any Strudel
   // off-main-thread caches), and unregisters the service worker — then
   // hard-reloads. Effectively a factory reset for the qualia tab.
+  //
+  // The cache + service-worker half only runs when the site actually answers.
+  // Those caches ARE the app when there is no network: wiping them on a venue
+  // with dead wifi turned "something's wedged" into a blank page with no way
+  // back until the laptop was online again. Offline, only the settings go.
+  async function originReachable() {
+    if (navigator.onLine === false) return false;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 4000);
+    try {
+      // HEAD, not GET: the service worker only answers GETs, so this reaches
+      // the network or fails — it can't be satisfied from a cache.
+      const res = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store', signal: ctl.signal });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   document.getElementById('btn-reset-all')?.addEventListener('click', async (ev) => {
     // Stop the click bubbling to the qp-head data-toggle handler so the
     // card doesn't snap shut underneath the confirm dialog.
     ev.stopPropagation();
     const ok = confirm('Reset qualia: clear all settings + cached assets and reload?');
     if (!ok) return;
+    const online = await originReachable();
+    if (!online && !confirm(
+      'No connection to the site right now.\n\n' +
+      'Settings will be reset, but the offline copy of the app is kept — clearing it now ' +
+      'would leave a blank page until you are back online.\n\nReset settings and reload?'
+    )) return;
     try {
       for (const k of Object.keys(localStorage)) {
         if (k.startsWith('voidstar.qualia')) localStorage.removeItem(k);
       }
     } catch {}
-    try {
-      if ('caches' in window) {
-        const names = await caches.keys();
-        await Promise.all(names.map(n => caches.delete(n)));
-      }
-    } catch {}
-    try {
-      if ('serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map(r => r.unregister()));
-      }
-    } catch {}
+    if (online) {
+      try {
+        if ('caches' in window) {
+          const names = await caches.keys();
+          await Promise.all(names.map(n => caches.delete(n)));
+        }
+      } catch {}
+      try {
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(r => r.unregister()));
+        }
+      } catch {}
+    }
     location.reload();
   });
 
@@ -2512,7 +2562,10 @@ export function initQualiaPage() {
       // User explicitly clicked the audio button — surface failures
       // (mic permission denied, no input device) so they know why
       // nothing happened. Auto-boot path silences this via its own catch.
-      alert(`Could not open microphone: ${err?.message || err}`);
+      // A pill, not alert(): this is one pad press away (hotkey A), and a
+      // modal dialog freezes the stage until someone walks to the laptop.
+      console.warn('[qualia] microphone failed:', err);
+      showRecToastError(`Could not open microphone: ${err?.message || err}`);
     });
   });
   function nextAudioMode() {
@@ -2545,6 +2598,10 @@ export function initQualiaPage() {
       try { await _vocoderRef?.setDevice?.(chosen); } catch {}
       return chosen;
     },
+    onError: (err) => {
+      console.warn('[qualia] mic switch failed:', err);
+      showRecToastError(`Could not switch microphone: ${err?.message || err}`);
+    },
   });
   const camPicker = wirePicker({
     select: camSelect,
@@ -2557,6 +2614,11 @@ export function initQualiaPage() {
       const chosen = await pose.startCamera({ deviceId: id, video: videoEl });
       activateCameraTransform(chosen);
       return chosen;
+    },
+    // cam-next is a pad key and lands here: a pill, never a blocking alert().
+    onError: (err) => {
+      console.warn('[qualia] camera switch failed:', err);
+      showRecToastError(`Could not switch camera: ${err?.message || err}`);
     },
   });
 
@@ -2886,7 +2948,8 @@ export function initQualiaPage() {
       setTimeout(refreshCameraCard, 1200);
       settings.save();
     } catch (err) {
-      alert(`Could not flip camera: ${err.message || err}`);
+      console.warn('[qualia] camera flip failed:', err);
+      showRecToastError(`Could not flip camera: ${err.message || err}`);
     }
   }
   camFlipBtn?.addEventListener('click', flipCameraFacing);
@@ -2935,7 +2998,9 @@ export function initQualiaPage() {
         // dismissed by the OS before the user reads them; the console
         // copy survives so a remote debugger can confirm.
         console.error('[qualia] camera startup failed:', err);
-        alert(`Could not open camera: ${err.message || err}`);
+        // Non-blocking (see the mic handler): the pose toggle and cam-next are
+        // pad keys, and a camera that was unplugged must not stop the show.
+        showRecToastError(`Could not open camera: ${err.message || err}`);
         poseSelect.value = 'off';
       }
     }
@@ -8002,10 +8067,15 @@ export function initQualiaPage() {
   // holds and 'max' is restored on close. Polled on onTick (full rAF rate, not
   // gated by the viz cap) so re-opening is detected even while throttled; acts
   // only on a transition. Tune EDITOR_VIZ_FPS to taste.
+  //
+  // The rig panel is deliberately NOT in this test. It is open for most of a
+  // set (pedalboard, tuner, loops — mini mode and zen included), nobody types
+  // into it, and the cap reaches the projector window and recordings too: with
+  // it counted as an "editor", the whole show ran at 15 fps.
   const EDITOR_VIZ_FPS = 15;
   let _editorViewOpen = null;   // null = unknown, force first sync
   core.onTick(() => {
-    const open = strudel.isOpen() || sequencer.isOpen() || looper.isOpen();
+    const open = strudel.isOpen() || sequencer.isOpen();
     if (open === _editorViewOpen) return;
     _editorViewOpen = open;
     core.setAuxFps(open ? EDITOR_VIZ_FPS : 0);
@@ -8995,7 +9065,7 @@ export function initQualiaPage() {
     // 5. Pose
     if (q.pose) {
       if (typeof q.pose.smoothing === 'number') {
-        poseSmoothingValue = q.pose.smoothing;
+        poseSmoothingValue = clampSmoothing(q.pose.smoothing);
         pose.setSmoothing(poseSmoothingValue);
         const sm  = document.querySelector('[data-qp="pose-smooth"] input[type=range]');
         const smv = document.querySelector('[data-qp="pose-smooth"] .qp-val');
@@ -9941,6 +10011,15 @@ export function initQualiaPage() {
           }
           return;
         }
+        if (sub === 'fragments') {
+          // A Shade fragment (pasted shader code + its knobs). Kept in the
+          // library, never run from here: the performer picks it in Shade.
+          const name = await addFragmentToLibrary(await gdrive.readJson(f.id));
+          if (modalStat) modalStat.textContent = name
+            ? `added "${name}" to the Shade library — pick it there to run it`
+            : `${f.name} is not a fragment`;
+          return;
+        }
         const q = await gdrive.readJson(f.id);
         if (sub === 'qualems') {
           const entry = qualem.addToList(q, q.name);
@@ -10049,6 +10128,9 @@ export function initQualiaPage() {
   // matter what character the OS layout / NumLock / IME resolves it to — so the
   // big knob's CCW detent nudges down even when its char isn't a literal ','.
   // Numpad twins are included because some keymaps send the numpad variants.
+  // The same knobs by character, for pads that send no e.code (see the keydown
+  // switch). These are the only hotkeys allowed to auto-repeat.
+  const KNOB_KEYS = new Set(['[', ']', '-', '=', ',', '.']);
   const KNOB_BY_CODE = {
     BracketLeft:    () => looper.nudgeStripParam?.('delay', 'mix', -0.05),
     BracketRight:   () => looper.nudgeStripParam?.('delay', 'mix', +0.05),
@@ -10281,7 +10363,7 @@ export function initQualiaPage() {
         return true;
       },
       setPoseSmoothing: (v) => {
-        poseSmoothingValue = Math.max(0, Math.min(1, Number(v) || 0));
+        poseSmoothingValue = clampSmoothing(Number(v) || 0);
         pose.setSmoothing(poseSmoothingValue);
         if (smoothInput) smoothInput.value = String(poseSmoothingValue);
         if (smoothVal) smoothVal.textContent = `${Math.round(poseSmoothingValue * 100)}%`;
@@ -10406,6 +10488,20 @@ export function initQualiaPage() {
     81: 'octave',
   };
 
+  // A focused <select> swallows every hotkey (it has to: letters are its
+  // type-ahead), and a select keeps focus after a pick — so choosing a camera,
+  // a device or a preset with the mouse left the pad dead until something else
+  // was clicked. Release focus once a pointer pick lands. A pick made with the
+  // keyboard keeps focus, so arrowing through a closed select still works.
+  let selectKeyAt = 0;
+  document.addEventListener('keydown', (e) => {
+    if (/** @type {Element} */ (e.target)?.tagName === 'SELECT') selectKeyAt = performance.now();
+  }, true);
+  document.addEventListener('change', (e) => {
+    const el = /** @type {HTMLElement} */ (e.target);
+    if (el?.tagName === 'SELECT' && performance.now() - selectKeyAt > 500) el.blur();
+  }, true);
+
   window.addEventListener('keydown', (e) => {
     // Ctrl/Cmd/Alt combos belong to the browser/OS — never let a bare-key hotkey
     // fire on paste, zoom, reload, etc. (Shift IS a hotkey modifier: ⇧V prev fx,
@@ -10437,6 +10533,16 @@ export function initQualiaPage() {
     // so it can't double-fire.
     const knob = KNOB_BY_CODE[e.code];
     if (knob) { knob(); e.preventDefault(); return; }
+
+    // A held key auto-repeats ~30×/s. Every action below is a toggle or a
+    // step, so a pad held a moment too long (or a foot resting on a switch)
+    // flapped a pedal on/off, stepped through a dozen quales, or started and
+    // stopped a recording. Only the knob keys are meant to repeat.
+    if (e.repeat && !KNOB_KEYS.has(e.key)) {
+      // Still ours to swallow: don't let a held Space scroll or Backspace navigate.
+      if (e.key === ' ' || e.key === 'Backspace') e.preventDefault();
+      return;
+    }
 
     switch (e.key.toLowerCase()) {
       case 'v': if (e.shiftKey) padActions.qualePrev(); else padActions.qualeNext(); break;   // quale prev / next
@@ -10588,10 +10694,65 @@ export function initQualiaPage() {
   const midiMonLog  = document.getElementById('midi-mon-log');
   const midiMonBuf = [];          // newest first: { key, text }
   let midiMonRaf = 0;
+  // ── Input filter ──
+  // By default every connected input on every channel drives the pad map, so a
+  // second device on the machine (a synth sending notes, a sequencer's clock
+  // port, an audio interface's own MIDI) could stomp pedals or switch quales.
+  // Two switches, both in the monitor header and both remembered: each input
+  // can be turned off by name, and the pad map can be pinned to one channel.
+  // Ignored messages still show in the monitor, marked as ignored.
+  const MIDI_OFF_KEY = 'voidstar.qualia.midi.off';       // JSON array of input names
+  const MIDI_CH_KEY  = 'voidstar.qualia.midi.channel';   // 0 = any, 1–16
+  const midiOffNames = new Set((() => {
+    try { const v = JSON.parse(localStorage.getItem(MIDI_OFF_KEY) || '[]'); return Array.isArray(v) ? v.filter((n) => typeof n === 'string') : []; }
+    catch { return []; }
+  })());
+  let midiChannel = (() => {
+    try { const n = Number(localStorage.getItem(MIDI_CH_KEY)); return Number.isInteger(n) && n >= 1 && n <= 16 ? n : 0; }
+    catch { return 0; }
+  })();
+  const midiInputName = (input) => input?.name || 'unnamed';
+  /** Why a channel message from this input is ignored, or '' if it is live. */
+  function midiIgnoreReason(input, status) {
+    if (midiOffNames.has(midiInputName(input))) return 'input off';
+    if (midiChannel && ((status & 0x0f) + 1) !== midiChannel) return `not ch${midiChannel}`;
+    return '';
+  }
   function midiMonDevices() {
     if (!midiMonDevs) return;
-    const names = midiAccess ? [...midiAccess.inputs.values()].map((i) => i.name || 'unnamed') : [];
-    midiMonDevs.textContent = names.length ? `// ${names.join(' · ')}` : '// no inputs connected';
+    const inputs = midiAccess ? [...midiAccess.inputs.values()] : [];
+    midiMonDevs.replaceChildren();
+    if (!inputs.length) { midiMonDevs.textContent = '// no inputs connected'; return; }
+    const names = [...new Set(inputs.map(midiInputName))];
+    for (const name of names) {
+      const on = !midiOffNames.has(name);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'midi-dev' + (on ? ' on' : '');
+      b.textContent = name;
+      b.setAttribute('aria-pressed', String(on));
+      b.title = on ? 'Listening to this input — click to ignore it' : 'Ignored — click to listen to this input';
+      b.addEventListener('click', () => {
+        if (midiOffNames.has(name)) midiOffNames.delete(name); else midiOffNames.add(name);
+        try { localStorage.setItem(MIDI_OFF_KEY, JSON.stringify([...midiOffNames])); } catch {}
+        midiMonDevices();
+      });
+      midiMonDevs.append(b);
+    }
+    const sel = document.createElement('select');
+    sel.className = 'midi-ch';
+    sel.title = 'Channel the pad map listens on';
+    for (let c = 0; c <= 16; c++) {
+      const o = document.createElement('option');
+      o.value = String(c); o.textContent = c ? `ch ${c}` : 'any ch';
+      sel.append(o);
+    }
+    sel.value = String(midiChannel);
+    sel.addEventListener('change', () => {
+      midiChannel = Number(sel.value) || 0;
+      try { localStorage.setItem(MIDI_CH_KEY, String(midiChannel)); } catch {}
+    });
+    midiMonDevs.append(sel);
   }
   function midiMonDraw() {
     midiMonRaf = 0;
@@ -10616,6 +10777,8 @@ export function initQualiaPage() {
     }
     const dev = (e.target?.name || 'midi').slice(0, 14);
     const key = `${dev}|${ch}|${what}`;
+    const ignored = midiIgnoreReason(e.target, status);
+    if (ignored) maps = `ignored (${ignored})`;
     const text = `${dev.padEnd(14)} ${what.padEnd(12)} ${String(val).padStart(5)}  ch${String(ch).padEnd(2)} → ${maps || 'unmapped'}`;
     if (midiMonBuf[0]?.key === key) midiMonBuf[0].text = text;
     else { midiMonBuf.unshift({ key, text }); midiMonBuf.length = Math.min(midiMonBuf.length, MIDI_MON_LINES); }
@@ -10630,6 +10793,8 @@ export function initQualiaPage() {
   function onMIDIMessage(e) {
     midiMonPush(e);
     const [status, d1, d2] = e.data;
+    if (status >= 0xf0) return;                    // clock / sysex / active sensing: never mapped
+    if (midiIgnoreReason(e.target, status)) return;
     const type = status & 0xf0;
     // Note-On (buttons) — fire the mapped pad action on press. A Note-On
     // with velocity 0 is the conventional Note-Off, so ignore it; Note-Off
@@ -10925,6 +11090,16 @@ export function initQualiaPage() {
       if (fallback) await core.setActive(fallback.id);
     }
     core.start();
+
+    // The Code quale's source text is a separate ~5 MB chunk, fetched on first
+    // use. Pull it once the rig has settled so the service worker holds it and
+    // the quale still opens at a venue with no network. Fetch only — nothing
+    // is built until the quale is activated.
+    setTimeout(() => {
+      if (navigator.onLine === false) return;
+      const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 2000));
+      idle(() => { preloadCodeSource(); }, { timeout: 10000 });
+    }, 20000);
 
     // Entanglement — audience participation layer. Self-mounts its launcher
     // (stage card), QR/moderation modal, and crowd HUD, and registers the

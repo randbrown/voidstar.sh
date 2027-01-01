@@ -12,7 +12,8 @@
 import { emptyPoseFrame } from './field.js';
 import { loadVision } from './vision-loader.js';
 import { getMirror, getRotation } from './video.js';
-import { cleanBodies, matchBodies, isUpright, nearHands } from './pose-sanity.js';
+import { cleanBodies, matchBodies, isUpright, samePerson, nearHands } from './pose-sanity.js';
+import { smoothingCurve, clampSmoothing, SMOOTH_DEFAULT } from './pose-smooth.js';
 
 // Model versions pinned ('1', not 'latest') so an upstream reissue can't
 // change pose behavior between soundcheck and the set. Mirrors pose-worker.js
@@ -37,8 +38,6 @@ const LM = {
   L_KNEE:     25, R_KNEE:     26,
   L_ANKLE:    27, R_ANKLE:    28,
 };
-
-const SMOOTH_SLOPE = 22;
 
 function emptyLandmark() { return { x: 0.5, y: 0.5, z: 0, visibility: 0 }; }
 
@@ -97,7 +96,7 @@ export function createPose() {
   // instead of letting the next person slide into it.
   let smoothedSeen = [];
 
-  let smoothing = 0.5;
+  let smoothing = SMOOTH_DEFAULT;   // 0…2, see pose-smooth.js
   let numPoses  = 3;
   // Uniform scale applied to every landmark, about the FRAME centre (0.5, 0.5),
   // on the way out of the pipeline. A close camera renders the body bigger than
@@ -579,7 +578,10 @@ export function createPose() {
   async function buildLandmarker() {
     // Worker path: (re)configure the off-thread landmarker, resolve on 'ready'.
     if (ensureWorker()) {
-      workerReady = false;
+      // workerReady is left as it is: a worker that is already tracking keeps
+      // getting frames and answers them with its current model until the new
+      // one is built (pose-worker.js swaps, then closes the old). A fresh
+      // worker starts not-ready and flips on its first 'ready'.
       await new Promise((resolve) => {
         const onReady = (e) => {
           const ty = e.data?.type;
@@ -619,15 +621,18 @@ export function createPose() {
   // BlazePose's flickering near-duplicates that was a jump every few frames.
   function smoothLandmarks(fresh, t) {
     const { slots, extra } = matchBodies(fresh, smoothed);
-    const k = smoothing;
-    const minA = Math.pow(1 - k, 1.8) * 0.97 + 0.03;
-    const maxA = Math.pow(1 - k, 0.3) * 0.75 + 0.25;
+    const { minA, maxA, slope } = smoothingCurve(smoothing);
     const next = [], seen = [];
     for (let p = 0; p < smoothed.length; p++) {
       const j = slots[p];
       const dst = smoothed[p];
       if (j < 0) {
-        // Not seen this frame: hold the slot through the linger window.
+        // Not seen this frame: hold the slot through the linger window —
+        // unless a body seen this frame is this same person (it went to
+        // another slot). Lingering then would draw two skeletons on one
+        // body, and with the model flipping between two reads of a close-up
+        // each slot kept getting refreshed, so the double never cleared.
+        if (fresh.some(f => samePerson(dst, f))) continue;
         if (t - (smoothedSeen[p] ?? t) <= lingerMs) { next.push(dst); seen.push(smoothedSeen[p] ?? t); }
         continue;
       }
@@ -637,7 +642,7 @@ export function createPose() {
         const a = src[i], b = dst[i];
         const dx = a.x - b.x, dy = a.y - b.y;
         const speed = Math.sqrt(dx * dx + dy * dy);
-        let alpha = minA + speed * SMOOTH_SLOPE;
+        let alpha = minA + speed * slope;
         if (alpha > maxA) alpha = maxA;
         b.x += (a.x - b.x) * alpha;
         b.y += (a.y - b.y) * alpha;
@@ -1498,7 +1503,7 @@ export function createPose() {
     return detectZoom;
   }
 
-  function setSmoothing(v) { smoothing = Math.max(0, Math.min(1, v)); }
+  function setSmoothing(v) { smoothing = clampSmoothing(v); }
   function setLingerMs(v)  { lingerMs = Math.max(0, v | 0); }
   /** Uniform pose scale about the frame centre. 1 = raw landmarks. Clamped
    *  wider than the panel slider so code/pattern control can push further. */

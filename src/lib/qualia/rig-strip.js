@@ -568,6 +568,8 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   const epPre   = ctx.createGain();
   const epShaper = ctx.createWaveShaper();
   const epPost  = ctx.createGain();
+  // Unity except for the few ms around a pedal on/off swap (see stompSwap).
+  const stompDuck = ctx.createGain();
   // Sat: in → [dry] + [pre → soft knee → wet] → level
   const satIn   = ctx.createGain();
   const satDry  = ctx.createGain();
@@ -774,7 +776,9 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   bloomPre.connect(bloomShaper); bloomShaper.connect(bloomPost); bloomPost.connect(bloomLp);
   bloomLp.connect(epLow); epLow.connect(epHigh); epHigh.connect(epPre);
   epPre.connect(epShaper); epShaper.connect(epPost);
-  epPost.connect(springIn);
+  // After the last drive/boost shaper, before the spring, amp and time fx — so
+  // a swap is covered while reverb and delay tails ring straight through it.
+  epPost.connect(stompDuck); stompDuck.connect(springIn);
   springIn.connect(springDry); springDry.connect(springSum);
   springIn.connect(springDwell);
   springDwell.connect(springDrive);
@@ -830,27 +834,83 @@ export function createRigStrip(ctx, cfg, opts = {}) {
 
   panner.connect(output);
 
+  // A worklet processor that throws is dead for good: its node outputs silence
+  // from then on. The octave sits IN SERIES with the whole rig, and at mix 1
+  // the amp's wet path is the whole signal — so either one dying muted the
+  // guitar mid-song with nothing to say why. Route around it instead.
+  if (octave) {
+    const dead = octave;
+    dead.onprocessorerror = () => {
+      console.error('[rig] octave processor crashed — pedal bypassed, signal routed around it');
+      try { geqLevel.disconnect(dead); } catch {}
+      try { dead.disconnect(); } catch {}
+      try { geqLevel.connect(compIn); } catch {}
+      if (octave === dead) octave = null;
+      try { opts.onFault?.('octave', 'octave pedal crashed — bypassed'); } catch {}
+    };
+  }
+  if (neural) {
+    const dead = neural;
+    dead.onprocessorerror = () => {
+      console.error('[rig] amp processor crashed — amp bypassed, dry path restored');
+      try { dead.disconnect(); } catch {}
+      if (neural === dead) neural = null;
+      const ack = ampAck; ampAck = null;
+      try { ack?.reject(new Error('the amp processor crashed')); } catch {}
+      ampLoaded = false;
+      applyAmp();   // not active → dry at unity, wet to zero
+      try { opts.onFault?.('amp', 'amp model crashed — bypassed, reload the capture'); } catch {}
+    };
+  }
+
   delayDry.gain.value = 1;
   reverbDry.gain.value = 1;
   springDry.gain.value = 1;
 
-  // ── IR generation (debounced rebuild when decay changes) ──
-  let irDecay = -1;
-  function buildIR(decay) {
-    const d = clamp(decay, 0.1, 8);
-    if (d === irDecay) return;
-    irDecay = d;
+  // ── Reverb IR: decaying noise, cached and debounced like the spring tank ──
+  // It used to be regenerated — up to 8 s of stereo noise, on the main thread —
+  // on EVERY tick of the decay knob, and swapped in at once: a drag was a
+  // string of main-thread stalls, each one cutting the ringing tail, and since
+  // the noise was random every tick also changed the reverb's character. Now a
+  // decay value always maps to the same tail (seeded noise), recent ones are
+  // cached, and a fresh build waits for the knob to settle.
+  const irCache = new Map();   // decay (0.05 s steps) -> AudioBuffer
+  let irDecay = -1, irTimer = 0, irIdleTimer = 0;
+  function irBufferFor(d) {
+    let ir = irCache.get(d);
+    if (ir) return ir;
     const sr = ctx.sampleRate;
     const len = Math.max(1, Math.floor(sr * d));
-    const ir = ctx.createBuffer(2, len, sr);
+    ir = ctx.createBuffer(2, len, sr);
     for (let ch = 0; ch < 2; ch++) {
       const data = ir.getChannelData(ch);
+      // mulberry32 — a different fixed seed per channel keeps the tail wide.
+      let a = (0x9e3779b9 ^ (ch * 0x85ebca6b)) >>> 0;
       for (let i = 0; i < len; i++) {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let r = Math.imul(a ^ (a >>> 15), 1 | a);
+        r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+        const noise = ((r ^ (r >>> 14)) >>> 0) / 2147483648 - 1;
         const t = i / len;
-        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 2.6);
+        data[i] = noise * Math.pow(1 - t, 2.6);
       }
     }
-    try { convolver.buffer = ir; } catch {}
+    irCache.set(d, ir);
+    if (irCache.size > 6) irCache.delete(irCache.keys().next().value);
+    return ir;
+  }
+  function buildIR(decay) {
+    const d = Math.round(clamp(decay, 0.1, 8) * 20) / 20;
+    if (d === irDecay) return;
+    clearTimeout(irTimer);
+    const swap = () => {
+      irDecay = d;
+      try { convolver.buffer = irBufferFor(d); } catch {}
+    };
+    // An empty convolver (first engage) or a cached tail goes straight in; a
+    // fresh build during a knob drag waits for the knob to settle.
+    if (convolver.buffer == null || irCache.has(d)) swap();
+    else irTimer = setTimeout(swap, 150);
   }
 
   // Spring IR — synthesized (spring-reverb.js), ~0.1–0.2 s of main-thread
@@ -931,7 +991,63 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     if (volControl) { volGain.gain.setValueAtTime(0, t); volControl.connect(volGain.gain); }
     else applyVol();
   }
-  function applyEarth() {
+  // ── Stomp swaps ──
+  // Turning a drive or boost on/off swaps its shaper's curve AND its
+  // oversampling in one step: the waveform jumps, and the resampler's group
+  // delay (2–4 ms) appears or vanishes mid-note. That is a click no gain glide
+  // can hide — measured at −10…−19 dBFS on a −12 dBFS tone. So the swap is
+  // done the way a digital pedal does it: the dry path dips to silence for a
+  // few ms (stompDuck), the swap lands in the gap, and the level comes back.
+  // Reverb/delay tails are downstream of the duck and ring through it.
+  //
+  // The whole dip is scheduled on the audio clock up front, with its own way
+  // back to unity, so a stalled main thread can never leave the rig muted: if
+  // the swap timer runs late, the level has already returned (and the swap
+  // clicks as it used to). When the timer runs on time it pulls the return in
+  // to just after the swap, keeping the gap short (~20 ms end to end).
+  const DUCK_DOWN = 0.003, DUCK_UP = 0.010, DUCK_SETTLE = 0.004, DUCK_FAILSAFE = 0.060;
+  const DUCK_SWAP_MS = 7;
+  let built = false;       // false while the strip is being built: apply directly
+  let duckFns = null, duckTimer = 0;
+  function stompSwap(fn) {
+    if (duckFns) { duckFns.push(fn); return; }   // a swap is already in flight: ride its gap
+    duckFns = [fn];
+    const g = stompDuck.gain, t = ctx.currentTime;
+    try {
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(g.value, t);
+      g.linearRampToValueAtTime(0, t + DUCK_DOWN);
+      g.setValueAtTime(0, t + DUCK_FAILSAFE);
+      g.linearRampToValueAtTime(1, t + DUCK_FAILSAFE + DUCK_UP);
+    } catch {}
+    duckTimer = setTimeout(() => {
+      const fns = duckFns; duckFns = null; duckTimer = 0;
+      for (const f of fns) { try { f(true); } catch (e) { console.warn('[rig] stomp swap failed:', e); } }
+      const t2 = ctx.currentTime;
+      try {
+        g.cancelScheduledValues(t2);
+        g.setValueAtTime(g.value, t2);               // 0 on time; partway back if we ran late
+        g.setValueAtTime(g.value, t2 + DUCK_SETTLE); // the swap lands on the next render quantum
+        g.linearRampToValueAtTime(1, t2 + DUCK_SETTLE + DUCK_UP);
+      } catch { try { g.value = 1; } catch {} }
+    }, DUCK_SWAP_MS);
+  }
+  /** Run a stage's apply — inside a duck if it is about to swap `shaper`'s
+   *  oversampling (= the stage is being switched on or off). */
+  function stomp(shaper, on, overs, applyNow) {
+    const swapping = shaper.oversample !== (on ? overs : 'none');
+    if (built && swapping) stompSwap(applyNow);
+    else applyNow(swapping);
+  }
+  // Knob moves glide (~10 ms); values set as part of a swap, or while the strip
+  // is being built, land at once.
+  const put = (param, v, now) => {
+    if (now || !built) param.value = v;
+    else param.setTargetAtTime(v, ctx.currentTime, 0.01);
+  };
+
+  function applyEarth() { stomp(earthShaper, state.earth.on, '4x', applyEarthNow); }
+  function applyEarthNow(swapping = false) {
     const d = state.earth, t = ctx.currentTime;
     applyEarthGate();   // the pedal's gate is only live while the pedal is on
     setOversample(earthShaper, d.on ? '4x' : 'none');
@@ -940,28 +1056,29 @@ export function createRigStrip(ctx, cfg, opts = {}) {
       // curve = null is the spec's true bypass (a curve would clamp a hot
       // input at the edge of its span).
       earthShaper.curve = null;
-      earthPre.gain.value = 1; earthPost.gain.value = 1;
-      earthTone.frequency.value = 20000;
+      put(earthPre.gain, 1, swapping); put(earthPost.gain, 1, swapping);
+      put(earthTone.frequency, 20000, swapping);
       return;
     }
     const drive = clamp(d.drive, 0, 1), level = clamp(d.level, 0, 1), tone = clamp(d.tone, 0, 1);
     // Earth Drive — asymmetric JFET soft clip, transparent and touch-dynamic.
     const G = earthGainFor(drive);
     if (earthShaper.curve !== EARTH_CURVE) earthShaper.curve = EARTH_CURVE;
-    earthPre.gain.value = G / DRIVE_SPAN;
-    earthTone.frequency.value = 1200 * Math.pow(2, tone * 3.2);   // ~1.2k..11k
-    earthPost.gain.value = (level * 2) / refGain((x) => earthFn(G * x));   // unity at the reference level
+    put(earthPre.gain, G / DRIVE_SPAN, swapping);
+    put(earthTone.frequency, 1200 * Math.pow(2, tone * 3.2), swapping);   // ~1.2k..11k
+    put(earthPost.gain, (level * 2) / refGain((x) => earthFn(G * x)), swapping);   // unity at the reference level
   }
-  function applyMetal() {
+  function applyMetal() { stomp(metalShaper1, state.metal.on, '4x', applyMetalNow); }
+  function applyMetalNow(swapping = false) {
     const d = state.metal, t = ctx.currentTime;
     applyMetalGate();   // ditto — see applyEarth
     setOversample(metalShaper1, d.on ? '4x' : 'none');
     setOversample(metalShaper2, d.on ? '4x' : 'none');
     metalHp.frequency.setTargetAtTime(d.on ? 110 : 2, t, 0.01);
-    mLow.gain.value = 0; mMid.gain.value = 0; mHigh.gain.value = 0;
     if (!d.on) {
       metalShaper1.curve = null; metalShaper2.curve = null;
-      metalPre.gain.value = 1; metalStage.gain.value = 1; metalPost.gain.value = 1;
+      put(mLow.gain, 0, swapping); put(mMid.gain, 0, swapping); put(mHigh.gain, 0, swapping);
+      put(metalPre.gain, 1, swapping); put(metalStage.gain, 1, swapping); put(metalPost.gain, 1, swapping);
       return;
     }
     const drive = clamp(d.drive, 0, 1), level = clamp(d.level, 0, 1);
@@ -969,13 +1086,13 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     // parametric mid (the heart of the MT-2's voice).
     const [g1, g2] = metalGainsFor(drive);
     if (metalShaper1.curve !== METAL_CURVE) { metalShaper1.curve = METAL_CURVE; metalShaper2.curve = METAL_CURVE; }
-    metalPre.gain.value = g1 / DRIVE_SPAN;
-    metalStage.gain.value = g2 / DRIVE_SPAN;
-    mLow.gain.value  = clamp(d.low, -15, 15);
-    mMid.frequency.value = clamp(d.midFreq, 200, 5000);
-    mMid.gain.value  = clamp(d.mid, -15, 15);
-    mHigh.gain.value = clamp(d.high, -15, 15);
-    metalPost.gain.value = (level * 2) / refGain((x) => Math.tanh(g2 * Math.tanh(g1 * x)));   // unity at the reference level
+    put(metalPre.gain, g1 / DRIVE_SPAN, swapping);
+    put(metalStage.gain, g2 / DRIVE_SPAN, swapping);
+    put(mLow.gain, clamp(d.low, -15, 15), swapping);
+    put(mMid.frequency, clamp(d.midFreq, 200, 5000), swapping);
+    put(mMid.gain, clamp(d.mid, -15, 15), swapping);
+    put(mHigh.gain, clamp(d.high, -15, 15), swapping);
+    put(metalPost.gain, (level * 2) / refGain((x) => Math.tanh(g2 * Math.tanh(g1 * x))), swapping);   // unity at the reference level
   }
   // Boost pedals. Each is live whenever its own toggle is on (independent of
   // the solo switch). Gains glide (~10 ms) so a stomp doesn't click; the
@@ -984,7 +1101,8 @@ export function createRigStrip(ctx, cfg, opts = {}) {
   const glide = (param, v) => param.setTargetAtTime(v, ctx.currentTime, BOOST_TC);
   const voiceLive = (id) => !!state[id].on;
   const dbToGain = (db) => Math.pow(10, db / 20);
-  function applyBoostMid() {
+  function applyBoostMid() { stomp(midShaper, voiceLive('boostMid'), '2x', applyBoostMidNow); }
+  function applyBoostMidNow() {
     const d = state.boostMid, live = voiceLive('boostMid'), H = BOOST_HEADROOM;
     setOversample(midShaper, live ? '2x' : 'none');
     setOversample(midCleanShaper, live ? '2x' : 'none');
@@ -1004,7 +1122,8 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     glide(midTone.frequency, 1000 * Math.pow(2, clamp(d.tone, 0, 1) * 2.6));   // ~1k…6k
     glide(midPost.gain, clamp(d.level, 0, 1) * 2 * BOOST_MID_TRIM);
   }
-  function applyBoostBloom() {
+  function applyBoostBloom() { stomp(bloomShaper, voiceLive('boostBloom'), '2x', applyBoostBloomNow); }
+  function applyBoostBloomNow() {
     const d = state.boostBloom, live = voiceLive('boostBloom'), H = BOOST_HEADROOM;
     setOversample(bloomShaper, live ? '2x' : 'none');
     if (!live) {
@@ -1020,7 +1139,8 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     glide(bloomPost.gain, H);
     glide(bloomLp.frequency, 9000);                                 // takes the fizz off the top
   }
-  function applyBoostEp() {
+  function applyBoostEp() { stomp(epShaper, voiceLive('boostEp'), '2x', applyBoostEpNow); }
+  function applyBoostEpNow() {
     const d = state.boostEp, live = voiceLive('boostEp'), H = BOOST_HEADROOM;
     setOversample(epShaper, live ? '2x' : 'none');
     if (!live) {
@@ -1034,7 +1154,8 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     glide(epPre.gain, dbToGain(clamp(d.gain, 0, 1) * 20) / H);   // 0…+20 dB
     glide(epPost.gain, H);
   }
-  function applyBoostSat() {
+  function applyBoostSat() { stomp(satShaper, voiceLive('boostSat'), '2x', applyBoostSatNow); }
+  function applyBoostSatNow() {
     const d = state.boostSat, live = voiceLive('boostSat'), H = BOOST_HEADROOM;
     setOversample(satShaper, live ? '2x' : 'none');
     setOversample(satDryShaper, live ? '2x' : 'none');
@@ -1166,14 +1287,14 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     const t = clamp(state.delay.time, 0.01, 2);
     delayL.delayTime.setTargetAtTime(t, ctx.currentTime, 0.02);
     delayR.delayTime.setTargetAtTime(t, ctx.currentTime, 0.02);
-    delayFb.gain.value = on ? clamp(state.delay.feedback, 0, 0.95) : 0;
+    put(delayFb.gain, on ? clamp(state.delay.feedback, 0, 0.95) : 0);
     // A solo adds its `delay` offset on top of the performer's mix — applied
     // here, never written back, so saved tones keep the un-soloed mix.
     // It rides the SEND (what goes into the line), with the return left open,
     // so leaving a solo doesn't cut the echoes of its last note.
     const solo = state.boost.on ? clamp(state.boost.delay, 0, 0.5) : 0;
     delaySend.gain.setTargetAtTime(on ? clamp(clamp(state.delay.mix, 0, 1) + solo, 0, 1) : 0, ctx.currentTime, 0.01);
-    delayWet.gain.value = on ? 1 : 0;
+    put(delayWet.gain, on ? 1 : 0);
   }
   // A bypassed convolver still convolves (at zero wet gain) — a multi-second
   // IR is real CPU for nothing, so the buffer is dropped shortly after bypass
@@ -1203,12 +1324,35 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     springWet.gain.setTargetAtTime(SPRING_RETURN * clamp(d.mix, 0, 1) / Math.pow(pre, 0.75), t, 0.01);
   }
   function applyReverb() {
-    buildIR(state.reverb.decay);
-    reverbWet.gain.value = state.reverb.on ? clamp(state.reverb.mix, 0, 1) : 0;
+    const on = state.reverb.on;
+    put(reverbWet.gain, on ? clamp(state.reverb.mix, 0, 1) : 0);
+    clearTimeout(irIdleTimer);
+    if (!on) {
+      // Same as the spring: a bypassed convolver still convolves its whole IR
+      // at zero wet gain, so drop the buffer once the wet fade is done.
+      clearTimeout(irTimer);
+      irIdleTimer = setTimeout(() => {
+        if (state.reverb.on) return;
+        try { convolver.buffer = null; } catch {}
+        irDecay = -1;
+      }, 300);
+      return;
+    }
+    buildIR(state.reverb.decay);   // built lazily on first engage
   }
+  let ampBypassTimer = 0;
   function applyAmp() {
     const active = state.amp.on && ampLoaded && !!neural;
-    if (neural) { try { neural.port.postMessage({ cmd: 'bypass', on: !active }); } catch {} }
+    // Bypassed, the processor passes its (driven) input straight through — a
+    // different signal from the model's output. Engaging, wake the model at
+    // once (the wet gain is still near zero); bypassing, let the wet gain fade
+    // out first, then stop the model.
+    clearTimeout(ampBypassTimer);
+    if (neural) {
+      const send = () => { try { neural.port.postMessage({ cmd: 'bypass', on: !active }); } catch {} };
+      if (active || !built) send();
+      else ampBypassTimer = setTimeout(send, 80);
+    }
     const mix = clamp(state.amp.mix, 0, 1);
     // The normalisation trim rides with the CAPTURE, not the strip, so swapping
     // captures level-matches on its own and `level` stays the performer's knob.
@@ -1217,9 +1361,9 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     // INTO the model (how hard it's hit), never the dry blend; `gain` stays the
     // performer's relative drive on top of it.
     const cal = (state.amp.cal !== false && ampInputDbu != null) ? calTrimFor(ampInputDbu, interfaceDbu) : 1;
-    ampDrive.gain.value = clamp(state.amp.gain, 0, 4) * cal;   // input drive into the model
-    ampDry.gain.value = active ? (1 - mix) : 1;
-    ampWet.gain.value = active ? mix * clamp(state.amp.level, 0, 2) * norm : 0;
+    put(ampDrive.gain, clamp(state.amp.gain, 0, 4) * cal);   // input drive into the model
+    put(ampDry.gain, active ? (1 - mix) : 1);
+    put(ampWet.gain, active ? mix * clamp(state.amp.level, 0, 2) * norm : 0);
   }
   // The processor reports the outcome of every load. Without this a backend that
   // refuses to initialise leaves the amp silently transparent — the failure mode
@@ -1273,16 +1417,31 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     }
     return seq === ampLoadSeq;
   }
+  let cabIdleTimer = 0;
   function applyCab() {
     // Transparent until an IR is loaded; bypass (or no IR) = full dry, no wet.
     const active = state.cab.on && !!cabBuf;
     const mix = clamp(state.cab.mix, 0, 1);
-    cabDry.gain.value = active ? (1 - mix) : 1;
-    cabWet.gain.value = active ? mix * clamp(state.cab.level, 0, 2) : 0;
+    put(cabDry.gain, active ? (1 - mix) : 1);
+    put(cabWet.gain, active ? mix * clamp(state.cab.level, 0, 2) : 0);
+    // Like the spring and the reverb: a bypassed convolver still convolves, so
+    // the IR is only installed while the cab is on, and dropped once the wet
+    // fade is done.
+    clearTimeout(cabIdleTimer);
+    if (active) {
+      if (cabConv.buffer !== cabBuf) { try { cabConv.buffer = cabBuf; } catch {} }
+    } else if (cabConv.buffer) {
+      cabIdleTimer = setTimeout(() => {
+        if (state.cab.on && cabBuf) return;
+        try { cabConv.buffer = null; } catch {}
+      }, 300);
+    }
   }
   function setCabBuffer(buf) {
     cabBuf = buf || null;
-    try { cabConv.buffer = cabBuf; } catch {}
+    // A new IR while the cab is on swaps straight in; otherwise applyCab
+    // installs it when the cab is engaged.
+    if (state.cab.on || !cabBuf) { try { cabConv.buffer = cabBuf; } catch {} }
     applyCab();
   }
   // The interface's instrument-input level (dBu at 0 dBFS) — a property of the
@@ -1305,6 +1464,7 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     comp: applyComp, eq: applyEq, geq: applyGeq, peq: applyPeq, spring: applySpring, amp: applyAmp, cab: applyCab, delay: applyDelay, reverb: applyReverb, pan: applyPan };
 
   applyAll();
+  built = true;
 
   function setParam(stage, param, value) {
     if (!state[stage]) return;
@@ -1364,7 +1524,7 @@ export function createRigStrip(ctx, cfg, opts = {}) {
                      mLow, mMid, mHigh, metalPost,
                      midIn, midClean, midCleanPre, midCleanShaper, midHp, midPre, midShaper, midDrv, midSum, midTone, midPost,
                      bloomHp, bloomBody, bloomPre, bloomShaper, bloomPost, bloomLp,
-                     epLow, epHigh, epPre, epShaper, epPost,
+                     epLow, epHigh, epPre, epShaper, epPost, stompDuck,
                      satIn, satDry, satDryPre, satDryShaper, satPre, satShaper, satWet, satSum, satPost,
                      springIn, springDry, springDwell, springDrive, springConv, springTone, springWet, springSum,
                      ampIn, ampDrive, ampDry, ampWet, ampSum,
@@ -1382,6 +1542,8 @@ export function createRigStrip(ctx, cfg, opts = {}) {
     // weight buffers GC instead of running for the AudioContext's lifetime —
     // the strip is rebuilt on every capture reopen.
     clearTimeout(springTimer); clearTimeout(springIdleTimer);
+    clearTimeout(irTimer); clearTimeout(irIdleTimer);
+    clearTimeout(duckTimer); clearTimeout(ampBypassTimer); clearTimeout(cabIdleTimer);
     try { neural?.port?.postMessage({ cmd: 'dispose' }); } catch {}
     try { neural?.disconnect(); } catch {}
     try { octave?.port?.postMessage({ cmd: 'dispose' }); } catch {}

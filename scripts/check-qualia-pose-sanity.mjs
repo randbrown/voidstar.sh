@@ -8,7 +8,8 @@
 // bodies; both frames returned two or three near-duplicates of the performer
 // whose count changed from frame to frame.
 
-import { isPlausibleBody, isUpright, dedupeBodies, cleanBodies, matchBodies, nearHands } from '../src/lib/qualia/pose-sanity.js';
+import { smoothingCurve, clampSmoothing, SMOOTH_MAX, SMOOTH_DEFAULT } from '../src/lib/qualia/pose-smooth.js';
+import { isPlausibleBody, isUpright, dedupeBodies, cleanBodies, matchBodies, samePerson, nearHands } from '../src/lib/qualia/pose-sanity.js';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -70,7 +71,30 @@ check('two people side by side both stay', dedupeBodies([good, other]).length ==
 check('cleanBodies drops the ghost and folds the copies',
   cleanBodies([ghost, good, chin, goodDup]).length === 1);
 
+// Close-up at a desk (Jan 2027): the performer fills the frame, shoulders at
+// the bottom edge. Two reads agree on the face and disagree on the shoulders.
+const closeUp  = body({ n: [0.515, 0.57], sL: [0.67, 0.69], sR: [0.43, 0.71], hL: [0.66, 1.30], hR: [0.45, 1.31] });
+const closeDup = body({ n: [0.510, 0.575], sL: [0.72, 0.93], sR: [0.44, 0.96], hL: [0.70, 1.45], hR: [0.46, 1.46], vis: 0.6 });
+check('the close-up copies are over half a span apart at the shoulders',
+  Math.hypot(0.55 - 0.58, 0.70 - 0.945) > 0.28 * 0.5);
+check('same head, different shoulders is one person', samePerson(closeUp, closeDup));
+check('…and folds to the confident copy', dedupeBodies([closeDup, closeUp]).length === 1 && dedupeBodies([closeDup, closeUp])[0] === closeUp);
+{
+  // Someone standing behind: a small body whose head sits right beside the
+  // performer's in 2D (within the head radius), shoulders well clear.
+  const behind = body({ n: [0.47, 0.53], sL: [0.50, 0.57], sR: [0.44, 0.57], hL: [0.49, 0.69], hR: [0.45, 0.69] });
+  check('a much smaller body behind the performer stays a person', !samePerson(closeUp, behind) && dedupeBodies([closeUp, behind]).length === 2);
+  check('two people side by side are not the same person', !samePerson(good, other));
+}
+
 section('matching');
+{
+  // The shoulder estimate jumps by more than a span while the head stays put:
+  // the fresh body must take the tracked slot, not join as a second skeleton.
+  const jumped = body({ n: [0.515, 0.57], sL: [0.74, 1.00], sR: [0.42, 1.02], hL: [0.70, 1.5], hR: [0.46, 1.5] });
+  const { slots, extra } = matchBodies([jumped], [closeUp]);
+  check('a shoulder jump under a steady head keeps the slot', slots[0] === 0 && extra.length === 0, JSON.stringify({ slots, extra }));
+}
 {
   const prev = [good, other];
   // The model returns them in the other order this frame, slightly moved.
@@ -100,6 +124,33 @@ section('hand anchor — camera 2 keeps a body only near a tracked hand');
   // The pedal-rod ghost: small, low in the frame, hands up on the keyboard.
   const rodGhost = withWrists(shift(body({ n: [0.42, 0.85], sL: [0.46, 0.82], sR: [0.38, 0.83], hL: [0.45, 0.95], hR: [0.39, 0.95] }), 0, 0), [0.47, 0.9], [0.37, 0.9]);
   check('the pedal-rod ghost is dropped while your hands are on the keyboard', !nearHands(rodGhost, [hand(0.66, 0.55), hand(0.62, 0.6)]));
+}
+
+section('smoothing curve');
+{
+  const near = (a, b, e = 1e-9) => Math.abs(a - b) < e;
+  // 0…1 is the curve the slider always had (saved settings keep their feel).
+  const legacy = (k) => ({ minA: Math.pow(1 - k, 1.8) * 0.97 + 0.03, maxA: Math.pow(1 - k, 0.3) * 0.75 + 0.25 });
+  check('0…1 matches the original curve', [0, 0.25, 0.5, 0.7, 1].every((k) => {
+    const a = smoothingCurve(k), b = legacy(k);
+    return near(a.minA, b.minA) && near(a.maxA, b.maxA) && a.slope === 22;
+  }));
+  check('0 is raw (alpha 1)', smoothingCurve(0).minA === 1 && smoothingCurve(0).maxA === 1);
+  const below = smoothingCurve(1), above = smoothingCurve(1 + 1e-9);   // the two branches meet at 1
+  check('no step at the old maximum', near(below.minA, above.minA, 1e-4) && near(below.maxA, above.maxA, 1e-3) && near(below.slope, above.slope, 1e-3));
+  let mono = true, prev = smoothingCurve(0);
+  for (let k = 0.01; k <= SMOOTH_MAX + 1e-9; k += 0.01) {
+    const c = smoothingCurve(k);
+    if (c.minA > prev.minA + 1e-12 || c.maxA > prev.maxA + 1e-12 || c.minA > c.maxA) mono = false;
+    prev = c;
+  }
+  check('more smoothing never means a faster filter', mono);
+  const top = smoothingCurve(SMOOTH_MAX);
+  check('the top still moves (cap 0.08, floor 0.01)', near(top.maxA, 0.08) && near(top.minA, 0.01));
+  check('the "really moved" threshold stays near 1% of the frame past 1',
+    [1, 1.5, 2].every((k) => { const c = smoothingCurve(k); const e = (c.maxA - c.minA) / c.slope; return e > 0.008 && e < 0.011; }));
+  check('default is the old maximum', SMOOTH_DEFAULT === 1 && SMOOTH_MAX === 2);
+  check('out-of-range and junk values clamp', clampSmoothing(5) === 2 && clampSmoothing(-1) === 0 && clampSmoothing('x') === SMOOTH_DEFAULT && smoothingCurve(9).maxA === top.maxA);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall pose-sanity checks passed');

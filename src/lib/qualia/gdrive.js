@@ -38,7 +38,7 @@ const FOLDER_MIME      = 'application/vnd.google-apps.folder';
 // typo doesn't silently scatter files into a new folder. Section names mirror
 // the qualem QUALEM_SECTIONS keys in page-init.js.
 export const SUBFOLDERS = [
-  'qualems', 'bundles', 'video',
+  'qualems', 'bundles', 'video', 'fragments',
   'rig', 'fx', 'overlay', 'camWalk', 'audio', 'pose', 'camera',
   'sequencer', 'strudel', 'vocoder', 'auto',
 ];

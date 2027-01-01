@@ -194,13 +194,17 @@
  *           on). Worker-only, best-effort: on the main-thread pose fallback
  *           or a failed model fetch, `field.pose.hands` simply stays null,
  *           so the quale must degrade (e.g. to pose fingertips 19-22).
- * @property {(canvas:HTMLCanvasElement, opts:{ gl?:WebGL2RenderingContext, ctx?:CanvasRenderingContext2D, renderer?:any, paramsContainer?:HTMLElement, applyPreset?:(name:string) => boolean }) => Promise<QFXInstance>|QFXInstance} create
+ * @property {(canvas:HTMLCanvasElement, opts:{ gl?:WebGL2RenderingContext, ctx?:CanvasRenderingContext2D, renderer?:any, paramsContainer?:HTMLElement, applyPreset?:(name:string) => boolean, panel?:{ relabel:(id:string, text:string) => void, setHidden:(id:string, hidden:boolean) => void } }) => Promise<QFXInstance>|QFXInstance} create
  *           `paramsContainer` is the same DOM node the auto-generated param
  *           panel renders into. Quales with extra UI (file pickers, playlist
  *           editors) may append custom controls to it. Cleared on fx switch.
  *           `applyPreset(name)` mirrors the page's preset application path —
  *           updates all sliders + field.params atomically from the named
  *           factory preset. Returns false if no such preset exists.
+ *           `panel.relabel(id, text)` / `panel.setHidden(id, hidden)` rename
+ *           or hide a row of the auto-generated panel (the param id and its
+ *           value are untouched) — for slots whose meaning changes, e.g.
+ *           Shade's `k1…k8`.
  */
 
 export {};

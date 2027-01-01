@@ -16,7 +16,14 @@
 
 import { makeUniformGetter } from '../../webgl.js';
 
-export function makeBuilder(gl) {
+/**
+ * @param {WebGL2RenderingContext} gl
+ * @param {{ tag?: string, quiet?: boolean, attribs?: string[] }} [opts]
+ *   tag      whose builder this is, for the console
+ *   quiet    say nothing when a shader does not build (the caller reads `e.log` and tells the performer itself)
+ *   attribs  vertex attributes to pin to locations 0, 1, … before the link
+ */
+export function makeBuilder(gl, { tag = 'guardian', quiet = false, attribs = null } = {}) {
   // (asked for before the first shader is submitted: it is also what switches the off-thread compile on)
   const ext = gl.getExtension('KHR_parallel_shader_compile');
   const DONE = ext ? ext.COMPLETION_STATUS_KHR : 0;
@@ -28,7 +35,7 @@ export function makeBuilder(gl) {
   let warming = null;
 
   function add(key, vertSrc, fragSrc) {
-    const e = { key, vertSrc, fragSrc, state: 'queued', prog: null, fs: null, fence: null, U: null, t0: 0, ms: 0, warm: 0, warmMs: 0 };
+    const e = { key, vertSrc, fragSrc, state: 'queued', prog: null, fs: null, fence: null, U: null, t0: 0, ms: 0, warm: 0, warmMs: 0, log: '' };
     all.set(key, e);
     queue.push(e);
     return e;
@@ -48,6 +55,7 @@ export function makeBuilder(gl) {
     e.prog = gl.createProgram();
     gl.attachShader(e.prog, vs);
     gl.attachShader(e.prog, e.fs);
+    if (attribs) for (let i = 0; i < attribs.length; i++) gl.bindAttribLocation(e.prog, i, attribs[i]);
     gl.linkProgram(e.prog);
     // No status query here: asking is what blocks.
     e.fence = ext ? null : gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -67,7 +75,8 @@ export function makeBuilder(gl) {
       e.state = 'ready';
     } else {
       const log = (gl.getShaderInfoLog(e.fs) || '') + (gl.getProgramInfoLog(e.prog) || '');
-      console.warn(`[guardian] the "${e.key}" shader did not build; carrying on without it.\n${log.slice(0, 1200)}`);
+      e.log = log;
+      if (!quiet) console.warn(`[${tag}] the "${e.key}" shader did not build; carrying on without it.\n${log.slice(0, 1200)}`);
       gl.deleteProgram(e.prog);
       e.prog = null;
       e.state = 'failed';
@@ -135,8 +144,23 @@ export function makeBuilder(gl) {
     warming = null;
   }
 
+  /** Forget one program, built or not, and free what it holds. */
+  function drop(key) {
+    const e = all.get(key);
+    if (!e) return;
+    if (e.fence) gl.deleteSync(e.fence);
+    if (e.fs) gl.deleteShader(e.fs);
+    if (e.prog) gl.deleteProgram(e.prog);
+    e.fence = e.fs = e.prog = null;
+    e.state = 'failed';
+    all.delete(key);
+    let i = queue.indexOf(e); if (i >= 0) queue.splice(i, 1);
+    i = active.indexOf(e); if (i >= 0) active.splice(i, 1);
+    if (warming === e) warming = null;
+  }
+
   return {
-    add, pump, warm, dispose,
+    add, pump, warm, drop, dispose,
     get: (key) => all.get(key) || null,
     /** Linked (it may still hitch on its first draw). */
     ready: (key) => { const e = all.get(key); return !!e && e.state === 'ready'; },
