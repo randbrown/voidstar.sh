@@ -26,7 +26,7 @@ Try a fragment before a set, not during one. What it costs is only known once it
 
 | Dialect | Recognised by | Notes |
 |---|---|---|
-| Shadertoy | a `mainImage(out vec4, in vec2)` function | The **Image** tab, plus an optional **Common** tab in its own box. |
+| Shadertoy | a `mainImage(out vec4, in vec2)` function | The **Image** tab, plus an optional **Common** tab in its own box. A Common tab that renames the reserved words so the shader also runs standalone (`#define main shadertoy_main`, `#define gl_FragCoord …`, `#define uniform mediump`, common in demoscene intros) works: the wrapper `#undef`s `main`, `gl_FragCoord`, `gl_FragColor`, `uniform`, `in` and `out` before its own `main()`. |
 | GLSL Sandbox / Book of Shaders | `void main()` writing `gl_FragColor` | `time` / `resolution` / `mouse` and `u_time` / `u_resolution` / `u_mouse`. Built as GLSL ES 3.00 with the old words defined onto the new ones, so `fwidth` and `dFdx` work. |
 
 Not supported in this version:

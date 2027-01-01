@@ -166,7 +166,20 @@ vec3 qGradeIt(vec3 c) {
   return c * qGrade.y + qGrade.z;
 }`;
 
-const FOOTER_TOY = `${warp('iResolution.xy')}${GRADE}
+// Fragments written to run both on Shadertoy and standalone often rename the
+// reserved words in their Common tab (\`#define main shadertoy_main\`,
+// \`#define gl_FragCoord …\`, \`#define uniform mediump\`). Those would rename
+// the wrapper's own main() too, and it would clash with theirs, so they are
+// undone before the wrapper starts. Nothing of the fragment follows.
+const UNDEF_TOY = `
+#undef main
+#undef gl_FragCoord
+#undef gl_FragColor
+#undef uniform
+#undef out
+#undef in`;
+
+const FOOTER_TOY = `${UNDEF_TOY}${warp('iResolution.xy')}${GRADE}
 void main() {
   vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
   mainImage(c, qWarp(gl_FragCoord.xy));
