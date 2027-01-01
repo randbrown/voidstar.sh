@@ -9,6 +9,7 @@ import { createAudio }   from './audio.js';
 import { createPose }    from './pose.js';
 import { createDualCam, DUAL_LAYOUT_LABELS, ZOOM_MIN_BLEND as DUAL_ZOOM_MIN_BLEND } from './dual-cam.js';
 import { createHornsDetector, findHornsHand, hornsAnchor, DEFAULT_HORNS_SENSITIVITY } from './horns.js';
+import { createHatRuntime, HAT_DEFAULTS } from './hat-runtime.js';
 import { createOverlay } from './overlay.js';
 import { createCamWalk, CAM_WALK_DEFAULTS } from './cam-walk.js';
 import { createLogoMark, LOGO_MARK_DEFAULTS } from './logo-mark.js';
@@ -66,7 +67,7 @@ import {
   includedStepIndices as phaseIncludedIndices,
   stepLabel as phaseStepLabel,
 } from './phase-pool.js';
-import { lmToCanvas, bindVideoElement, getRotation, setRotation, cycleRotation, getMirror, setMirror, toggleMirror, setActiveCamera } from './video.js';
+import { lmToCanvas, canvasToLm, bindVideoElement, getRotation, setRotation, cycleRotation, getMirror, setMirror, toggleMirror, setActiveCamera } from './video.js';
 import nullQuale       from './fx/null.js';
 import chladni         from './fx/chladni.js';
 import singularityLens from './fx/singularity-lens.js';
@@ -354,6 +355,9 @@ export function initQualiaPage() {
     }
   }
   let hornsOn = false;
+  // Hat tracking runtime (hat-runtime.js) — created with the pose wiring
+  // further down; declared here so the settings snapshot can close over it.
+  let hatRt = null;
   const hornsConfig = { ...HORNS_DEFAULTS };
   const hornsDetector = createHornsDetector({ sensitivity: HORNS_DEFAULTS.sensitivity, holdMs: HORNS_DEFAULTS.holdMs });
   // Merge a (partial) horns config, clamping the numeric gates, and push the
@@ -644,6 +648,7 @@ export function initQualiaPage() {
     crawlerConfig:  overlay.getCrawlerConfig(),
     hornsOn,
     hornsConfig:    { ...hornsConfig },
+    hat:            hatRt ? hatRt.getConfig() : (stored.hat ?? undefined),
     hardKickConfig: { ...hardKickConfig },
     glitchModes:    { ...glitchModes },
     moshConfig:     overlay.getMoshConfig(),
@@ -4829,7 +4834,7 @@ export function initQualiaPage() {
   function refreshHandsEnabled() {
     const mod = activeFxIdForHands ? mesh.get(activeFxIdForHands) : null;
     pose.setHandsEnabled(hornsOn || !!(mod && mod.wantsHands)
-      || !!overlay.getOption('hands'));
+      || !!overlay.getOption('hands') || !!hatRt?.wantsHands());
   }
   function refreshHornsBtn() { btnHorns?.classList.toggle('active', hornsOn); }
   function setHornsOn(on) {
@@ -4878,6 +4883,105 @@ export function initQualiaPage() {
     input.addEventListener('input', () => set(parseFloat(input.value)));
     row.addEventListener('dblclick', () => set(HORNS_DEFAULTS[key]));
   }
+  // ── Hat tracking (hat.js / hat-runtime.js) ─────────────────────────────
+  // Follows the performer's hat by colour on the SHOWN picture (#video — the
+  // composite on a duo set), published as core.field.pose.hat. pick → next
+  // tap on the stage or the camera preview sets the colour. The tip of the
+  // hat rides the hand tracker (armed only while the tip gesture is on).
+  hatRt = createHatRuntime({
+    frame: pose.frame,
+    getVideo: () => videoEl,
+    isPaused: () => core.isPaused(),
+    onChange: (what) => { if (what === 'color') settings.save(); syncHatCard(); },
+  });
+  hatRt.configure({ ...HAT_DEFAULTS, ...(stored.hat && typeof stored.hat === 'object' ? stored.hat : {}) });
+  overlay.setOption('hatGlow', hatRt.getConfig().glow);
+  pose.onHands((hands, t) => hatRt.onHands(hands, t));
+  hatRt.onTip(({ action }) => {
+    if (action === 'next') qualeStep(+1);
+    else if (action === 'prev') qualeStep(-1);
+  });
+  const hatStatusEl = document.getElementById('hat-status');
+  const hatPickBtn = document.getElementById('btn-hat-pick');
+  const hatOnBtn = document.getElementById('btn-hat-on');
+  const hatTolRow = document.querySelector('[data-qp="hat-tol"]');
+  const hatTipBtn = document.getElementById('btn-hat-tip');
+  const hatTipSel = document.getElementById('hat-tip-action');
+  const hatGlowBtn = document.getElementById('btn-hat-glow');
+  let hatPicking = false;
+  const paintToggle = (btn, on) => { if (btn) { btn.classList.toggle('active', !!on); btn.textContent = on ? 'on' : 'off'; } };
+  function syncHatCard() {
+    const c = hatRt.getConfig();
+    paintToggle(hatOnBtn, c.on);
+    paintToggle(hatTipBtn, c.tip);
+    paintToggle(hatGlowBtn, c.glow);
+    hatPickBtn?.classList.toggle('active', hatPicking);
+    if (hatPickBtn) hatPickBtn.textContent = hatPicking ? 'tap hat' : 'pick';
+    if (hatTipSel) hatTipSel.value = c.tipAction;
+    if (hatTolRow) {
+      hatTolRow.querySelector('input[type=range]').value = String(c.tol);
+      hatTolRow.querySelector('.qp-val').textContent = `${Math.round(c.tol * 100)}%`;
+    }
+    paintHatStatus();
+  }
+  function paintHatStatus() {
+    if (!hatStatusEl) return;
+    const c = hatRt.getConfig(), h = pose.frame.hat;
+    hatStatusEl.textContent = hatPicking ? 'tap it' : !c.on ? 'off' : !c.color ? 'pick it'
+      : h?.seen ? `on · ${Math.round(h.size * 100)}` : 'lost';
+  }
+  setInterval(() => { if (poseCard && poseCard.style.display !== 'none' && !poseCard.classList.contains('collapsed')) paintHatStatus(); }, 300);
+  function setHatCfg(patch, echoKey) {
+    hatRt.configure(patch);
+    if ('glow' in patch) overlay.setOption('hatGlow', hatRt.getConfig().glow);
+    refreshHandsEnabled();
+    syncHatCard();
+    settings.save();
+    if (echoKey) echoCfg('qualia.hat.config', echoKey, hatRt.getConfig()[echoKey]);
+  }
+  // A tap while picking: on the camera preview (when it isn't the full
+  // stage) map through the preview box, else through the stage rect — both
+  // share lmToCanvas's mirror + rotation, so canvasToLm inverts either.
+  function hatPickAt(clientX, clientY) {
+    let r = null;
+    const vr = videoEl?.getBoundingClientRect?.();
+    const full = videoEl?.classList.contains('size-full');
+    if (vr && !full && clientX >= vr.left && clientX <= vr.right && clientY >= vr.top && clientY <= vr.bottom) {
+      r = { left: vr.left, top: vr.top, width: vr.width, height: vr.height };
+    } else r = getStageRect();
+    const [x, y] = canvasToLm(clientX - r.left, clientY - r.top, r.width, r.height);
+    if (x < 0 || x > 1 || y < 0 || y > 1) return false;
+    hatRt.pick(x, y);
+    echo.log(`qualia.hat.pick(${x.toFixed(2)}, ${y.toFixed(2)})`);
+    refreshHandsEnabled();
+    return true;
+  }
+  function setHatPicking(on) {
+    hatPicking = !!on;
+    document.body.classList.toggle('hat-picking', hatPicking);
+    syncHatCard();
+  }
+  window.addEventListener('pointerdown', (e) => {
+    if (!hatPicking) return;
+    if (e.target?.closest?.('#btn-hat-pick')) return;   // the button handles itself
+    if (e.target?.closest?.('.qp-card, #topbar, .qp-tabs, button, select, input')) return;
+    e.preventDefault(); e.stopPropagation();
+    hatPickAt(e.clientX, e.clientY);
+    setHatPicking(false);
+  }, true);
+  hatPickBtn?.addEventListener('click', () => setHatPicking(!hatPicking));
+  hatOnBtn?.addEventListener('click', () => setHatCfg({ on: !hatRt.getConfig().on }, 'on'));
+  hatTipBtn?.addEventListener('click', () => setHatCfg({ tip: !hatRt.getConfig().tip }, 'tip'));
+  hatGlowBtn?.addEventListener('click', () => setHatCfg({ glow: !hatRt.getConfig().glow }, 'glow'));
+  hatTipSel?.addEventListener('change', () => setHatCfg({ tipAction: hatTipSel.value }, 'tipAction'));
+  {
+    const input = hatTolRow?.querySelector('input[type=range]');
+    input?.addEventListener('input', () => setHatCfg({ tol: parseFloat(input.value) }, 'tol'));
+    hatTolRow?.addEventListener('dblclick', () => setHatCfg({ tol: HAT_DEFAULTS.tol }, 'tol'));
+  }
+  syncHatCard();
+  refreshHandsEnabled();
+
   hornsBodyBtn?.addEventListener('click', () => {
     patchHornsConfig({ needsBody: hornsConfig.needsBody === false });
     syncHornsCard();
@@ -10231,6 +10335,12 @@ export function initQualiaPage() {
         syncHornsCard();
         settings.save();
       },
+      getHatConfig: () => hatRt?.getConfig() ?? null,
+      patchHatConfig: (c) => { if (!hatRt) return null; hatRt.configure(c); if (c && 'glow' in c) overlay.setOption('hatGlow', hatRt.getConfig().glow); refreshHandsEnabled(); settings.save(); return hatRt.getConfig(); },
+      pickHat: (x, y) => { const ok = hatRt?.pick(+x, +y); refreshHandsEnabled(); return !!ok; },
+      getHatState: () => (pose.frame.hat ? { ...pose.frame.hat } : null),
+      getHatTips: () => hatRt?.count() ?? 0,
+      fireHatTip: () => hatRt?.fireTip(),
       getHornsCount: () => hornsDetector.count(),
       isHornsActive: () => hornsDetector.active(),
       // A manual fire still pops from the hand when one is in view throwing horns.

@@ -67,6 +67,7 @@ non-negotiables; the technical detail lives in the docs below.
 | Live coding — Strudel REPL, Hydra bridge, the `qualia.setParam` surface | [`docs/livecoding.md`](docs/livecoding.md) |
 | The qualia code API — `globalThis.qualia` + the `quale`/`qset`/… Strudel functions | [`docs/qualia-code-api.md`](docs/qualia-code-api.md) |
 | Audience participation + pose — the entanglement mesh and pose pipeline | [`docs/entanglement.md`](docs/entanglement.md) |
+| Hat tracking — colour-follow the performer's hat, `hat.*` channels, tip-of-the-hat | [`docs/hat-tracking.md`](docs/hat-tracking.md) |
 | Cross-device playback sync (cycles/CPS) + the tether phone remote | [`docs/playback-sync.md`](docs/playback-sync.md) |
 | The Shade quale — pasted Shadertoy / GLSL Sandbox fragments, auto-knobs, the resolution governor, blame marks, the fragment library | [`docs/shade-quale.md`](docs/shade-quale.md) |
 | Qualia Google Drive sync — login, the `voidstar_qualia` folder tree, per-component subfolders, the qualem-card + video-quale UI | [`docs/qualia-drive-sync.md`](docs/qualia-drive-sync.md) |

@@ -13,6 +13,7 @@ Quick map of the canonical docs:
 - Live coding (Strudel + Hydra) → [`docs/livecoding.md`](docs/livecoding.md)
 - Qualia code API (`globalThis.qualia` + `quale`/`qset`/… pattern funcs) → [`docs/qualia-code-api.md`](docs/qualia-code-api.md)
 - Audience entanglement & pose → [`docs/entanglement.md`](docs/entanglement.md)
+- Hat tracking (colour-follow the performer's hat, `hat.*` channels, tip-of-the-hat gesture, hat glow) → [`docs/hat-tracking.md`](docs/hat-tracking.md)
 - Cross-device playback sync (cycles/CPS) & tether phone remote → [`docs/playback-sync.md`](docs/playback-sync.md)
 - Shade quale (pasted Shadertoy / GLSL Sandbox fragments: dialects, knobs, governor, blame marks) → [`docs/shade-quale.md`](docs/shade-quale.md)
 - Qualia Google Drive sync (login, `voidstar_qualia` folder, per-component subfolders) → [`docs/qualia-drive-sync.md`](docs/qualia-drive-sync.md)

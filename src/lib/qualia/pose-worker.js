@@ -13,7 +13,8 @@
 // Protocol (main ⇄ worker):
 //   → { type:'init'|'config', opts }      build/rebuild the landmarker (opts.body:false = none)
 //   ← { type:'ready' }                     landmarker is live
-//   → { type:'detect', bitmap, t, source } run inference on a transferred bmp
+//   → { type:'detect', bitmap, t, source[, rot][, crop] } run inference on a transferred bmp
+//                                          (rot: turn the frame upright first)
 //   ← { type:'result', landmarks, t, source[, gain][, room][, face] }
 //   → { type:'lowlight', amount, auto }    configure the pre-inference boost
 //   → { type:'input', pad, zoom }          letterbox pad (selfie) / centre-crop zoom (far stage)
@@ -275,6 +276,66 @@ function prepFrame(bitmap) {
   }
 }
 
+// ── Upright turn ────────────────────────────────────────────────────────────
+// A camera mounted sideways (dual cam's per-camera rotate, or the preview
+// rotate) hands BlazePose a sideways performer, which its person detector
+// finds far less reliably — the Dec 2026 dual-cam rig with camera 2 at 270°
+// got a crooked skeleton or none. rot (degrees, the same canvas rotate the
+// preview/composite applies) turns the raw frame upright before everything
+// else; unrotateLandmarks takes the results back to raw-frame coords, so
+// nothing downstream changes.
+let rotCanvas = null, rotCtx = null;
+// crop (dual cam): {x,y,w,h} raw-normalized box — only what the camera's panel
+// shows goes to the detector (see dual-cam-layout visibleCrop).
+function rotateFrame(bitmap, rot, crop = null) {
+  const sx = crop ? Math.round(crop.x * bitmap.width) : 0;
+  const sy = crop ? Math.round(crop.y * bitmap.height) : 0;
+  const w = crop ? Math.max(1, Math.round(crop.w * bitmap.width)) : bitmap.width;
+  const h = crop ? Math.max(1, Math.round(crop.h * bitmap.height)) : bitmap.height;
+  const side = rot === 90 || rot === 270;
+  const cw = side ? h : w, ch = side ? w : h;
+  if (!rotCanvas) { rotCanvas = new OffscreenCanvas(cw, ch); rotCtx = rotCanvas.getContext('2d'); }
+  if (rotCanvas.width !== cw || rotCanvas.height !== ch) { rotCanvas.width = cw; rotCanvas.height = ch; }
+  rotCtx.setTransform(1, 0, 0, 1, 0, 0);
+  rotCtx.translate(cw / 2, ch / 2);
+  rotCtx.rotate(rot * Math.PI / 180);
+  rotCtx.drawImage(bitmap, sx, sy, w, h, -w / 2, -h / 2, w, h);
+  rotCtx.setTransform(1, 0, 0, 1, 0, 0);
+  return rotCanvas.transferToImageBitmap();
+}
+// Upright-frame normalized (u, v) → raw-frame normalized (x, y). Inverse of
+// canvas rotate(θ) about the centre (y down): 90 sends raw (x,y) to (1−y, x).
+function unrotPoint(u, v, rot) {
+  switch (rot) {
+    case  90: return [v, 1 - u];
+    case 180: return [1 - u, 1 - v];
+    case 270: return [1 - v, u];
+    default:  return [u, v];
+  }
+}
+// Upright (and cropped) frame → raw frame: unrotate, then undo the crop.
+function fromTurned(u, v, rot, crop) {
+  const [x, y] = unrotPoint(u, v, rot);
+  return crop ? [crop.x + x * crop.w, crop.y + y * crop.h] : [x, y];
+}
+function unrotateLandmarks(list, rot, crop = null) {
+  if ((!rot && !crop) || !list) return list;
+  return list.map(lms => lms.map(lm => {
+    const [x, y] = fromTurned(lm.x, lm.y, rot, crop);
+    return { ...lm, x, y };
+  }));
+}
+function unrotateFace(f, rot, crop = null) {
+  if ((!rot && !crop) || !f) return f;
+  const [ax, ay] = fromTurned(f.x, f.y, rot, crop);
+  const [bx, by] = fromTurned(f.x + f.w, f.y + f.h, rot, crop);
+  return {
+    ...f,
+    x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay),
+    kp: f.kp.map(([u, v]) => fromTurned(u, v, rot, crop)),
+  };
+}
+
 // Map prepped-frame landmark lists back to original-frame coords. z is in
 // roughly x-units, so it takes the x scale.
 function unpadLandmarks(list, map) {
@@ -483,7 +544,17 @@ self.onmessage = async (e) => {
       return;
     }
     if (msg.type === 'detect') {
-      const { bitmap, t, source } = msg;
+      const { t, source } = msg;
+      const rot = [90, 180, 270].includes(msg.rot) ? msg.rot : 0;
+      const c = msg.crop;
+      const crop = c && c.w > 0 && c.h > 0 && c.w <= 1 && c.h <= 1 ? c : null;
+      let bitmap = msg.bitmap;
+      if (rot || crop) {
+        try { const up = rotateFrame(bitmap, rot, crop); try { bitmap.close?.(); } catch {} bitmap = up; }
+        catch { /* keep the raw frame; results map back as identity below */ }
+      }
+      const done = bitmap !== msg.bitmap;
+      const turned = done ? rot : 0, cropped = done ? crop : null;
       // Pad + low-light boost first; pose and the face anchor both see the
       // prepped frame and get mapped back through the same `map`.
       const { src: det, gain, map } = prepFrame(bitmap);
@@ -492,12 +563,12 @@ self.onmessage = async (e) => {
       if (rescue && stillLandmarker) {
         try {
           const res = stillLandmarker.detect(det);
-          landmarks = unpadLandmarks(res?.landmarks ?? [], map);
+          landmarks = unrotateLandmarks(unpadLandmarks(res?.landmarks ?? [], map), turned, cropped);
         } catch { /* transient — drop this frame */ }
       } else if (landmarker) {
         try {
           const res = landmarker.detectForVideo(det, t);
-          landmarks = unpadLandmarks(res?.landmarks ?? [], map);
+          landmarks = unrotateLandmarks(unpadLandmarks(res?.landmarks ?? [], map), turned, cropped);
         } catch { /* timestamp regression / transient — drop this frame */ }
       }
       // Face anchor rides every pose tick (it's the cheap, reliable half).
@@ -506,7 +577,7 @@ self.onmessage = async (e) => {
       if (faceDetector) {
         try {
           const res = faceDetector.detectForVideo(det, t);
-          face = pickFace(res?.detections, det.width, det.height, map);
+          face = unrotateFace(pickFace(res?.detections, det.width, det.height, map), turned, cropped);
         } catch { /* transient — omit this tick */ }
       }
       try { bitmap.close?.(); } catch {}

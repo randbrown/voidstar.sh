@@ -290,7 +290,7 @@ the head stays tracked in the very-dark frames where the old path found nothing 
 Camera card → *dual cam* (`qualia.cam.dual(true)`, layout via `qualia.cam.dualLayout('side'|'stack'|'pip'|'blend')`).
 Two cameras on one qualia screen, pose tracked on each:
 
-- **Composite, not a second preview.** Both raw feeds play in hidden `<video>`s; a 1280×720 canvas
+- **Composite, not a second preview.** Both raw feeds play in hidden `<video>`s; a 1920×1080 canvas (cameras asked for 1080p too — at 720p a rotated camera filling the main panel was upscaled and soft)
   draws them (side by side / stacked / picture-in-picture / blend, *swap* trades places) and its
   `captureStream(30)` is handed to `pose.startCamera({ stream, … })`. So `#video`, the camera /
   detector quales, the object detector, split screen and recording all see one frame with both
@@ -324,6 +324,22 @@ Two cameras on one qualia screen, pose tracked on each:
   compositor draws (`mapLandmarks`). Camera 2 is a *companion*: its people are appended after
   camera 1's, and every pose setter (model, thresholds, smoothing, scale, low light, …) is
   forwarded to it, so the one pose card drives both. *pose on cam 2* off halves the cost.
+- **Upright detect + panel clip.** Each feed's detector gets its raw frame turned upright first
+  (its panel rotation plus the preview rotation; the worker's `rot`, mapped back after) — a camera
+  mounted sideways handed BlazePose a sideways performer, which it found far less reliably. And a
+  joint that maps outside its own camera's panel (the model guesses hips/wrists a head-and-shoulders
+  camera can't see) gets visibility 0, so a picture-in-picture skeleton no longer spills over the
+  other camera. Single camera: the preview rotation turns the detect frame the same way. The
+  main-thread fallback (no worker) doesn't turn frames.
+- **Detect only what the panel shows.** Each feed's body detector gets just the part of its raw
+  picture its panel displays (`dual-cam-layout.js` `visibleCrop`, +4 % margin; none when the
+  whole picture shows), cropped and turned upright in the worker and mapped back. Zoom and slide
+  used to change only the drawing, so the model still searched off-screen clutter, and the
+  performer filled less of its input. Hands already ran on the shown composite.
+- **Hand anchor for camera 2.** While hand tracking is on, a camera-2 body is kept only while one
+  of its wrists (or elbows) is near a tracked hand (`pose-sanity.js` `nearHands`: reach ≥ 0.08 or
+  0.8 × shoulder span), held 1.5 s after the last contact. An overhead camera over the steel tracks
+  hands cleanly, but the body model latched onto the pedal rods. Hands off = no anchor.
 - **Channels.** `pose.*`, `pose.rel.*` and `pose.motion` follow camera 1's first person; camera 2's
   people carry `person.cam = 1` and its first one drives **`pose.b.*`** (same eight features; 0
   when dual is off). Both are picked **by camera, not by index** (`primaryPerson` / `secondPerson`
@@ -340,7 +356,7 @@ Two cameras on one qualia screen, pose tracked on each:
   phones can't from a browser — Android Chrome usually rejects the second open (`NotReadableError`)
   or silently steals the first lens; both are detected (dead/muted track, no frames) and the card
   says so, leaving the single camera running. Cost on a laptop: two lite-model workers at 15 fps
-  plus one 720p canvas blit per frame.
+  plus one 1080p canvas blit per frame.
 
 **Per-player audio (duo).** `audio.js` also slices its analysis per player — `PLAYER_SOURCES`:
 **a** = rig side (`rig`, `looper`, `freeze`), **b** = vox (`vocoder`; needs the vox *feed* on). Each

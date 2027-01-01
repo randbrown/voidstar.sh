@@ -9,7 +9,7 @@
 // whose count changed from frame to frame.
 
 import { smoothingCurve, clampSmoothing, SMOOTH_MAX, SMOOTH_DEFAULT } from '../src/lib/qualia/pose-smooth.js';
-import { isPlausibleBody, isUpright, dedupeBodies, cleanBodies, matchBodies, samePerson } from '../src/lib/qualia/pose-sanity.js';
+import { isPlausibleBody, isUpright, dedupeBodies, cleanBodies, matchBodies, samePerson, nearHands } from '../src/lib/qualia/pose-sanity.js';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -111,6 +111,19 @@ section('matching');
   const small = shift(body({ n: [0.5, 0.4], sL: [0.53, 0.45], sR: [0.47, 0.45], hL: [0.52, 0.55], hR: [0.48, 0.55] }), 0.3, 0.2);
   const { extra } = matchBodies([small, good], []);
   check('new people join nearest the lens first', extra[0] === 1 && extra[1] === 0, JSON.stringify(extra));
+}
+
+section('hand anchor — camera 2 keeps a body only near a tracked hand');
+{
+  const withWrists = (lms, wl, wr) => { const o = lms.map(l => ({ ...l })); o[15] = { x: wl[0], y: wl[1], z: 0, visibility: 0.9 }; o[16] = { x: wr[0], y: wr[1], z: 0, visibility: 0.9 }; return o; };
+  const hand = (x, y) => Array.from({ length: 21 }, (_, i) => ({ x: x + (i ? 0.01 : 0), y: y - (i ? 0.02 : 0), z: 0 }));
+  const player = withWrists(good, [0.70, 0.80], [0.40, 0.82]);
+  check('a body whose wrist is on a tracked hand is kept', nearHands(player, [hand(0.71, 0.79)]));
+  check('a body far from every hand is dropped', !nearHands(player, [hand(0.1, 0.1)]));
+  check('no hands tracked → no anchor', !nearHands(player, []) && !nearHands(player, null));
+  // The pedal-rod ghost: small, low in the frame, hands up on the keyboard.
+  const rodGhost = withWrists(shift(body({ n: [0.42, 0.85], sL: [0.46, 0.82], sR: [0.38, 0.83], hL: [0.45, 0.95], hR: [0.39, 0.95] }), 0, 0), [0.47, 0.9], [0.37, 0.9]);
+  check('the pedal-rod ghost is dropped while your hands are on the keyboard', !nearHands(rodGhost, [hand(0.66, 0.55), hand(0.62, 0.6)]));
 }
 
 section('smoothing curve');

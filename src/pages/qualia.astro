@@ -1053,7 +1053,8 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     }
     .qp-toggle.active { border-color: var(--pink); color: var(--pink); }
     /* A row of mutually exclusive qp-toggles (one mode of several). */
-    .qp-seg { display: inline-flex; gap: 0.25rem; }
+    .qp-seg { display: inline-flex; gap: 0.25rem; align-items: center; }
+    body.hat-picking, body.hat-picking * { cursor: crosshair !important; }
     .qp-readout .qp-val { white-space: nowrap; }
     /* Anchor styled as a toggle chip (diag "source" link). */
     a.diag-source-link { text-decoration: none; display: inline-block; }
@@ -4099,6 +4100,34 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       <div class="qp-row" data-qp="horns-body" title="Horns 🤘 need a body — only count horns while pose is tracking a person, so an empty room never triggers. Turn off for hands-only framing (e.g. a close-up camera that never sees a body).">
         <label>horns body</label>
         <button class="qp-toggle" id="btn-horns-body">on</button>
+      </div>
+      <!-- Hat tracking (hat.js / hat-runtime.js): tap the hat once to set its
+           colour, then it's followed from any angle, overhead included. -->
+      <div class="qp-row" data-qp="hat" title="Hat tracking — follows your hat (or a hatband) by colour, from any angle and in low light, giving hat.x / hat.y / hat.size / hat.tilt / hat.tip channels. Press pick, then tap the hat on screen (or in the camera preview) to set its colour. on/off keeps the picked colour.">
+        <label>hat<span class="qp-val" id="hat-status">off</span></label>
+        <span class="qp-seg">
+          <button class="qp-toggle" id="btn-hat-pick">pick</button>
+          <button class="qp-toggle" id="btn-hat-on">off</button>
+        </span>
+      </div>
+      <div class="qp-row" data-qp="hat-tol" title="Hat colour tolerance — how close a pixel must be to the picked colour. Lower = stricter (a pale wall or a white beard stays out); higher = keeps the lock when the stage light changes colour. Double-click to reset.">
+        <label>hat match<span class="qp-val">50%</span></label>
+        <input type="range" min="0" max="1" step="0.05" value="0.5" data-reset="0.5">
+      </div>
+      <div class="qp-row" data-qp="hat-tip" title="Tip of the hat — a fingertip held on the brim for a moment fires once (needs hand tracking, which turns on by itself): a ripple and spark ring on the hat glow, the hat.tip channel, a qualia:hat-tip event, and the action picked here (next / previous quale, or nothing).">
+        <label>hat tip</label>
+        <span class="qp-seg">
+          <select id="hat-tip-action" class="ctrl-btn" title="What a tip of the hat does">
+            <option value="none">flash only</option>
+            <option value="next">next quale</option>
+            <option value="prev">prev quale</option>
+          </select>
+          <button class="qp-toggle" id="btn-hat-tip">on</button>
+        </span>
+      </div>
+      <div class="qp-row" data-qp="hat-glow" title="Hat glow — a breathing ring traced around the tracked brim, shedding sparks on the beat.">
+        <label>hat glow</label>
+        <button class="qp-toggle" id="btn-hat-glow">on</button>
       </div>
       <div class="qp-row" data-qp="pose-defaults" title="Reset every pose setting to its default — smoothing, rate, thresholds, linger, scale, model (lite), dark stage off. Individual sliders also reset on double-click.">
         <label>defaults</label>

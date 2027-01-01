@@ -37,6 +37,7 @@ import { createPose } from './pose.js';
 import { getMirror, getRotation } from './video.js';
 import {
   DUAL_LAYOUTS, DUAL_LAYOUT_LABELS, PIP_CORNERS, BLEND_MODES, BLEND_MODE_LABELS, BLEND_OPS,
+  visibleCrop,
   OUT_W, OUT_H, ZOOM_MAX, ZOOM_MIN_BLEND, SPLIT_MIN, SPLIT_MAX, PIP_SIZE_MIN, PIP_SIZE_MAX,
   cleanSplit, cleanPipSize, cleanMix, cleanBlendMode, cleanFrame,
   layoutRects, makeFit, fitFeed, fitZoom, mapPoint,
@@ -256,16 +257,38 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   // same fit the compositor draws with, so skeletons sit on the bodies however
   // a panel is framed. Fits are refreshed once per composited frame, so the
   // per-landmark map is just arithmetic.
+  // Raw-feed landmark → composite coords, plus whether that point is actually
+  // on screen in this camera's panel. The model guesses joints it can't see
+  // (a head-and-shoulders cam still returns hips and wrists, well below the
+  // frame); single-cam those land off screen, but in a picture-in-picture
+  // they'd spill over the other camera. Off-panel joints come back with
+  // inside=false and pose.js zeroes their visibility.
+  // The raw-picture box this camera's panel shows — body detection runs on
+  // just that (see visibleCrop). null = whole picture.
+  function cropFor(idx) {
+    return () => {
+      if (!active) return null;
+      if (!fitsReady) refreshFits();
+      return visibleCrop(fits[idx], rects()[idx]);
+    };
+  }
   function mapperFor(idx) {
     return (x, y) => {
       if (!fitsReady) refreshFits();
-      return mapPoint(fits[idx], x, y);
+      const [mx, my] = mapPoint(fits[idx], x, y);
+      const r = rects()[idx];
+      const e = 0.005;
+      const inside = x >= -e && x <= 1 + e && y >= -e && y <= 1 + e
+        && mx >= r.x - e && mx <= r.x + r.w + e && my >= r.y - e && my <= r.y + r.h + e;
+      return [mx, my, inside];
     };
   }
 
   // ── Open / close ────────────────────────────────────────────────────────
   async function openCam(deviceId) {
     const attempts = [
+      // 1080p so a rotated / zoomed panel isn't upscaled from 720 (see OUT_W).
+      { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
       { deviceId: { exact: deviceId } },
     ];
@@ -304,6 +327,8 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
       pose.setCompanion(null);
       poseB.stopCanvasDetection();
       poseB.setLandmarkMap(null);
+      poseB.setDetectRotation(null);
+      poseB.setDetectCrop(null);
     }
     stopStream(streamA); stopStream(streamB); stopStream(outStream);
     streamA = streamB = outStream = null;
@@ -399,6 +424,9 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
         controlTrack: trackA,          // zoom / exposure / keep-alive follow camera 1
         detectOn: vA,
         mapLandmarks: mapperFor(0),
+        // The detector gets camera 1's frame turned upright (its panel rotation).
+        detectRotation: () => rotOf(0),
+        detectCrop: cropFor(0),
         // Any other camera path (source off, flip, picker, recovery) stops the
         // composite through pose.stopCamera() — release both lenses with it.
         onStop: () => {
@@ -458,6 +486,8 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
         poseB.setCamTag(1);
       }
       poseB.setLandmarkMap(mapperFor(1));
+      poseB.setDetectRotation(() => rotOf(1));
+      poseB.setDetectCrop(cropFor(1));
       pose.setCompanion(poseB);   // syncs every pose setting from camera 1
       poseB.startCanvasDetection(vB).catch((err) => {
         console.warn('[qualia] dual cam: camera 2 pose unavailable:', err);

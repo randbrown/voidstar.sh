@@ -24,7 +24,11 @@ export const BLEND_MODE_LABELS = {
   multiply: 'multiply', overlay: 'overlay', mix: 'crossfade',
 };
 
-export const OUT_W = 1280, OUT_H = 720;   // composite size — 720p keeps the GPU blit + capture cheap
+// Composite size. 1080p: at 720p a camera rotated 90/270 filling the main
+// panel was a 720 px-wide feed stretched to 1280, then stretched again to a
+// retina screen — visibly soft (Jan 2027, Anker C200 at 270° behind a PiP).
+// Still a cheap GPU blit; pose reads the raw feeds, not this canvas.
+export const OUT_W = 1920, OUT_H = 1080;
 export const PIP_MARGIN = 0.03;
 
 export const SPLIT_DEFAULT = 0.5, SPLIT_MIN = 0.2, SPLIT_MAX = 0.8;
@@ -192,4 +196,35 @@ export function mapPoint(f, x, y) {
   const dx = (x - 0.5) * f.vw * f.s, dy = (y - 0.5) * f.vh * f.s;
   const c = Math.cos(f.th), sn = Math.sin(f.th);
   return [(f.cx + dx * c - dy * sn) / OUT_W, (f.cy + dx * sn + dy * c) / OUT_H];
+}
+
+/** Inverse of mapPoint: composite coords (normalized) → raw-feed normalized. */
+export function unmapPoint(f, X, Y) {
+  const px = X * OUT_W - f.cx, py = Y * OUT_H - f.cy;
+  const c = Math.cos(f.th), sn = Math.sin(f.th);
+  const dx = px * c + py * sn, dy = -px * sn + py * c;
+  return [dx / (f.vw * f.s) + 0.5, dy / (f.vh * f.s) + 0.5];
+}
+
+/**
+ * The part of a camera's raw picture its panel actually shows, as a raw-feed
+ * box {x, y, w, h} (normalized, clamped to the picture, grown by `margin` of
+ * each side so a joint on the panel edge isn't cut off). null when the panel
+ * shows (nearly) the whole picture — nothing to crop. Body detection runs on
+ * this crop: less off-screen clutter for the model to latch onto, and the
+ * performer fills more of its input.
+ */
+export const DETECT_CROP_MARGIN = 0.04;
+export function visibleCrop(f, r, margin = DETECT_CROP_MARGIN) {
+  if (!f || !r || !f.s || !f.vw || !f.vh) return null;
+  const pts = [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]]
+    .map(([X, Y]) => unmapPoint(f, X, Y));
+  let x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0]));
+  let y0 = Math.min(...pts.map(p => p[1])), y1 = Math.max(...pts.map(p => p[1]));
+  const mx = (x1 - x0) * margin, my = (y1 - y0) * margin;
+  x0 = Math.max(0, x0 - mx); x1 = Math.min(1, x1 + mx);
+  y0 = Math.max(0, y0 - my); y1 = Math.min(1, y1 + my);
+  if (x1 - x0 < 0.02 || y1 - y0 < 0.02) return null;
+  if (x0 <= 0.01 && y0 <= 0.01 && x1 >= 0.99 && y1 >= 0.99) return null;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }

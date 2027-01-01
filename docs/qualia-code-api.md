@@ -886,6 +886,15 @@ qualia.pose.reset()                // every pose setting back to its default —
                                    // smoothing/rate/thresholds/linger/scale, model
                                    // lite, dark stage off
 
+qualia.hat.pick(0.5, 0.2)          // hat tracking: set the hat's colour from the live picture
+                                   // at raw frame coords (the pose card's pick → tap does this)
+qualia.hat.enabled(true)           // tracking on/off (keeps the colour) · see docs/hat-tracking.md
+qualia.hat.config({ tol: 0.5, tip: true, tipAction: 'next', glow: true })
+                                   // colour tolerance 0..1 · tip of the hat on/off · what a
+                                   // tip does ('none' | 'next' | 'prev' quale) · brim glow
+qualia.hat.state()                 // {seen, x, y, size, angle, major, minor, tipAt, tips} | null
+qualia.hat.tips() / qualia.hat.tip()   // tips this session · fire one by hand
+                                   // channels: hat.x hat.y hat.size hat.tilt hat.seen hat.tip
 qualia.horns.enabled(true)         // metal horns 🤘 detection (hands run in their own worker)
 qualia.horns.config({ sound: 'voidstar', logoMs: 3000, eyesMs: 3000, logoAt: 'hand' })
                                    // reaction: one-shot sound name ('' = silent; the

@@ -189,3 +189,31 @@ export function matchBodies(fresh, prev) {
   extra.sort((p, q) => shoulderSpan(fresh[q]) - shoulderSpan(fresh[p]));
   return { slots, extra };
 }
+
+// ── Hand anchor (dual cam, camera 2) ─────────────────────────────────────────
+// An overhead camera over the steel sees hands far better than bodies: the
+// hand model looks at close-up patches, the body model wants someone facing
+// it, and from above it latches onto the pedal rods and the guitar's legs
+// (Jan 2027 rig, camera 2 at 270°). So a camera-2 body is kept only while
+// one of its wrists (or elbows, for a wrist guessed past the frame) sits near
+// a tracked hand. Hands and bodies are both in composite-frame coords.
+const WR_L = 15, WR_R = 16, EL_L = 13, EL_R = 14;
+export const HAND_REACH_MIN = 0.08;   // reach floor (normalized frame units)
+export const HAND_REACH_SPAN = 0.8;   // …or this × the body's shoulder span
+
+/** True when a wrist/elbow of `lms` is within reach of any hand's wrist.
+ *  `hands` is an array of 21-landmark hand arrays (index 0 = wrist). */
+export function nearHands(lms, hands) {
+  if (!lms || !hands?.length) return false;
+  const reach = Math.max(HAND_REACH_MIN, HAND_REACH_SPAN * shoulderSpan(lms));
+  for (const j of [WR_L, WR_R, EL_L, EL_R]) {
+    const p = lms[j];
+    if (!p) continue;
+    const r = j === EL_L || j === EL_R ? reach * 1.5 : reach;   // elbow sits further from the hand
+    for (const h of hands) {
+      const w = h?.[0];
+      if (w && dist(p, w) <= r) return true;
+    }
+  }
+  return false;
+}
