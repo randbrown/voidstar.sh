@@ -262,6 +262,11 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
     // to the summed mix while these show who's playing what.
     duoRings:  false,
     duoStrips: false,
+    // Hat glow: a breathing ellipse traced around the tracked hat's brim
+    // (field.pose.hat, hat-runtime.js), sparks shed off its rim on the beat
+    // and a ripple + spark burst on a tip of the hat. Draws nothing while
+    // hat tracking is off or the hat is lost.
+    hatGlow:   false,
   };
   // ASCII / data-mosh / edge-detect / stitch / voxel / negative each fully repaint the
   // overlay before sparks + skeleton land on top, so they're mutually
@@ -611,6 +616,68 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
               (0.7 + Math.random() * 0.9) * lMul);
           }
         }
+      }
+    }
+  }
+
+  // ── Hat glow (the `hatGlow` option) ──────────────────────────────────────
+  // field.pose.hat is in raw frame coords (like hands); its axes are in
+  // analysis-grid units (width-normalized, square pixels of a 16:9 grid), so
+  // the brim ellipse is built from three mapped points (centre, end of the
+  // long axis, end of the short axis) and lmToCanvas handles mirror/rotation.
+  const HAT_GRID_ASPECT = 16 / 9;
+  const hatGlowState = { alpha: 0, lastTipAt: -Infinity };
+  function drawHatGlow(field) {
+    if (!opts.hatGlow) return;
+    const h = field.pose.hat;
+    const dt = Math.min(field.dt || 0.016, 0.05);
+    const target = h && h.seen ? 1 : 0;
+    hatGlowState.alpha += (target - hatGlowState.alpha) * (1 - Math.exp(-dt * (target ? 6 : 3)));
+    if (!h || hatGlowState.alpha < 0.03 || !(h.major > 0)) return;
+    const W = canvas.width, H = canvas.height;
+    const audio = field.audio;
+    const c = Math.cos(h.angle), sn = Math.sin(h.angle);
+    const minor = Math.max(h.minor, h.major * 0.25);
+    const [cx, cy] = lmToCanvas(h.x, h.y, W, H);
+    const [ax, ay] = lmToCanvas(h.x + h.major * c, h.y + h.major * sn * HAT_GRID_ASPECT, W, H);
+    const [bx, by] = lmToCanvas(h.x - minor * sn, h.y + minor * c * HAT_GRID_ASPECT, W, H);
+    const rx = Math.hypot(ax - cx, ay - cy) * 1.15, ry = Math.hypot(bx - cx, by - cy) * 1.15;
+    const rot = Math.atan2(ay - cy, ax - cx);
+    const pal = PERSON_PALETTE[0];
+    const breathe = 1 + audio.bands.bass * 0.12 + audio.beat.pulse * 0.08;
+    ctx.save();
+    ctx.globalAlpha = hatGlowState.alpha;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (const [w, style] of [[10 + audio.bands.mids * 10, pal.boneGlow || pal.halo], [1.6 + audio.beat.pulse * 1.6, pal.boneA]]) {
+      ctx.lineWidth = w;
+      ctx.strokeStyle = style;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx * breathe, ry * breathe, rot, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // Sparks shed off the rim on the beat.
+    if (opts.sparks && audio.beat.active && audio.spectrum) {
+      const [hueA, hueB] = pal.spark;
+      const n = 4 + Math.floor(audio.bands.bass * 8);
+      for (let k = 0; k < n; k++) {
+        const t = Math.random() * Math.PI * 2;
+        const ex = Math.cos(t) * rx, ey = Math.sin(t) * ry;
+        const x = cx + ex * Math.cos(rot) - ey * Math.sin(rot);
+        const y = cy + ex * Math.sin(rot) + ey * Math.cos(rot);
+        emitSpark(x, y, (Math.random() < 0.5 ? hueA : hueB) + (Math.random() - 0.5) * 30,
+          3 + audio.bands.bass * 4, 1.2 + Math.random() * 1.4, 0.6 + Math.random() * 0.7);
+      }
+    }
+    // Tip of the hat: one ripple + a spark ring, once per tip.
+    if (Number.isFinite(h.tipAt) && h.tipAt !== hatGlowState.lastTipAt) {
+      hatGlowState.lastTipAt = h.tipAt;
+      const [hueA] = pal.spark;
+      spawnRipple(cx, cy, hueA, 1.2);
+      for (let k = 0; k < 40; k++) {
+        const t = (k / 40) * Math.PI * 2;
+        emitSpark(cx + Math.cos(t) * rx, cy + Math.sin(t) * ry, hueA + (Math.random() - 0.5) * 40, 9, 1.6 + Math.random() * 1.6, 0.9 + Math.random() * 0.6);
       }
     }
   }
@@ -1984,6 +2051,7 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
     if (opts.duoStrips) drawDuoStrips(field);
     if (opts.duoRings)  drawDuoRings(field);
     drawHandsOverlay(field);
+    drawHatGlow(field);
     drawSparks();
     drawRipples();
     drawCrawlerLayer();

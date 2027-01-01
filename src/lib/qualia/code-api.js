@@ -667,6 +667,25 @@ export function installCodeApi(deps) {
       fire: () => { safe(() => page.fireHorns?.()); },
     },
 
+    // — hat tracking (hat.js / hat-runtime.js) —
+    hat: {
+      /** Tracking on/off (the picked colour is kept). */
+      enabled: gsBool(() => !!page.getHatConfig?.()?.on, (on) => page.patchHatConfig?.({ on })),
+      /** Set the hat's colour from the live picture at (x, y), raw camera
+       *  frame coords 0..1 — the pose card's pick button does this from a tap.
+       *  Turns tracking on. */
+      pick: (x, y) => !!safe(() => page.pickHat?.(x, y), false),
+      /** {on, tol 0..1, tip bool, tipAction 'none'|'next'|'prev', glow bool,
+       *  color {cr, cg, lum}} — config() reads; ({...}) merges. */
+      config: gsConfig(() => page.getHatConfig?.() || {}, (c) => page.patchHatConfig?.(c)),
+      /** Live hat: {seen, x, y, size, angle, major, minor, tipAt, tips} or null. */
+      state: () => safe(() => page.getHatState?.(), null),
+      /** Tips of the hat this session. */
+      tips: () => page.getHatTips?.() ?? 0,
+      /** Fire a tip of the hat by hand (soundcheck the flash / action). */
+      tip: () => { safe(() => page.fireHatTip?.()); },
+    },
+
     // — audience entanglement (null-safe before boot / with no room open) —
     entangle: {
       open:   () => safe(() => page.getEntangle()?.open()),

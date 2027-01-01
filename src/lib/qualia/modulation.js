@@ -28,6 +28,10 @@
 //       still drives them by moving — and they return to 0 when still. Prefer
 //       them over the absolute channels for anything stage-facing. See
 //       pose-relative.js.
+//   hat.x | hat.y                     ([-1, +1] tracked hat position, mirrored like head)
+//   hat.size | hat.seen               ([0, 1] how big the hat is · 1 while it's tracked)
+//   hat.tilt                          ([-1, +1] brim angle)
+//   hat.tip                           ([0, 1] pulse after a tip of the hat)
 //   crowd.x | crowd.y                 ([-1, +1] mean audience head position)
 //   crowd.energy                      ([0, 1] mean audience motion)
 //   crowd.spread                      ([-1, +1] mean arm spread)
@@ -140,6 +144,27 @@ const POSE_B_CHANNELS = {
   'pose.b.confidence':   poseConfidence,
 };
 
+// ── Hat channels (hat-runtime.js; tap the hat to set its colour) ────────
+// The tracked hat follows a performer from any angle (overhead too) and in
+// low light. 0 (identity) while hat tracking is off or the hat is lost, so a
+// quale can declare hat.* modulators on any set. x is mirrored like
+// pose.head.x; tilt is the brim's angle, + = tipped to the performer's right
+// as seen on screen; tip is a 1→0 pulse over ~0.6 s after a tip of the hat.
+const HAT_TIP_PULSE_S = 0.6;
+const hatOn = (h) => !!(h && h.seen);
+const HAT_CHANNELS = {
+  'hat.x':    h => (hatOn(h) ? (1 - h.x) * 2 - 1 : 0),
+  'hat.y':    h => (hatOn(h) ? h.y * 2 - 1 : 0),
+  'hat.size': h => (hatOn(h) ? Math.min(1, h.size * 3) : 0),
+  'hat.tilt': h => (hatOn(h) ? Math.max(-1, Math.min(1, -h.angle / (Math.PI / 4))) : 0),
+  'hat.seen': h => (hatOn(h) ? 1 : 0),
+  'hat.tip':  h => {
+    if (!h || !Number.isFinite(h.tipAt)) return 0;
+    const dt = (performance.now() - h.tipAt) / 1000;
+    return dt >= 0 && dt < HAT_TIP_PULSE_S ? 1 - dt / HAT_TIP_PULSE_S : 0;
+  },
+};
+
 // ── Crowd channels (Entanglement — aggregated audience input) ──────────
 // Read from `field.crowd`, a snapshot the host fills once per react-tick by
 // reducing every connected participant down to these few scalars (O(N), and
@@ -178,6 +203,7 @@ export const CHANNEL_IDS = [
   ...Object.keys(POSE_CHANNELS),
   ...Object.keys(POSE_REL_CHANNELS),
   ...Object.keys(POSE_B_CHANNELS),
+  ...Object.keys(HAT_CHANNELS),
   ...Object.keys(CROWD_CHANNELS),
   ...Object.keys(TIME_CHANNELS),
 ];
@@ -195,6 +221,8 @@ export function computeChannels(field, out) {
   // Camera 2's performer, if dual camera is on.
   const pB = secondPerson(people);
   for (const id in POSE_B_CHANNELS) out[id] = POSE_B_CHANNELS[id](pB);
+  const hat = field.pose?.hat || null;
+  for (const id in HAT_CHANNELS) out[id] = HAT_CHANNELS[id](hat);
   const c = field.crowd || EMPTY_CROWD;
   for (const id in CROWD_CHANNELS) out[id] = CROWD_CHANNELS[id](c);
   const t = field.time;
