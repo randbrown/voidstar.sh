@@ -5326,6 +5326,7 @@ export function initQualiaPage() {
     if (tabs) tabs.classList.toggle('zen', on);
     // The api-echo strip is chrome too — hide it with the rest.
     document.getElementById('api-echo')?.classList.toggle('zen', on);
+    document.getElementById('qualia-print')?.classList.toggle('zen', on);
     settings.save();
   }
   btnZen.addEventListener('click', () => {

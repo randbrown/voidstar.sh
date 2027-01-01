@@ -26,6 +26,7 @@
 // scripts/check-qualia-stage-print.mjs); createStagePrint needs a DOM.
 
 import { getBool, setBool, getNum, setRaw } from './prefs.js';
+import { makeDraggablePanel } from './panel-pos.js';
 
 const FADE_KEY = 'voidstar.qualia.print.fade';
 const MIRROR_KEY = 'voidstar.qualia.print.strudelLog';
@@ -96,7 +97,8 @@ export function formatPrint(args) {
 }
 
 /**
- * The stage console. Mounts into #qualia-print (created if missing).
+ * The stage console. Mounts into #qualia-print / #qprint-body (qualia.astro;
+ * a bare panel is created if missing) as a draggable, resizable panel.
  * @returns {{
  *   print: (kind: string, args: any[]) => void,
  *   clear: () => void,
@@ -112,13 +114,26 @@ export function createStagePrint() {
     panel.setAttribute('aria-live', 'polite');
     document.body.appendChild(panel);
   }
+  // Lines go in the body; the header (qualia.astro) is the drag handle.
+  const body = document.getElementById('qprint-body') || panel;
   panel.style.display = 'none';
+  // Drag by #qprint-header, resize from any edge, geometry persisted under
+  // panelPos.qprint — same machinery (and "reset layout") as strudel/deck.
+  const reposition = document.getElementById('qprint-header')
+    ? makeDraggablePanel('qprint', panel)
+    : () => {};
+  document.getElementById('qprint-clear')?.addEventListener('click', () => clear());
   let fadeS = getNum(FADE_KEY, PRINT_FADE_DEFAULT_S, 0, PRINT_FADE_MAX_S);
   let mirror = getBool(MIRROR_KEY, true);
   /** @type {{el: HTMLElement, text: string, kind: string, n: number, t: any}[]} newest last */
   const lines = [];
 
-  const sync = () => { panel.style.display = lines.length ? '' : 'none'; };
+  const sync = () => {
+    const show = lines.length > 0;
+    const was = panel.style.display !== 'none';
+    panel.style.display = show ? '' : 'none';
+    if (show && !was) reposition();   // it skips hidden panels — catch up on show
+  };
 
   function drop(entry) {
     if (entry.t) clearTimeout(entry.t);
@@ -173,7 +188,9 @@ export function createStagePrint() {
       setTimeout(() => el.classList.remove('copied'), 600);
     });
     fill(entry);
-    panel.appendChild(el);
+    // Pinned to the newest line unless you've scrolled back to read.
+    const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 8;
+    body.appendChild(el);
     lines.push(entry);
     // Over budget: a streaming .qlog()/.log() line gives way first, so a
     // one-shot qlog() you're reading isn't pushed off by a busy pattern.
@@ -183,6 +200,7 @@ export function createStagePrint() {
     }
     arm(entry);
     sync();
+    if (atEnd) body.scrollTop = body.scrollHeight;
   }
 
   function clear() {

@@ -68,8 +68,10 @@ stack(
 ### Printing to the stage — `qlog()` / `qualia.log()`
 
 Read a value back without opening devtools. `qlog(...)` prints its arguments
-(console.log-style) in a small console at the top-left of the stage, under
-the topbar, and to devtools too. Only what **you** print shows up there,
+(console.log-style) in a small console panel on the stage (home: the right
+side, under the topbar) and to devtools too. Like the other floating panels it
+drags by its faint `console` header, resizes from any edge or corner, remembers
+its spot and size, and goes home with "reset layout"; the header's `×` clears it. Only what **you** print shows up there,
 never the rest of the browser console:
 
 ```js
@@ -97,8 +99,8 @@ $: s("hh*2").log()                    // Strudel's own .log() is mirrored too
   `qualia.log.fade(sec)` sets that (`0` = never, persisted).
   `qualia.log.clear()` wipes the console. `qualia.log.strudel(false)` stops
   mirroring Strudel's `.log()` (persisted). Click a line to copy its text.
-- **Zen**: the console stays up in zen, since everything on it was printed on
-  purpose. `qlog()` returns its first argument, so it can wrap a value inline.
+- **Zen**: the lines stay up in zen, since everything on them was printed on
+  purpose; the header and resize handles hide with the rest of the chrome. `qlog()` returns its first argument, so it can wrap a value inline.
 - A buffer with no `$:` pattern and no pattern as its last expression evaluates
   to silence (stock Strudel). To print mid-set without stopping the music, put
   the `qlog(...)` line in the same buffer as your `$:` patterns.

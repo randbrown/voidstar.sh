@@ -365,23 +365,55 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
 
     /* Stage console (stage-print.js) — what qlog() / qualia.log() /
        pat.qlog() print, plus the [qualia] warnings your own calls raise.
-       Top-left, just under the topbar (the live --topbar-h var page-init
-       keeps in sync), clear of the bottom tab bar and its popovers; under
-       the panels. Unlike the echo strip it stays up in zen:
-       every line on it is something the performer deliberately printed.
-       Lines wrap (a printed list is read whole) and the stack scrolls past
-       ~40% of the viewport; each fades out on its own clock. */
+       A floating panel like strudel/deck (makeDraggablePanel 'qprint'):
+       drag the slim header, resize from any edge/corner, geometry persists
+       and "reset layout" sends it home. Home is the right side, just under
+       the topbar (reposition() keeps top in sync with the topbar height) —
+       placed with `left` only, never `right`, because drag/resize write an
+       inline left and a CSS right would then stretch the box.
+       The panel itself is click-through (only the header, the lines and
+       the resize handles take the pointer), its chrome is faint until
+       hovered, and in zen the header hides while the lines stay up:
+       everything on it was printed on purpose. Lines wrap; past the
+       panel's height the body scrolls, pinned to the newest line. */
     #qualia-print {
-      position: fixed; left: 0.8rem;
-      top: calc(var(--topbar-h, 4.5rem) + 0.6rem);
-      z-index: 16; display: flex; flex-direction: column; align-items: flex-start;
-      gap: 3px; max-width: min(46rem, 60vw); max-height: 40vh; overflow-y: auto;
-      pointer-events: none; scrollbar-width: none;
+      --qprint-w: min(34rem, 38vw);
+      position: fixed; top: calc(var(--topbar-h, 4.5rem) + 0.6rem);
+      left: calc(100vw - var(--qprint-w) - 0.8rem);
+      width: var(--qprint-w); min-width: 180px; min-height: 60px;
+      max-height: calc(100dvh - 6rem);
+      z-index: 16; display: flex; flex-direction: column;
+      pointer-events: none;
+      border: 1px solid transparent; border-radius: 6px;
+      transition: border-color 0.3s ease;
     }
-    #qualia-print::-webkit-scrollbar { display: none; }
+    #qualia-print:hover { border-color: var(--hud-border); }
+    #qualia-print .panel-resize { pointer-events: auto; }
+    #qprint-header {
+      pointer-events: auto; cursor: grab; touch-action: none; user-select: none;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 0.5rem; padding: 0 0.3rem 0 0.5rem; height: 1.3rem; flex: none;
+      font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.08em;
+      color: var(--muted); opacity: 0.25; transition: opacity 0.3s ease;
+    }
+    #qualia-print:hover #qprint-header, #qprint-header.dragging { opacity: 1; }
+    #qprint-header.dragging { cursor: grabbing; }
+    #qprint-clear {
+      background: none; border: none; color: var(--muted); cursor: pointer;
+      font: inherit; font-size: 0.9rem; line-height: 1; padding: 0 0.2rem;
+    }
+    #qprint-clear:hover { color: var(--text); }
+    #qualia-print.zen #qprint-header, #qualia-print.zen .panel-resize { display: none; }
+    #qualia-print.zen:hover { border-color: transparent; }
+    #qprint-body {
+      flex: 1 1 auto; min-height: 0; overflow-y: auto;
+      display: flex; flex-direction: column; align-items: stretch; gap: 3px;
+      scrollbar-width: none;
+    }
+    #qprint-body::-webkit-scrollbar { display: none; }
     .qprint-line {
       pointer-events: auto; cursor: pointer; text-align: left;
-      display: flex; align-items: baseline; gap: 0.6em; max-width: 100%;
+      display: flex; align-items: baseline; gap: 0.6em; flex: none;
       font-family: var(--font-mono); font-size: 1.05rem; line-height: 1.4;
       color: var(--text); background: rgba(0, 0, 0, 0.6);
       border: 1px solid transparent; border-left: 2px solid var(--accent);
@@ -391,9 +423,7 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     }
     .qprint-line::before { content: '›'; color: var(--muted); flex: none; }
     .qprint-line .qprint-text { flex: 1 1 auto; min-width: 0; }
-    .qprint-line .qprint-count {
-      flex: none; color: var(--muted); font-size: 0.8em;
-    }
+    .qprint-line .qprint-count { flex: none; color: var(--muted); font-size: 0.8em; }
     .qprint-line:not(:last-child) { opacity: 0.7; }
     .qprint-line.hap  { border-left-color: var(--cyan); }
     .qprint-line.hap .qprint-text { color: var(--cyan); }
@@ -3624,7 +3654,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
 <!-- API echo (training mode) — echo.js fills this with qualia.* lines. -->
 <div id="api-echo" style="display:none" aria-live="polite"></div>
 <!-- Stage console — stage-print.js fills this with qlog() / qualia.log() lines. -->
-<div id="qualia-print" style="display:none" aria-live="polite"></div>
+<div id="qualia-print" style="display:none">
+  <div id="qprint-header" title="drag to move · edges resize"><span>console</span><button type="button" id="qprint-clear" title="clear (qualia.log.clear())" aria-label="clear console">×</button></div>
+  <div id="qprint-body" aria-live="polite"></div>
+</div>
 <video id="video" autoplay playsinline muted></video>
 <!-- Split-screen splitter handle. Hidden until a split mode is active
      (body.split-v / body.split-h); drag logic + snap-assist in page-init.js. -->
