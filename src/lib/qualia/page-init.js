@@ -110,6 +110,7 @@ import thread         from './fx/thread.js';
 import deathLogo      from './fx/death-logo.js';
 import mahakala       from './fx/mahakala.js';
 import guardian       from './fx/guardian.js';
+import shade, { addFragmentToLibrary } from './fx/shade.js';
 
 // Auto-phase: walks modes/presets WITHIN the active qfx (one quale's
 // internal phases — palettes, modes, etc.). The qfx declares the steps via
@@ -257,6 +258,7 @@ export function initQualiaPage() {
   mesh.register(deathLogo);
   mesh.register(mahakala);
   mesh.register(guardian);
+  mesh.register(shade);
 
   // ── Topbar refs ───────────────────────────────────────────────────────────
   const topbarEl   = document.getElementById('topbar');
@@ -9903,6 +9905,15 @@ export function initQualiaPage() {
           } else {
             if (modalStat) modalStat.textContent = 'switch to the Video quale first, then load the clip';
           }
+          return;
+        }
+        if (sub === 'fragments') {
+          // A Shade fragment (pasted shader code + its knobs). Kept in the
+          // library, never run from here: the performer picks it in Shade.
+          const name = await addFragmentToLibrary(await gdrive.readJson(f.id));
+          if (modalStat) modalStat.textContent = name
+            ? `added "${name}" to the Shade library — pick it there to run it`
+            : `${f.name} is not a fragment`;
           return;
         }
         const q = await gdrive.readJson(f.id);

@@ -649,6 +649,11 @@ qualia.nullQuale()                 // blank the fx layer (the "null" quale)
 qualia.quale(null)                 // same — JS null resolves to the null quale
 ```
 
+**Shade** (id `shade`) runs pasted shader fragments from a library; its text
+param `fragment` names the entry on stage, and `k1`…`k8` are the fragment's
+knobs — `quale("shade")` with `qset("fragment", "<dunes seascape>")` and
+`qset("k1", sine.segment(16))`. See [`shade-quale.md`](shade-quale.md).
+
 The **null quale** (id `null`) is the blank default: it vacates the fx layer
 while Hydra (below) and the overlay (above) keep running — unlike
 `qualia.blackout(true)`, which darkens the whole stage. It's what shows on a

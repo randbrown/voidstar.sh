@@ -7,7 +7,8 @@ their proven GIS auth pattern** rather than sharing code, because the data
 shapes and UX differ.
 
 Module: `src/lib/qualia/gdrive.js` · UI wiring: `src/lib/qualia/page-init.js`
-(the qualem card) + `src/lib/qualia/fx/video.js` (video-clip save/load) · HTML:
+(the qualem card) + `src/lib/qualia/fx/video.js` (video-clip save/load) +
+`src/lib/qualia/fx/shade.js` (fragment library save/load) · HTML:
 `src/pages/qualia.astro` (the qualem card's `#qualem-drive-row` + the
 `#qualem-drive` browse modal).
 
@@ -41,6 +42,7 @@ voidstar_qualia/
   qualems/     — full qualem JSON snapshots            (<name>.qualem.json)
   bundles/     — .qualem.zip bundles                    (qualem + loop WAVs + cab/amp + video)
   video/       — video-quale clip files                 (mp4/webm)
+  fragments/   — Shade fragments (pasted shader code)   (<name>.json)
   rig/ fx/ overlay/ camWalk/ audio/ pose/ camera/
   sequencer/ strudel/ vocoder/ auto/  — per-panel qualem sections
 ```
@@ -80,7 +82,8 @@ The qualem card's **drive row**:
   by subfolder: `qualems` → add to the library + apply; a section folder →
   apply just that section (partial qualem); `bundles` → run the `.zip` importer;
   `video` → drop the clip into the Video quale's playlist (via the bridge
-  below).
+  below); `fragments` → add to the Shade library (never run on arrival: the
+  performer picks it in Shade).
 - **→ drive** on the panel-I/O row — save just the selected panel's section to
   its own subfolder.
 
@@ -91,6 +94,11 @@ machines. It also registers `globalThis.__qualiaVideoAddBlob(name, blob)` while
 active so the qualem-card browse modal can drop a Drive clip straight into the
 playlist (mirrors the existing `__qualiaVideoFiles` bundler bridge; both are
 cleared on dispose).
+
+The **Shade quale** (`fx/shade.js`) has "↑ drive" / "↓ drive" buttons that save
+its whole fragment library to `fragments/` and add the Drive fragments the
+device does not have yet. Record format and rules:
+[`shade-quale.md`](shade-quale.md).
 
 ## Constraints preserved
 

@@ -68,6 +68,7 @@ non-negotiables; the technical detail lives in the docs below.
 | The qualia code API — `globalThis.qualia` + the `quale`/`qset`/… Strudel functions | [`docs/qualia-code-api.md`](docs/qualia-code-api.md) |
 | Audience participation + pose — the entanglement mesh and pose pipeline | [`docs/entanglement.md`](docs/entanglement.md) |
 | Cross-device playback sync (cycles/CPS) + the tether phone remote | [`docs/playback-sync.md`](docs/playback-sync.md) |
+| The Shade quale — pasted Shadertoy / GLSL Sandbox fragments, auto-knobs, the resolution governor, blame marks, the fragment library | [`docs/shade-quale.md`](docs/shade-quale.md) |
 | Qualia Google Drive sync — login, the `voidstar_qualia` folder tree, per-component subfolders, the qualem-card + video-quale UI | [`docs/qualia-drive-sync.md`](docs/qualia-drive-sync.md) |
 | The setlist app (`/lab/setlist`) — data model, backup vs auto-link, chart-fallback ladder, annotations, its worker | [`docs/setlist-app.md`](docs/setlist-app.md) |
 | The mind app (`/lab/mind`) — notes store, editor, tasks-in-notes, folders, capture, Drive sync | [`docs/mind-app.md`](docs/mind-app.md) |
