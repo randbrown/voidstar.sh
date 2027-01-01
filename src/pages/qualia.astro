@@ -373,8 +373,9 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
        inline left and a CSS right would then stretch the box.
        The panel itself is click-through (only the header, the lines and
        the resize handles take the pointer), its chrome is faint until
-       hovered, and in zen the header hides while the lines stay up:
-       everything on it was printed on purpose. Lines wrap; past the
+       hovered, and in zen the header goes invisible until hovered (still
+       draggable) while the lines stay up: everything on it was printed on
+       purpose. Lines wrap; past the
        panel's height the body scrolls, pinned to the newest line. */
     #qualia-print {
       --qprint-w: min(34rem, 38vw);
@@ -403,8 +404,12 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       font: inherit; font-size: 0.9rem; line-height: 1; padding: 0 0.2rem;
     }
     #qprint-clear:hover { color: var(--text); }
-    #qualia-print.zen #qprint-header, #qualia-print.zen .panel-resize { display: none; }
-    #qualia-print.zen:hover { border-color: transparent; }
+    /* Zen hides the chrome, so the header goes fully invisible — but stays
+       grabbable, and hovering the panel brings it (and the outline) back:
+       a console you can't move or size in zen would be stuck wherever it
+       was, and zen is where a set is played. */
+    #qualia-print.zen #qprint-header { opacity: 0; }
+    #qualia-print.zen:hover #qprint-header, #qualia-print.zen #qprint-header.dragging { opacity: 1; }
     #qprint-body {
       flex: 1 1 auto; min-height: 0; overflow-y: auto;
       display: flex; flex-direction: column; align-items: stretch; gap: 3px;

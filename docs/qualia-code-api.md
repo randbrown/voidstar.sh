@@ -100,7 +100,8 @@ $: s("hh*2").log()                    // Strudel's own .log() is mirrored too
   `qualia.log.clear()` wipes the console. `qualia.log.strudel(false)` stops
   mirroring Strudel's `.log()` (persisted). Click a line to copy its text.
 - **Zen**: the lines stay up in zen, since everything on them was printed on
-  purpose; the header and resize handles hide with the rest of the chrome. `qlog()` returns its first argument, so it can wrap a value inline.
+  purpose. The header turns invisible with the rest of the chrome but comes
+  back when you hover the panel, so you can still move and size it in zen. `qlog()` returns its first argument, so it can wrap a value inline.
 - A buffer with no `$:` pattern and no pattern as its last expression evaluates
   to silence (stock Strudel). To print mid-set without stopping the music, put
   the `qlog(...)` line in the same buffer as your `$:` patterns.
@@ -697,7 +698,8 @@ knobs — `quale("shade")` with `qset("fragment", "<dunes seascape>")` and
 `qset("k1", sine.segment(16))`. See [`shade-quale.md`](shade-quale.md).
 
 ```js
-qualia.shades()                    // saved fragment names, sorted
+qualia.shades()                    // saved fragment names, sorted (this origin's library —
+                                   // a preview deploy has its own, empty one)
 qualia.shade()                     // the one on stage ('' = the built-in)
 qualia.shade("supernova")          // put it on stage (fuzzy; switches to shade if needed)
 qshade("<supernova 8k_intro_sk8>").slow(8)   // the same as a lane
