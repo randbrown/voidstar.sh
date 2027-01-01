@@ -279,7 +279,7 @@ the head stays tracked in the very-dark frames where the old path found nothing 
 Camera card → *dual cam* (`qualia.cam.dual(true)`, layout via `qualia.cam.dualLayout('side'|'stack'|'pip'|'blend')`).
 Two cameras on one qualia screen, pose tracked on each:
 
-- **Composite, not a second preview.** Both raw feeds play in hidden `<video>`s; a 1280×720 canvas
+- **Composite, not a second preview.** Both raw feeds play in hidden `<video>`s; a 1920×1080 canvas (cameras asked for 1080p too — at 720p a rotated camera filling the main panel was upscaled and soft)
   draws them (side by side / stacked / picture-in-picture / blend, *swap* trades places) and its
   `captureStream(30)` is handed to `pose.startCamera({ stream, … })`. So `#video`, the camera /
   detector quales, the object detector, split screen and recording all see one frame with both
@@ -336,7 +336,7 @@ Two cameras on one qualia screen, pose tracked on each:
   phones can't from a browser — Android Chrome usually rejects the second open (`NotReadableError`)
   or silently steals the first lens; both are detected (dead/muted track, no frames) and the card
   says so, leaving the single camera running. Cost on a laptop: two lite-model workers at 15 fps
-  plus one 720p canvas blit per frame.
+  plus one 1080p canvas blit per frame.
 
 **Per-player audio (duo).** `audio.js` also slices its analysis per player — `PLAYER_SOURCES`:
 **a** = rig side (`rig`, `looper`, `freeze`), **b** = vox (`vocoder`; needs the vox *feed* on). Each

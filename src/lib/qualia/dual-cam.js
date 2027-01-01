@@ -277,6 +277,8 @@ export function createDualCam({ pose, videoEl, onChange } = {}) {
   // ── Open / close ────────────────────────────────────────────────────────
   async function openCam(deviceId) {
     const attempts = [
+      // 1080p so a rotated / zoomed panel isn't upscaled from 720 (see OUT_W).
+      { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
       { deviceId: { exact: deviceId } },
     ];

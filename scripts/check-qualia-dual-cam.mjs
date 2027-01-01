@@ -62,9 +62,9 @@ section('untouched settings are the layout it always was');
     layoutRects('pip', false, 'br', { mirror: true })[1].x === PIP_MARGIN && layoutRects('pip', false, 'tl', { mirror: true })[1].y === my);
 
   // A 16:9 camera into a half-width panel: centred cover-fit, as before.
-  const f = fitFeed(makeFit(), 1280, 720, { x: 0, y: 0, w: 0.5, h: 1 }, 0, CENTRED, 'side');
-  check('unframed feed: centred cover-fit', near(f.s, 1) && near(f.cx, 320) && near(f.cy, 360));
-  const fn = fitFeed(makeFit(), 1280, 720, { x: 0, y: 0, w: 0.5, h: 1 }, 0, null, 'side');
+  const f = fitFeed(makeFit(), OUT_W, OUT_H, { x: 0, y: 0, w: 0.5, h: 1 }, 0, CENTRED, 'side');
+  check('unframed feed: centred cover-fit', near(f.s, 1) && near(f.cx, OUT_W / 4) && near(f.cy, OUT_H / 2));
+  const fn = fitFeed(makeFit(), OUT_W, OUT_H, { x: 0, y: 0, w: 0.5, h: 1 }, 0, null, 'side');
   check('no frame given is the same as centred', near(fn.s, f.s) && near(fn.cx, f.cx) && near(fn.cy, f.cy));
 }
 
@@ -191,15 +191,16 @@ section('framing — slide and zoom a camera inside its panel');
 section('blend — room to place two performers');
 {
   const full = { x: 0, y: 0, w: 1, h: 1 };
-  const fit = (frame) => fitFeed(makeFit(), 1280, 720, full, 0, frame, 'blend');
+  // A feed the composite's own size, so scale 1 means "fills it exactly".
+  const fit = (frame) => fitFeed(makeFit(), OUT_W, OUT_H, full, 0, frame, 'blend');
   const c = fit(CENTRED);
-  check('centred blend feed fills the frame', near(c.s, 1) && near(c.cx, 640) && near(c.cy, 360));
-  check('x = +1 slides it half the frame right (in a split it would have no travel)', near(fit({ x: 1, y: 0, zoom: 1 }).cx, 1280));
+  check('centred blend feed fills the frame', near(c.s, 1) && near(c.cx, OUT_W / 2) && near(c.cy, OUT_H / 2));
+  check('x = +1 slides it half the frame right (in a split it would have no travel)', near(fit({ x: 1, y: 0, zoom: 1 }).cx, OUT_W));
   check('y = −1 slides it half the frame up', near(fit({ x: 0, y: -1, zoom: 1 }).cy, 0));
   const small = fit({ x: -1, y: 0, zoom: 0.5 });
   check('blend may shrink a feed to half size', near(small.s, 0.5));
   check('…and a half-size feed slid to x = −1 sits centred on the left edge', near(small.cx, 0));
-  check('zoomed in, the travel grows by the overhang', near(fit({ x: 1, y: 0, zoom: 2 }).cx, 640 + 640 + 640));
+  check('zoomed in, the travel grows by the overhang', near(fit({ x: 1, y: 0, zoom: 2 }).cx, OUT_W * 1.5));
   check('every blend mode names a canvas composite op', BLEND_MODES.length >= 5 && BLEND_MODES.every((m) => typeof BLEND_OPS[m] === 'string'));
   check('unknown blend mode falls back to screen; mix is clamped to 0–1',
     cleanBlendMode('nope') === 'screen' && cleanBlendMode('add') === 'add' && cleanMix(2) === 1 && cleanMix(-1) === 0 && cleanMix('x') === 1 && cleanMix(0.4) === 0.4);

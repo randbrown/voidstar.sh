@@ -24,7 +24,11 @@ export const BLEND_MODE_LABELS = {
   multiply: 'multiply', overlay: 'overlay', mix: 'crossfade',
 };
 
-export const OUT_W = 1280, OUT_H = 720;   // composite size — 720p keeps the GPU blit + capture cheap
+// Composite size. 1080p: at 720p a camera rotated 90/270 filling the main
+// panel was a 720 px-wide feed stretched to 1280, then stretched again to a
+// retina screen — visibly soft (Jan 2027, Anker C200 at 270° behind a PiP).
+// Still a cheap GPU blit; pose reads the raw feeds, not this canvas.
+export const OUT_W = 1920, OUT_H = 1080;
 export const PIP_MARGIN = 0.03;
 
 export const SPLIT_DEFAULT = 0.5, SPLIT_MIN = 0.2, SPLIT_MAX = 0.8;
