@@ -161,8 +161,9 @@ const QUALE_IDS = ['chladni', 'fractal', 'galaxy', 'singularity_lens',
                    'fire', 'wake', 'spectrum', 'maths', 'telemetry',
                    'detector', 'ghost_machine', 'gear'];
 const GLITCH_POSTS = ['ascii', 'mosh', 'edge', 'stitch', 'voxel', 'negative'];
-// Overlays that don't need a tracked pose (skeleton would render nothing).
-const OVERLAYS = ['sparks', 'aura', 'ripples'];
+// Overlay layers the roller toggles. Skeleton only draws once a camera is
+// tracking a pose; the other three render on their own.
+const OVERLAYS = ['skeleton', 'sparks', 'aura', 'ripples'];
 
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 function pickN(arr, n) {
@@ -174,17 +175,19 @@ function pickN(arr, n) {
   return out;
 }
 
-// One-liner API examples ("nuggets") — each roll includes one of them.
-// Everything here is safe against any active quale: `reactivity` exists on
-// nearly every quale, glitch posts / overlays / camera walk are top-level.
+// One-liner API examples ("nuggets") — each roll includes exactly one: a
+// camera walk, a glitch post, or one of the four overlay layers, all six
+// equally likely.
+// All are top-level effects, so they're safe against any active quale.
+// No qset() ride here on purpose — a default pattern shouldn't script a
+// quale's params (e.g. reactivity) behind the performer's back.
 // The knob examples use the patterned-knob form (a scalar qualia.* knob handed
 // a double-quoted pattern returns a silent lane — docs/qualia-code-api.md),
 // which supersedes the old qcall(v => …) wrapping for on/off rides.
 const API_NUGGETS = [
-  () => `qset("reactivity", sine.range(0.5, 2).segment(8)),  // ride a param from a signal`,
-  () => `qglitch("${pick(GLITCH_POSTS)}", "<off off off ${pick(['on', 'blip', 'flip'])}>"),  // glitch post fx`,
   () => `qualia.cam.walk("<0 1>").slow(8),  // camera-walk drift on/off`,
-  () => `qualia.overlay('${pick(OVERLAYS)}', "<1 0>").slow(4),  // overlay layer on/off`,
+  () => `qglitch("${pick(GLITCH_POSTS)}", "<off off off ${pick(['on', 'blip', 'flip'])}>"),  // glitch post fx`,
+  ...OVERLAYS.map(o => () => `qualia.overlay('${o}', "<1 0>").slow(4),  // ${o} overlay on/off`),
 ];
 
 /**
