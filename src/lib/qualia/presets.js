@@ -5,7 +5,10 @@
 // Tunables: gain (linear scale 0.25–4×), ema (band response 0.05–0.60),
 // thresh (multiplicative beat ratio 1.10–2.50), cooldown (ms 80–1000).
 export const AUDIO_PRESETS = {
-  default:  { gain: 1.0, ema: 0.30, thresh: 1.30, cooldown: 500 },
+  // cooldown 340 ms = kicks up to ~176 BPM. It was 500 (a 120 BPM ceiling), so
+  // anything faster pulsed on every other kick; the onset-flux gate in audio.js
+  // is what stops a kick's tail double-firing now, not a long cooldown.
+  default:  { gain: 1.0, ema: 0.30, thresh: 1.30, cooldown: 340 },
   ambient:  { gain: 1.0, ema: 0.18, thresh: 1.22, cooldown: 420 },
   acoustic: { gain: 1.0, ema: 0.20, thresh: 1.20, cooldown: 460 },
   edm:      { gain: 1.0, ema: 0.34, thresh: 1.32, cooldown: 240 },

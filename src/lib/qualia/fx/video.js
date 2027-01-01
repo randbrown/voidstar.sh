@@ -735,9 +735,21 @@ export default {
       closeAltCamera();
       altCamOpening = true;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { deviceId: { exact: deviceId } }, audio: false,
-        });
+        // Ask for a 720p-class mode: with a device id alone the browser opens
+        // its default 640×480 — soft on a projector, and a 4:3 centre crop on a
+        // 16:9 sensor (same reason pose.js asks). A camera that balks at the
+        // hint is retried bare, on the same lens.
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { deviceId: { exact: deviceId }, width: { ideal: 1280 } }, audio: false,
+          });
+        } catch (err) {
+          if (err?.name === 'NotAllowedError' || err?.name === 'NotFoundError') throw err;
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { deviceId: { exact: deviceId } }, audio: false,
+          });
+        }
         // Bail if we were torn down or the choice changed mid-await.
         if (disposed || altCamDeviceId !== deviceId) {
           stream.getTracks().forEach(t => { try { t.stop(); } catch {} });

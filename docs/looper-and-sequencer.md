@@ -390,6 +390,9 @@ Two **unrelated** pipelines (see architecture §7 for the full rationale):
 
 ### Screen recorder (`recorder.js`)
 MediaRecorder over a composited fx+overlay canvas + the recordable audio mix.
+- **Video bitrate follows the frame size** (`videoBitrateFor`): 4 Mb/s up to ~720p (phone frames
+  are unchanged), then ≈0.13 bits per pixel per frame at 30 fps — 8 Mb/s at 1080p, capped at 12.
+  A flat 4 Mb/s blocked up fast generative motion at stage resolution. Capture stays at 30 fps.
 - **Backends:** `viewport` (default — composites in-page, no screen-share dialog), `tab`
   (`getDisplayMedia`, captures the whole tab including panels), `tab-ext` (same full-tab
   pixels via a `chrome.tabCapture` stream ID minted by the companion extension in

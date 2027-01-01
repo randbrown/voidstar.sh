@@ -292,7 +292,8 @@ overlay passes → idle mode. A feature that can't degrade isn't done.
 Two unrelated pipelines:
 
 - **Screen recorder** (`recorder.js`): composites fx + overlay into one canvas, `captureStream(30)`
-  + the recordable audio mix → **MediaRecorder**. Prefers MP4 (H.264+AAC) with a carefully ordered
+  + the recordable audio mix → **MediaRecorder** (video bitrate scales with the frame: 4 Mb/s to
+  ~720p, 8 at 1080p, 12 max). Prefers MP4 (H.264+AAC) with a carefully ordered
   codec candidate list (high profiles first, because Chrome Android *reports* Baseline support then
   throws `EncodingError` on large canvases). Sinks in priority order: File System Access
   direct-to-disk → OPFS → in-memory blob, with belt-and-braces recovery copies. Post-processing
