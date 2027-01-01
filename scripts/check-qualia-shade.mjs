@@ -91,6 +91,16 @@ section('dialect');
   check('a Common tab goes in front, and is counted', b.map.common === 3 && b.frag.split('\n')[b.map.prelude] === 'float shared(float x) {');
   check('…its lines are named as common', D.locate(b.map.prelude + 2, b.map).where === 'common' && D.locate(b.map.prelude + 2, b.map).line === 2);
   check('…and the fragment\'s lines still count from 1', D.locate(b.map.prelude + 3 + 5, b.map).where === 'fragment' && D.locate(b.map.prelude + 3 + 5, b.map).line === 5);
+  {
+    // A Common tab written to run standalone too renames the reserved words;
+    // the wrapper's own main() must not be renamed with them.
+    const portable = '#define main shadertoy_main\n#define gl_FragCoord shadertoy_fragcoord\n#define gl_FragColor shadertoy_fragcolor\n#define uniform mediump\nvec2 gl_FragCoord;\nvec4 gl_FragColor;';
+    const src = 'uniform float scroll;\nvoid main() { gl_FragColor = vec4(gl_FragCoord, scroll, 1.0); }\nvoid mainImage(out vec4 o, in vec2 u) { gl_FragCoord = u; main(); o = gl_FragColor; }';
+    const p = D.assemble({ source: src, common: portable, dialect: 'shadertoy' }).frag;
+    const foot = p.slice(p.lastIndexOf('void main()'));
+    const undone = ['main', 'gl_FragCoord', 'gl_FragColor', 'uniform'].every((w) => p.lastIndexOf(`#undef ${w}\n`) > p.indexOf(src) && p.lastIndexOf(`#undef ${w}\n`) < p.lastIndexOf('void main()'));
+    check('a Common tab that #defines main / gl_FragCoord / uniform: undone before the wrapper\'s main()', undone && /gl_FragCoord\.xy/.test(foot));
+  }
   check('an empty Common tab adds nothing', D.assemble({ source: TOY, common: '  \n ', dialect: 'shadertoy' }).map.common === 0);
 
   const s = D.assemble({ source: SANDBOX, dialect: 'sandbox' });
