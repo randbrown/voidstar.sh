@@ -253,43 +253,38 @@ key parses from chart text) is already **done** — these are the items still op
 
 ## H. Performance-rig review (2026-12) — what is still open
 
-The pre-show fixes from this review are in (tether re-auth + volatile sends, core sizing / switch
-token / context-loss recovery, the 15 fps rig-panel cap, anchored gain ramps, stomp duck, reverb
-IR cache, looper take pinning, key-repeat guard, offline-safe reset-all, retired Strudel editors).
-Left for later, roughly by value:
+Two batches from this review are in. Pre-show: tether re-auth + volatile sends, core sizing /
+switch token / context-loss recovery, the 15 fps rig-panel cap, anchored gain ramps, stomp duck,
+reverb IR cache, looper take pinning, key-repeat guard, offline-safe reset-all, retired Strudel
+editors. Follow-up: lazy Code-quale source chunk, `powerPreference`, ripple/spectrum colour-string
+caches, Fractal `maxDpr`, cab idle, looper settings overlay (no PCM rewrite per tweak), pose rebuild
+without a tracking gap + settled threshold sliders, MIDI device/channel filter, `setParam` refusing
+non-finite / unknown-option values, on-screen worklet crash notice, recording bitrate by frame
+size, 720p-class alt camera, 340 ms default beat cooldown, exact-length cut for hand-stopped
+synced takes.
 
-**Robustness**
-- **MIDI input filter.** `onMIDIMessage` accepts any device and any channel; a second controller
-  or a synth's clock/notes on the same machine will fire pad actions. Needs a device + channel
-  setting in the controls panel.
-- **Spring engage/bypass** still swaps `springDrive`'s oversampling outside the stomp duck (it is
-  on the wet send, so the duck on the dry path doesn't cover it).
+Still open:
+
 - **Stomp duck when the main thread is busy.** The swap timer is a `setTimeout`; when it runs more
   than ~60 ms late the level has already returned and the swap clicks as before. A worklet-side
-  swap (or a crossfading twin insert) would be sample-accurate.
-- **Worklet crash has no on-screen notice.** The strip routes around a dead octave/amp processor
-  but only logs to the console.
-- **`setParam` doesn't clamp** to the schema range (a pattern can push a quale out of range).
-- **`btn-qualem-random`** clears live performance state without a confirm (comment says
-  deliberate — revisit now that it is the show rig).
-- **Manual synced takes** only get the exact-length trim in the fixed-length branch.
+  swap (or a crossfading twin insert) would be sample-accurate. A redesign, not a patch.
+- **`setParam` range clamp** — deliberately not done: driving a knob past its slider from a
+  pattern is a live-coding move. Only NaN/Infinity and unknown select options are refused. Revisit
+  only if a specific quale misbehaves out of range (fix it in that quale).
+- **`btn-qualem-random`** clears live performance state without a confirm (the comment says
+  deliberate). Performer's call — a two-tap like the looper trash is the obvious shape if wanted.
+- **`spectrum` bars** still build a `createLinearGradient` per bar per frame (~80 kB/s, was ~560
+  with the colour strings). One gradient per frame in bar-local space would remove the rest.
+- **Recording frame rate** is still a fixed `captureStream(30)`; only the bitrate follows the
+  frame size. 60 fps doubles encoder load — make it an opt-in, not a default.
+- **Pose rebuild swap** (`pose-worker.js` builds the new landmarker before closing the old) is
+  not covered by a headless check — MediaPipe doesn't load in CI. Needs a look on real hardware:
+  drag a threshold with a body in frame; the skeleton should not freeze.
 
-**Performance low-hanging fruit**
-- **Code quale embeds 5.3 MB of source** in the main `/qualia` chunk (`fx/code.js`, an eager
-  `import.meta.glob(..., '?raw')`), plus ~20 MB of strings/line records built at boot. Make the glob
-  lazy and build the lines on first activation.
-- **`powerPreference: 'high-performance'`** is not requested on the fx GL contexts (dual-GPU
-  laptops can land on the integrated GPU).
-- **Per-frame string garbage**: `drawRipples` (`overlay.js`) builds `hsla()` strings per ripple
-  (~220 kB/s measured idle), `spectrum`'s `drawBars` ~560 kB/s. Cache by quantised hue/alpha.
-- **`maxDpr`** is not declared by the heaviest raymarchers (Fractal, Gargantua).
-- **Cab convolver** keeps convolving while bypassed (the reverb and spring now drop their buffers).
-- **Looper persistence** copies the full PCM on every `persistSoon`, and WAV-encodes on close.
-- **Pose threshold sliders** rebuild the landmarker on every `input` tick; `pose-worker.js` closes
-  the live landmarker before the new one is built.
+Checked and dropped (the review was wrong, or the cost wasn't real):
 
-**Quality**
-- **Recording**: `VIDEO_BITS_PER_SECOND = 4_000_000` and a 30 fps `captureStream` are low for
-  1080p+ stage output; make both follow the composite size.
-- **Camera**: `openAltCamera` asks for a device id only — no resolution/frame-rate constraints.
-- **Beat cooldown** default (500 ms) caps detection at 120 BPM.
+- *Spring engage/bypass click* — measured in the offline harness: no step above steady state
+  (ratio 0.9) with the oversample swap where it is. Nothing to fix.
+- *Gargantua `maxDpr`* — its loops are ≤ 4 iterations; it is not a heavy raymarcher.
+- *Looper "WAV-encodes on close"* — it doesn't; `encodeWav` is only used to hand a take to
+  Strudel as a sample.
