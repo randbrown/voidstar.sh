@@ -29,6 +29,7 @@ import {
 } from './samples-manifest.js';
 import { makeDraggablePanel } from './panel-pos.js';
 import { makeLimiter, setLimiterEngaged } from './limiter.js';
+import { rampParam } from './param-ramp.js';
 import { getNum, getBool, setBool, setRaw, getRaw, getJSON, setJSON } from './prefs.js';
 
 // Curated, real GitHub sample packs for the one-click loader — starting points
@@ -662,13 +663,7 @@ export function createSequencer({ audio, syncStrudel } = {}) {
   function applyMuteToKit() {
     if (!kit?.output?.gain) return;
     const target = (_muted ? 0 : _volume * SEQ_REF_TRIM) * _fadeScale;
-    try {
-      const t = Tone.now();
-      kit.output.gain.cancelScheduledValues(t);
-      kit.output.gain.linearRampToValueAtTime(target, t + 0.04);
-    } catch {
-      try { kit.output.gain.value = target; } catch {}
-    }
+    rampParam(kit.output.gain, target, Tone.now(), 0.04);
   }
   /** Set-level fade (fade.js): native long ramp to volume×scale. The scale
    *  sticks (applyMuteToKit folds it in) so a kit swap mid-fade lands faded. */

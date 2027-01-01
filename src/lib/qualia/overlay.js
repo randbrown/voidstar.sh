@@ -1095,6 +1095,13 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
                   K.ac.pink.hue + audio.bands.highs * 40, 0.35 + audio.bands.highs * 0.4);
     }
   }
+  // Per-slot colour strings, rebuilt only when a slot's hue changes (= a new
+  // ripple took it). Fade rides ctx.globalAlpha instead of an hsla() string
+  // per ripple per frame — that was ~220 kB/s of garbage with ripples on,
+  // which is what the collector's pauses are made of.
+  const rcolHue = new Float32Array(MAX_RIPPLES).fill(NaN);
+  const rcolOuter = new Array(MAX_RIPPLES).fill('');
+  const rcolInner = new Array(MAX_RIPPLES).fill('');
   function drawRipples() {
     if (!opts.ripples) return;
     const W = canvas.width, H = canvas.height;
@@ -1106,16 +1113,24 @@ export function createOverlay({ getMainCanvas, getStageRect, parent = document.b
       const maxR = Math.min(W, H) * (0.28 + 0.30 * rstr[i]);
       const radius = maxR * t;
       const alpha = (1 - t) * 0.55 * rstr[i];
-      ctx.strokeStyle = `hsla(${rhue[i]},85%,65%,${alpha})`;
+      if (rcolHue[i] !== rhue[i]) {
+        rcolHue[i] = rhue[i];
+        rcolOuter[i] = `hsl(${rhue[i]},85%,65%)`;
+        rcolInner[i] = `hsl(${rhue[i]},85%,75%)`;
+      }
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.strokeStyle = rcolOuter[i];
       ctx.lineWidth = 1 + (1 - t) * 3 * rstr[i];
       ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.stroke();
       if (t < 0.6) {
         const r2 = radius * 0.55;
-        ctx.strokeStyle = `hsla(${rhue[i]},85%,75%,${alpha * 0.5})`;
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.5));
+        ctx.strokeStyle = rcolInner[i];
         ctx.lineWidth = 1 + (0.6 - t) * 2;
         ctx.beginPath(); ctx.arc(x, y, r2, 0, Math.PI * 2); ctx.stroke();
       }
     }
+    ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
   }
 

@@ -230,7 +230,7 @@ export function createAudio() {
   let gain         = 1.0;
   let alpha        = 0.30;   // EMA factor on band values — higher = snappier
   let beatThresh   = 1.30;
-  let beatCooldown = 500;
+  let beatCooldown = 340;   // ms; matches AUDIO_PRESETS.default
 
   // Source filter — null = all active sources contribute, Set = allow-list.
   // Caller-set via setSourceFilter; the page binds this to the audio-mode

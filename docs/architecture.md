@@ -49,6 +49,12 @@ CDN ESM at runtime**, never bundled — this keeps the static build tiny and let
 a CDN is unavailable. Bundled npm deps are deliberately few: `astro`, `three`, `tone`,
 `signalsmith-stretch`, `fix-webm-duration` (+ astro integrations).
 
+One first-party module is split out the same way: the **Code** quale scrolls the project's own
+source, a ~5 MB `?raw` glob that lives in its own chunk (`fx/code-source.js`) and is imported on
+the quale's first activation, so `/qualia` doesn't parse it at boot (the main script went 8.4 →
+2.9 MB). `page-init.js` fetches the chunk once, ~20 s after boot at idle, purely so the service
+worker has it cached for an offline set.
+
 ---
 
 ## 3. Page topology
@@ -119,7 +125,7 @@ cleanest module in the tree. Treat its design as the reference.
 |---|---|---|---|
 | **rAF tick** | display refresh | the whole loop; `dt` clamped to 0.05s | — |
 | **Reactivity tick** | ~60 Hz (`setReactFps`) | `audio.tick`, band smoothing, beat/edge detectors (`onTick`) | A 120/144 Hz panel must not run audio analysis 144×/s and starve the **Strudel cyclist** (which schedules audio events ahead of time). Audio reactivity is pinned to a sane rate independent of display refresh. |
-| **Viz render** | ≤ display, raised when editors open (`setAuxFps`) | `computeChannels → resolveParams → fx.update → fx.render → onFrame` (overlay, recorder) | When the Strudel/sequencer/vocoder editors are open, the page *lowers* the viz framerate to give the main thread back to live coding. |
+| **Viz render** | ≤ display, raised when editors open (`setAuxFps`) | `computeChannels → resolveParams → fx.update → fx.render → onFrame` (overlay, recorder) | While the Strudel or sequencer editor is open, the page *lowers* the viz framerate (15 fps) to give the main thread back to live coding. The rig panel does not count: it is open for most of a set and the cap reaches the projector window and recordings. |
 
 The frame-cap uses **slop scaled to real tick length** so a 60-cap actually hits 60 on a 60 Hz
 panel but can't overshoot on 144 Hz. The `update`/`render` split lets the loop skip render under
@@ -253,7 +259,9 @@ Cross-context audio is bridged for two consumers:
 **Visuals**
 - Target **30+ fps at 1080p on an integrated GPU**; stretch 60.
 - Global DPR cap **1.5×** (a 1920×1080 viewport → ≤ 2880×1620 backing buffer). Heavy fragment
-  shaders may declare `maxDpr: 1.0` to halve fragment work on hi-DPI screens. A quale that governs
+  shaders may declare `maxDpr: 1.0` to halve fragment work on hi-DPI screens (Fractal, at 800
+  iterations a pixel, declares 1.25). The fx GL contexts ask for `powerPreference:
+  'high-performance'` so a dual-GPU laptop lands on the discrete GPU. A quale that governs
   its own internal resolution (Guardian) may declare more than 1.5: phones then get a finer canvas,
   never more than 1080p's pixels, and never more than a cap the performer set.
 - The hot path (`update` + `render`) must allocate **zero** per frame. Pre-allocate in `create()`,
@@ -284,7 +292,8 @@ overlay passes → idle mode. A feature that can't degrade isn't done.
 Two unrelated pipelines:
 
 - **Screen recorder** (`recorder.js`): composites fx + overlay into one canvas, `captureStream(30)`
-  + the recordable audio mix → **MediaRecorder**. Prefers MP4 (H.264+AAC) with a carefully ordered
+  + the recordable audio mix → **MediaRecorder** (video bitrate scales with the frame: 4 Mb/s to
+  ~720p, 8 at 1080p, 12 max). Prefers MP4 (H.264+AAC) with a carefully ordered
   codec candidate list (high profiles first, because Chrome Android *reports* Baseline support then
   throws `EncodingError` on large canvases). Sinks in priority order: File System Access
   direct-to-disk → OPFS → in-memory blob, with belt-and-braces recovery copies. Post-processing

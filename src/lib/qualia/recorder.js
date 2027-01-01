@@ -92,6 +92,17 @@ const MIME_CANDIDATES = [
 const OPFS_STALE_MS = 10 * 60 * 1000;
 const VIDEO_BITS_PER_SECOND = 4_000_000;     // 4 Mb/s — plenty for canvas/screen content,
                                              // halves memory + disk footprint vs the old 8 Mb/s default.
+// …up to about 720p. A flat 4 Mb/s on a 1080p+ stage output smears fast
+// generative motion into blocks, so the rate follows the frame size from there
+// (≈0.13 bits per pixel per frame at 30 fps: 1080p → 8 Mb/s, 1440p → 12),
+// with 4 Mb/s as the floor — phone-sized frames record exactly as before.
+const VIDEO_BITS_MAX = 12_000_000;
+const VIDEO_BITS_PER_PIXEL_FRAME = 0.13;
+export function videoBitrateFor(width, height) {
+  const px = (Number(width) || 0) * (Number(height) || 0);
+  if (!(px > 0)) return VIDEO_BITS_PER_SECOND;
+  return Math.round(Math.min(VIDEO_BITS_MAX, Math.max(VIDEO_BITS_PER_SECOND, px * 30 * VIDEO_BITS_PER_PIXEL_FRAME)));
+}
 const AUDIO_BITS_PER_SECOND = 320_000;       // 320 kb/s AAC/Opus — headroom for DAW post-processing.
                                              // Chrome may silently clamp below this on some platforms;
                                              // verify with `ffprobe -show_streams -select_streams a`.
@@ -509,8 +520,13 @@ export function createRecorder(opts = {}) {
   }
 
   function startMediaRecorder(s) {
+    // Frame size: the track's own settings (screen capture), else the canvas
+    // being captured (a canvas track reports no size until its first frame).
+    let vw = 0, vh = 0;
+    try { const st = s.getVideoTracks()[0]?.getSettings?.() || {}; vw = st.width || 0; vh = st.height || 0; } catch {}
+    if (!vw || !vh) { try { const c = opts.getCanvas?.(); vw = c?.width || 0; vh = c?.height || 0; } catch {} }
     const recOpts = {
-      videoBitsPerSecond: VIDEO_BITS_PER_SECOND,
+      videoBitsPerSecond: videoBitrateFor(vw, vh),
       audioBitsPerSecond: AUDIO_BITS_PER_SECOND,
     };
     if (mimeType) recOpts.mimeType = mimeType;

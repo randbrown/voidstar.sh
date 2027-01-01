@@ -93,23 +93,44 @@ function score(lms) {
   return v(NOSE) + v(SH_L) + v(SH_R);
 }
 
+// Two reads of one head: noses closer than this many shoulder spans.
+export const SAME_HEAD = 0.3;
+// …but only between bodies of comparable size. A drummer whose head sits
+// behind the singer's in 2D is a much smaller body, and stays a person.
+export const SAME_HEAD_MIN_SCALE = 0.4;
+
 /**
- * Fold near-duplicate detections of one person into the best of them. Two
- * bodies whose shoulder centres sit within half a shoulder span are the same
- * person; the one with the more confident head and shoulders stays.
+ * Are these two landmark sets the same person? Either their shoulder centres
+ * sit within half a shoulder span, or — for bodies of comparable size — their
+ * heads coincide.
+ *
+ * The head test exists for the close-up: with the performer filling the frame
+ * the shoulders sit at (or past) the frame edge, and the model's copies of
+ * them agree on the face but put the shoulders a hand's width apart. Shoulder
+ * centres alone let those through as two people, drawn as two skeletons on
+ * the same body.
+ */
+export function samePerson(a, b) {
+  const pa = torsoAnchor(a), pb = torsoAnchor(b);
+  if (!pa || !pb) return false;
+  const sa = shoulderSpan(a), sb = shoulderSpan(b);
+  const big = Math.max(sa, sb);
+  if (dist(pa, pb) < big * 0.5) return true;
+  const na = a[NOSE], nb = b[NOSE];
+  if (!na || !nb || !(big > 0)) return false;
+  return Math.min(sa, sb) >= big * SAME_HEAD_MIN_SCALE && dist(na, nb) < big * SAME_HEAD;
+}
+
+/**
+ * Fold near-duplicate detections of one person into the best of them (see
+ * samePerson); the one with the more confident head and shoulders stays.
  */
 export function dedupeBodies(list) {
   if (!list || list.length < 2) return list || [];
   const order = list.map((lms, i) => ({ lms, i, s: score(lms) })).sort((a, b) => b.s - a.s);
   const kept = [];
   for (const c of order) {
-    const a = torsoAnchor(c.lms), span = shoulderSpan(c.lms);
-    const dup = kept.some((k) => {
-      const b = torsoAnchor(k.lms);
-      const r = Math.max(span, shoulderSpan(k.lms)) * 0.5;
-      return a && b && dist(a, b) < r;
-    });
-    if (!dup) kept.push(c);
+    if (!kept.some((k) => samePerson(c.lms, k.lms))) kept.push(c);
   }
   // Keep the model's original order among the survivors.
   return kept.sort((x, y) => x.i - y.i).map((k) => k.lms);
@@ -128,7 +149,10 @@ export function cleanBodies(list) {
  * the same person, or -1 when nobody matched. `extra` lists the unmatched
  * fresh indices, largest (nearest the lens) first — new people join in that
  * order. Greedy nearest-first on shoulder centres; a match must be within
- * one shoulder span (or 0.08 of the frame for a small, far body).
+ * one shoulder span (or 0.08 of the frame for a small, far body). A fresh body
+ * that missed that gate but is plainly the same person (samePerson — the head
+ * hasn't moved, the shoulder estimate jumped) still takes the slot, rather
+ * than joining as a second skeleton while the old one lingers.
  */
 export function matchBodies(fresh, prev) {
   const slots = new Array(prev.length).fill(-1);
@@ -150,6 +174,15 @@ export function matchBodies(fresh, prev) {
     if (slots[p.i] !== -1 || used.has(p.j)) continue;
     slots[p.i] = p.j;
     used.add(p.j);
+  }
+  for (let i = 0; i < prev.length; i++) {
+    if (slots[i] !== -1) continue;
+    for (let j = 0; j < fresh.length; j++) {
+      if (used.has(j) || !samePerson(prev[i], fresh[j])) continue;
+      slots[i] = j;
+      used.add(j);
+      break;
+    }
   }
   const extra = [];
   for (let j = 0; j < fresh.length; j++) if (!used.has(j)) extra.push(j);

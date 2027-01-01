@@ -124,6 +124,13 @@ import '../../styles/themes.css';
     #tether-root.deactivated .sp-clock-restart {
       opacity: .35; pointer-events: none; filter: saturate(.35); }
 
+    /* Link down (tether-client.js `setLink`): the pads dim but stay touchable —
+       a tap answers with the "nothing happened" buzz instead of silently
+       vanishing, and the status pill says why. */
+    #tether-root.linkdown [data-body],
+    #tether-root.linkdown .sp-clock-restart {
+      opacity: .45; filter: saturate(.3); }
+
     /* ── Bottom tab bar — big thumb targets, neon active state ── */
     [data-tabs] { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
       display: grid; grid-template-columns: repeat(5, minmax(0, 7rem));

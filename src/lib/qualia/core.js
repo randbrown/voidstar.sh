@@ -203,8 +203,14 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
    *  transient edge when the visual render is throttled to a low fps. */
   const tickListeners = new Set();
 
+  // Set by the context-loss recovery: the next ensureCanvas() must build a
+  // fresh canvas even for the same context type (the old one's GL context is
+  // dead, and a canvas can never be given a second context).
+  let forceNewCanvas = false;
+
   function ensureCanvas(forType) {
-    if (canvas && canvasType === forType) return canvas;
+    if (canvas && canvasType === forType && !forceNewCanvas) return canvas;
+    forceNewCanvas = false;
     if (canvas) {
       // Tear down the Three renderer BEFORE removing the canvas so the GL
       // context dies cleanly. forceContextLoss + dispose silences Three's
@@ -237,6 +243,20 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
     }
     const c = document.createElement('canvas');
     c.id = 'qualia-canvas';
+    // A GPU reset, a driver update, a sleep/wake on some machines, or the
+    // browser evicting its oldest context all take the GL context away. Left
+    // alone that is a dead stage for the rest of the set: the canvas stays
+    // black and every other WebGL quale fails to compile on the lost context.
+    // preventDefault() keeps the canvas eligible; the recovery rebuilds on a
+    // fresh canvas instead of waiting for a restore that may never come. The
+    // `c === canvas` test ignores the loss we cause ourselves when tearing an
+    // old canvas down (above).
+    c.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      if (c !== canvas) return;
+      forceNewCanvas = true;      // no switch may reuse this canvas, ours or the performer's
+      recoverFromContextLoss();
+    });
     host.appendChild(c);
     canvas = c;
     canvasType = forType;
@@ -246,11 +266,19 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
 
   function getCssSize() {
     if (!canvas) return [window.innerWidth, window.innerHeight];
-    const r = canvas.getBoundingClientRect();
-    return [r.width || window.innerWidth, r.height || window.innerHeight];
+    // The LAYOUT box, not getBoundingClientRect(): the cam walk pans, zooms
+    // (up to 20×) and rotates this canvas with a CSS transform, and the
+    // bounding rect reports the transformed box. Sizing from it made a quale
+    // switch during a walk allocate a buffer several times too large, at the
+    // wrong aspect — and keep it after the walk stopped.
+    return [canvas.offsetWidth || window.innerWidth, canvas.offsetHeight || window.innerHeight];
   }
 
-  function applyDpr() {
+  /** Sync the backing buffer to the canvas's CSS box × the effective DPR.
+   *  `force` tells the fx about the size even when it hasn't changed (the
+   *  first sizing pass of a new instance). Unchanged otherwise = no-op:
+   *  assigning canvas.width clears the canvas and reallocates the buffer. */
+  function applyDpr(force = false) {
     if (!canvas) return;
     const [w, h] = getCssSize();
     // Quale-declared maxDpr (heavy raymarchers etc) clamps further on top of
@@ -263,28 +291,76 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
       effectiveCap = Math.max(dprCap, Math.min(fxCap, Math.sqrt(DENSE_MAX_PIXELS / Math.max(1, w * h))));
     }
     const dpr = Math.min(window.devicePixelRatio || 1, effectiveCap);
-    canvas.width  = Math.max(1, Math.floor(w * dpr));
-    canvas.height = Math.max(1, Math.floor(h * dpr));
+    const bw = Math.max(1, Math.floor(w * dpr));
+    const bh = Math.max(1, Math.floor(h * dpr));
+    const changed = canvas.width !== bw || canvas.height !== bh || dpr !== lastDpr;
+    if (!changed && force !== true) return;
+    if (canvas.width !== bw)  canvas.width  = bw;
+    if (canvas.height !== bh) canvas.height = bh;
+    lastDpr = dpr;
     if (activeInst) {
       try { activeInst.resize(canvas.width, canvas.height, dpr); } catch (e) { console.warn('[qualia] resize failed:', e); }
     }
   }
+  let lastDpr = 0;
   // ResizeObserver on the host keeps the backing buffer in sync with the
   // layout. Watching the host instead of the canvas means re-creating the
   // canvas doesn't lose the observation.
-  const ro = new ResizeObserver(applyDpr);
+  const ro = new ResizeObserver(() => applyDpr());
   ro.observe(host);
-  window.addEventListener('orientationchange', applyDpr);
+  window.addEventListener('orientationchange', () => applyDpr());
+  // The host is a zero-height block, so the observer above only ever sees the
+  // viewport's WIDTH change. A height-only change — entering fullscreen on a
+  // maximized window, a browser toolbar showing or hiding — left the buffer at
+  // the old height, stretched into the new box. The window resize event covers
+  // it, coalesced to one pass per frame (a drag-resize fires it continuously).
+  let resizeRaf = 0;
+  window.addEventListener('resize', () => {
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; applyDpr(); });
+  });
   // Flush the debounced fx-param write if the tab is hidden/closed mid-debounce
   // (a lid-shut gig or an app switch must not strand the last knob move).
   const flushOnHide = () => { if (document.visibilityState === 'hidden') flushFxParams(); };
   document.addEventListener('visibilitychange', flushOnHide);
   window.addEventListener('pagehide', flushFxParams);
 
+  // Each switch takes a turn number; only the newest one may finish. Without
+  // it, two switches overlapping an async create() (a knob scrolled through the
+  // quale list, a pattern lane firing mid-load) both "won": the older quale
+  // became active under the newer one's param panel, on a canvas the newer
+  // switch had already replaced — an fx exception every frame, a dead stage.
+  let swapSeq = 0;
+  // The last quale that finished a switch, for the fallback below.
+  let lastGoodId = null;
+
+  /**
+   * Switch the active fx. Resolves true once `fxId` is live, false if a newer
+   * switch superseded this one. If the fx fails to build, the stage falls back
+   * to the last working quale (else the null quale) so the projection is never
+   * left blank, and the original error is rethrown for the caller to report.
+   */
   async function setActive(fxId) {
     const mod = mesh.get(fxId);
     if (!mod) throw new Error(`unknown fx: ${fxId}`);
+    const turn = ++swapSeq;
+    try {
+      return await switchTo(mod, turn);
+    } catch (err) {
+      if (turn !== swapSeq) return false;       // a newer switch owns the stage now
+      const prev = lastGoodId;
+      const fallbackId = (prev && prev !== mod.id && mesh.get(prev)) ? prev
+        : (mod.id !== 'null' && mesh.get('null')) ? 'null' : null;
+      if (fallbackId) {
+        console.warn(`[qualia] fx "${mod.id}" failed to start — falling back to "${fallbackId}"`);
+        try { await switchTo(mesh.get(fallbackId), ++swapSeq); }
+        catch (e2) { console.error('[qualia] fallback fx failed too:', e2); }
+      }
+      throw err;
+    }
+  }
 
+  async function switchTo(mod, turn) {
     // Persist any debounced param write for the outgoing fx before we swap.
     flushFxParams();
 
@@ -319,6 +395,9 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
       const gl = c.getContext('webgl2', {
         alpha: true, premultipliedAlpha: false, antialias: false,
         preserveDrawingBuffer: true,
+        // On a two-GPU laptop the browser may otherwise put the stage on the
+        // integrated chip. A hint, not a demand: single-GPU machines ignore it.
+        powerPreference: 'high-performance',
       });
       if (!gl) throw new Error('webgl2 not available');
       opts = { ...fxOptsBase, gl };
@@ -340,6 +419,7 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
           // Match the existing webgl2 quales so mix-blend-mode: screen behaves
           // consistently across all WebGL backends.
           premultipliedAlpha: false,
+          powerPreference: 'high-performance',   // see the webgl2 branch above
         });
         // Core has already DPR-scaled canvas.width/height; tell Three to leave
         // pixel ratio at 1 so it doesn't multiply on top of that.
@@ -408,19 +488,75 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
 
     // Create the fx instance. May be async (e.g. shader compile).
     const inst = await mod.create(c, opts);
+    if (turn !== swapSeq) {
+      // Superseded while create() was pending: the newer switch has already
+      // torn down this turn's panel and (maybe) canvas. Drop the instance.
+      try { inst?.dispose?.(); } catch (e) { console.warn('[qualia] dispose (superseded) failed:', e); }
+      return false;
+    }
     activeMod  = mod;
     activeInst = inst;
-    applyDpr(); // first sizing pass
+    lastGoodId = mod.id;
+    applyDpr(true); // first sizing pass
     onFxChange?.(mod.id);
+    return true;
+  }
+
+  // ── GL context-loss recovery ─────────────────────────────────────────────
+  // Rebuild the active quale on a brand-new canvas (a lost context can't be
+  // reused, and raw-webgl2 quales share one context, so every one of them is
+  // dead until the canvas is replaced). A few spaced attempts: right after a
+  // GPU reset a new context can still be refused. If they all fail, setActive's
+  // fallback has put a canvas2d quale up — the stage is alive either way.
+  let recovering = false;
+  async function recoverFromContextLoss() {
+    if (recovering) return;
+    const id = activeMod?.id ?? lastGoodId;
+    if (!id) return;
+    recovering = true;
+    console.warn('[qualia] GL context lost — rebuilding', id);
+    let seq = swapSeq;     // any switch that isn't ours bumps past this
+    try {
+      for (const wait of [250, 1500, 4000]) {
+        await new Promise((r) => setTimeout(r, wait));
+        // The performer (or a pattern) switched quale meanwhile. That switch
+        // already got a fresh canvas (the loss handler flags the old one), so
+        // the stage is theirs.
+        if (swapSeq !== seq) return;
+        forceNewCanvas = true;
+        try {
+          if (await setActive(id) === true) return;
+        } catch (e) {
+          console.warn('[qualia] context-loss rebuild failed, will retry:', e);
+        }
+        seq = swapSeq;     // our own attempt (and its fallback) moved it
+      }
+    } finally {
+      recovering = false;
+    }
   }
 
   /** Programmatic param set — used by Strudel live-coding hook. */
   function setParam(fxId, paramId, value) {
     if (!activeMod || activeMod.id !== fxId || !activePanel) return false;
+    const spec = activeMod.params?.find((p) => p.id === paramId);
     // A pattern (or a live coder) writes the option "6" as the number 6.
     if (typeof value === 'number') {
-      const opts = activeMod.params?.find((p) => p.id === paramId)?.options;
+      const opts = spec?.options;
       if (opts && !opts.includes(value) && opts.includes(String(value))) value = String(value);
+    }
+    // Refuse what no quale can draw. A pattern that divides by zero hands us
+    // NaN/Infinity, which goes straight into a shader uniform (a black or
+    // white stage) and into the saved params. An unknown select option used to
+    // leave the panel on the default while the fx got the bad value.
+    // Deliberately NOT a range clamp: driving a knob past its slider is a
+    // live-coding move, and the engines bound what they must.
+    if (spec?.type === 'range') {
+      const n = typeof value === 'number' ? value : Number(value);
+      if (!Number.isFinite(n)) return false;
+      value = n;
+    } else if (spec?.type === 'select' && Array.isArray(spec.options) && spec.options.length && !spec.options.includes(value)) {
+      return false;
     }
     activePanel.setValue(paramId, value);
     baseParams[paramId] = value;
@@ -751,7 +887,7 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
     // change that resizes the fixed canvas WITHOUT changing the host —
     // e.g. toggling the split-screen stage — wouldn't otherwise re-sync the
     // backing buffer. Callers invoke this after such a change.
-    refreshSize: () => applyDpr(),
+    refreshSize: () => applyDpr(true),
     setMaxFps,
     getMaxFps,
     setAuxFps,

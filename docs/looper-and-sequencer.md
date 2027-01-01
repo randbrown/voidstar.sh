@@ -24,6 +24,11 @@ is reused, so record never strands an empty lane. The `rec → new` checkbox in 
 (persisted at `voidstar.qualia.looper.recordNewTrack`, default on; also part of the qualem config)
 turns this off for the old replace-the-armed-take behavior.
 
+A take belongs to the track it was started on (`recTrackId`, fixed when ● lands), not to whichever
+track is armed when ■ is pressed. Deleting that track mid-take discards the take; it is never
+committed over another loop. The header 🗑 (clear every loop, no undo) takes two taps: the first
+arms it for 3 s ("clear all?"), the second clears.
+
 **Free-run record arming** — two ways to decide the IN point when you can't also be at the
 keyboard for it (one hand on the computer, both on the steel). Chips live in the loop subhead
 (`dly` · `♪` · `trns`) so they stay put with the tracks folded away, persist under
@@ -52,7 +57,7 @@ the cycle grid owns the IN point there, which is the whole point of syncing.
 | `looper-render.js` | Pure canvas waveform renderer, one per track ("takes in lanes" + sweeping playhead), with cached min/max peaks. Also drives the inline Strudel widget (optional caption / count-in hooks). |
 | `looper-strudel.js` | The Strudel-facing surface: `track(name, cycles)` declarations, the `._wave()` / `._rigscope()` inline widgets and the background `rigscope()`. Drives `looper.code.*`; owns no audio. See *Code tracks* below. |
 | `rig-colors.js` | The rig canvases' colours from the active theme (`--accent` out / `--cyan` in / `--amber` loops / `--pink` clip + playhead), shared by the panel's scopes and lanes and the Strudel widgets. Cached until the theme changes, so it is safe per frame. |
-| `looper-store.js` | Minimal IndexedDB store (`tracks` + `misc`). |
+| `looper-store.js` | Minimal IndexedDB store (`tracks` + `misc`). A take's PCM is written once (`putTrack`); later settings changes (volume, pan, mute, length, grid, fit, code name) go to a small `trackmeta:<id>` overlay record in `misc` (`putTrackMeta`) that `getAllTracks()` folds back in — a fader drag no longer copies and rewrites the whole take. `looper.js` decides which by the track's take revision (`rev`): a new take or a trim bumps it and forces a full write, which clears the overlay in the same transaction. |
 | `looper-stretch.js` | Lazy loader for **signalsmith-stretch** (WASM + worklet, pitch-preserving time-stretch). |
 | `worklets/looper-recorder.js` | The audio-thread processor: armed real-time capture (posts 128-frame quanta) **and** the always-on ~40 s ring for retro grabs (slice posted only on `{cmd:'grab'}`, so lookback is free until used). |
 
@@ -168,7 +173,9 @@ built:
   tempo didn't move during the take, the region is cut to **exactly** `len / cps` frames rather
   than `OUT − IN` (two reads of two clocks that tick in 128-frame quanta — a few ms off): a
   natural-rate loop then holds lock without re-locks, and the take plays at rate 1.000 as a
-  Strudel sample (a 6 ms error on a 2 s take is 5 cents).
+  Strudel sample (a 6 ms error on a 2 s take is 5 cents). A **hand-stopped** synced take gets the
+  same cut — its OUT snaps to a grid boundary, so at a steady tempo it is exactly
+  `(cycleOut − cycleIn) / cps` long.
 - **One recorder.** `codeBusy()` is true during a manual take, a count-in, a grab, or another
   capture; `looper-strudel.js` queues captures and feeds them one at a time. While a capture runs
   the code track is the armed track (the recorder writes to the armed track); when it ends the arm
@@ -383,6 +390,9 @@ Two **unrelated** pipelines (see architecture §7 for the full rationale):
 
 ### Screen recorder (`recorder.js`)
 MediaRecorder over a composited fx+overlay canvas + the recordable audio mix.
+- **Video bitrate follows the frame size** (`videoBitrateFor`): 4 Mb/s up to ~720p (phone frames
+  are unchanged), then ≈0.13 bits per pixel per frame at 30 fps — 8 Mb/s at 1080p, capped at 12.
+  A flat 4 Mb/s blocked up fast generative motion at stage resolution. Capture stays at 30 fps.
 - **Backends:** `viewport` (default — composites in-page, no screen-share dialog), `tab`
   (`getDisplayMedia`, captures the whole tab including panels), `tab-ext` (same full-tab
   pixels via a `chrome.tabCapture` stream ID minted by the companion extension in

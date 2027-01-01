@@ -324,8 +324,11 @@ export function createSync(deps = {}) {
     transport.onPeer(() => {
       hello();
       // Fresh leader (or reconnect) → re-measure the offset from scratch,
-      // and re-offer the A/V feed if it's armed.
-      samples = [];
+      // and re-offer the A/V feed if it's armed. The last beacon goes too: a
+      // reloaded leader restarts its beacon counter and its clock, so keeping
+      // the old one would reject every new beacon (lower `n`) and project the
+      // dead leader's timeline through the new offset.
+      samples = []; estimate = null; beacon = null; slewing = false;
       for (let i = 0; i < PING_BURST; i++) later(i * PING_BURST_MS, ping);
       av?.onLeaderSeen();
       pushStatus({});

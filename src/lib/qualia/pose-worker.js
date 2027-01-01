@@ -392,12 +392,24 @@ function closeStill() {
   stillBuilding = null;
 }
 
+// The new landmarker is built BEFORE the old one is closed, so tracking keeps
+// running through an options change (a model load is hundreds of ms; closing
+// first left the skeleton frozen for all of it). Builds can overlap — a slider
+// drag sends several configs — so only the newest one is allowed to land.
+let buildSeq = 0;
 async function buildLandmarker() {
+  const seq = ++buildSeq;
   await ensureVision();
-  if (landmarker) { try { landmarker.close(); } catch {} landmarker = null; }
   closeStill();                      // options may have changed — rebuilt on demand
-  if (opts.body === false) return;   // face-only: no pose model at all
-  landmarker = await createPoseLandmarker('VIDEO');
+  if (opts.body === false) {         // face-only: no pose model at all
+    if (landmarker) { try { landmarker.close(); } catch {} landmarker = null; }
+    return;
+  }
+  const next = await createPoseLandmarker('VIDEO');
+  if (seq !== buildSeq) { try { next.close(); } catch {} return; }   // superseded
+  const old = landmarker;
+  landmarker = next;
+  if (old) { try { old.close(); } catch {} }
 }
 
 // The rescue search's landmarker: IMAGE mode, so every frame runs the person

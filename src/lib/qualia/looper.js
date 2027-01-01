@@ -593,13 +593,22 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // Header master mute (all loops). The live input is independent (audio.js).
   let _muted = false;
   let recording = false;
+  // The track the running take belongs to, fixed when ● lands. The armed track
+  // can change under a recording (deleting a track re-arms another one), and a
+  // take must never be committed over a loop it wasn't recorded for.
+  let recTrackId = null;
   // Listeners (looper-strudel.js) told when the set of named takes, or the
   // audio window they're cut from, changes — see the code-tracks section.
   const _codeListeners = new Set();
   function notifyCode() { for (const fn of _codeListeners) { try { fn(); } catch (e) { console.warn('[qualia] looper code listener:', e); } } }
   let _everOpened = false;
 
-  const looperAudio = createLooperAudio({ audio, syncStrudel });
+  const looperAudio = createLooperAudio({
+    audio, syncStrudel,
+    // The strip keeps the signal flowing when a pedal's processor crashes;
+    // say so where the performer looks, not only in the console.
+    onStripFault: (_stage, message) => { setStatus(`⚠ ${message}`); },
+  });
   // Freeze pad settings — persisted; applied before any freeze can start.
   try { looperAudio.setFreezeConfig(JSON.parse(lsGet(FREEZE_KEY, 'null')) || {}); } catch {}
   looperAudio.setMaster(model.master);
@@ -685,19 +694,26 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // so write quietly and degrade gracefully on quota errors.
   const _dirty = new Set();
   let _persistTimer = null;
-  function toRecord(t) {
-    // Store every channel (stereo when recorded so) — array of Float32Array.
-    const pcm = [];
-    for (let c = 0; c < t.buffer.numberOfChannels; c++) pcm.push(new Float32Array(t.buffer.getChannelData(c)));
+  // The take revision whose PCM is on disk, per track. While it matches, a
+  // change to the track is settings only and is written as a small overlay
+  // (looper-store.js) — not a fresh copy + write of the whole take, which is
+  // what every fader move, mute and length change used to cost.
+  const _persistedRev = new Map();
+  function toMeta(t) {
     return {
       id: t.id, order: t.order,
-      pcm,
       sampleRate: t.sampleRate, regionFrames: t.regionFrames, contentFrames: t.contentFrames,
       loopStartBase: t.loopStartBase, naturalSeconds: t.naturalSeconds,
       recordedCycles: t.recordedCycles, anchorCycle: t.anchorCycle ?? null,
       grid: t.grid, length: t.length, fitMode: t.fitMode, volume: t.volume, pan: t.pan, muted: t.muted, preservePitch: t.preservePitch,
       code: t.code || null, codeSig: t.codeSig || null,
     };
+  }
+  function toRecord(t) {
+    // Store every channel (stereo when recorded so) — array of Float32Array.
+    const pcm = [];
+    for (let c = 0; c < t.buffer.numberOfChannels; c++) pcm.push(new Float32Array(t.buffer.getChannelData(c)));
+    return { ...toMeta(t), pcm };
   }
   function onPersistErr(e) {
     console.warn('[qualia] looper persist failed:', e);
@@ -709,7 +725,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
     _persistTimer = null;
     for (const id of _dirty) {
       const t = getTrack(id);
-      if (t && t.buffer) loopStore.putTrack(toRecord(t)).catch(onPersistErr);
+      if (!t || !t.buffer) continue;
+      const rev = t.rev || 0;
+      if (_persistedRev.get(id) === rev) loopStore.putTrackMeta(id, toMeta(t)).catch(onPersistErr);
+      else loopStore.putTrack(toRecord(t)).then(() => { _persistedRev.set(id, rev); }, onPersistErr);
     }
     _dirty.clear();
   }
@@ -763,6 +782,9 @@ export function createLooper({ audio, syncStrudel } = {}) {
     }
     if (!restored.length) return;
     _orderSeq = maxOrder + 1;
+    _persistedRev.clear();
+    for (const t of restored) _persistedRev.set(t.id, t.rev || 0);   // their takes are on disk
+    const restoredCount = restored.length;   // before the empty armed track joins the list
     model.tracks = restored;
     const fresh = makeTrack();
     model.tracks.push(fresh);
@@ -770,7 +792,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     renderTracks();
     refreshTransport();
     refreshLooperBtn();
-    setStatus(`restored ${restored.length} loop${restored.length === 1 ? '' : 's'}`);
+    setStatus(`restored ${restoredCount} loop${restoredCount === 1 ? '' : 's'}`);
     notifyCode();
   }
 
@@ -834,6 +856,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
       t = fresh;
     }
     looperAudio.stopVoice(t.id);   // record replaces the (possibly fresh) armed take
+    recTrackId = t.id;
     setStatus('arming…');
     try {
       const res = await looperAudio.startRecording({
@@ -864,7 +887,8 @@ export function createLooper({ audio, syncStrudel } = {}) {
     // stop) can only mean "never mind": drop it.
     if (_capture) { endCodeCapture(_capture, false, 'cancelled'); return; }
     if (!recording) return;
-    const t = armedTrack();
+    const t = getTrack(recTrackId);
+    recTrackId = null;
     setStatus('finishing…');
     const res = await looperAudio.stopRecording({ grid: t ? t.grid : model.gridDefault, syncOn: syncOn() });
     recording = false;
@@ -1463,11 +1487,27 @@ export function createLooper({ audio, syncStrudel } = {}) {
     const i = FIT_MODES.indexOf(t.fitMode || 'once');
     setTrackFitMode(id, FIT_MODES[(i + 1) % FIT_MODES.length]);
   }
+  /** Drop the take being recorded (nothing is committed). */
+  function discardTake(why) {
+    if (!recording || _capture) return;   // a code capture cancels itself (codeCaptureTick)
+    try { looperAudio.abortRecording(); } catch {}
+    const id = recTrackId;
+    recording = false;
+    recTrackId = null;
+    if (id) renderers.get(id)?.stop();
+    setStatus(why);
+  }
   function deleteTrack(id) {
+    // Deleting the track that is being recorded into abandons the take. It used
+    // to keep recording, and ■ then committed it over whichever track had been
+    // re-armed — silently replacing a loop that was already playing.
+    const wasRecordingHere = recording && id === recTrackId;
+    if (wasRecordingHere) discardTake('take discarded');
     looperAudio.removeTrack(id);
     renderers.get(id)?.dispose();
     renderers.delete(id);
     _dirty.delete(id);
+    _persistedRev.delete(id);
     if (loopStore.isAvailable()) loopStore.deleteTrack(id).catch(() => {});
     model.tracks = model.tracks.filter(t => t.id !== id);
     if (model.armedTrackId === id) model.armedTrackId = null;
@@ -1479,14 +1519,16 @@ export function createLooper({ audio, syncStrudel } = {}) {
     renderTracks();
     refreshTransport();
     refreshLooperBtn();
-    setStatus('deleted');
+    setStatus(wasRecordingHere ? 'take discarded — track deleted' : 'deleted');
     notifyCode();
   }
   function clearAll() {
+    discardTake('take discarded');
     looperAudio.removeAll();
     for (const r of renderers.values()) r.dispose();
     renderers.clear();
     _dirty.clear();
+    _persistedRev.clear();
     if (loopStore.isAvailable()) loopStore.clearAll().catch(() => {});
     model.tracks = [];
     const t = makeTrack(); model.tracks.push(t); model.armedTrackId = t.id;
@@ -5822,7 +5864,27 @@ export function createLooper({ audio, syncStrudel } = {}) {
   if (btnStop)   btnStop.addEventListener('click', () => { stop(); });
   if (btnMute)   btnMute.addEventListener('click', () => { setMuted(!_muted); });
   if (btnSync)   btnSync.addEventListener('click', () => { realign(); });
-  if (btnDelete) btnDelete.addEventListener('click', () => { clearAll(); });
+  // The header trash wipes every loop, and there is no undo — so it takes two
+  // taps: the first arms it for a few seconds, the second clears. (Not a
+  // confirm() dialog: that would freeze the stage while it is up.)
+  if (btnDelete) {
+    const idleText = btnDelete.textContent, idleTitle = btnDelete.title;
+    let armTimer = 0;
+    const disarm = () => {
+      clearTimeout(armTimer); armTimer = 0;
+      btnDelete.classList.remove('confirming');
+      btnDelete.textContent = idleText; btnDelete.title = idleTitle;
+    };
+    btnDelete.addEventListener('click', () => {
+      if (armTimer) { disarm(); clearAll(); return; }
+      btnDelete.classList.add('confirming');
+      btnDelete.textContent = 'clear all?';
+      btnDelete.title = 'Tap again to clear every loop';
+      setStatus('tap again to clear every loop');
+      armTimer = setTimeout(disarm, 3000);
+    });
+    btnDelete.addEventListener('blur', () => { if (armTimer) disarm(); });
+  }
   if (elGain) {
     elGain.value = String(model.master);
     elGain.addEventListener('input', () => setMaster(elGain.value));

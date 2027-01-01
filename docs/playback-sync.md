@@ -143,6 +143,24 @@ long each transmission stays up before it fades out.
 The link-status pill is a fixed one-liner ("livecoding station transceiver link
 active" / "(unlinked)" / "(link lost)" …); longer guidance renders under it.
 
+**Link health.** The phone does not trust an open socket. It tracks when it last
+heard the leader (`cstate` at 1 Hz, `clock` beacons every 1.5 s) and whether a tap's
+echo came back. Nothing heard for 5 s, or the socket down: the pads dim
+(`#tether-root.linkdown`), the pill reads "(link lost — reconnecting)", taps answer
+with a double buzz instead of being sent, and the socket is rebuilt (`transport.kick()`,
+at most every 8 s, only while the page is visible). A tap whose echo is 1.5 s late
+re-sends the `chello`. Coming back to the foreground or back online does the same at
+once. Control messages are **volatile**: sent now or dropped, never queued — a tap made
+while the link was down must not fire in a burst when it returns. Sliders send on the
+first move and then every 40 ms (leading + trailing), so a drag is heard as a sweep.
+
+The relay re-announces a peer every time its socket is accepted, including a
+same-id reconnect that never produced a `leave`. The transport passes every one of
+those on (`onPeer`), which is what makes the phone re-send its hello after the rig's
+laptop roams wifi or wakes from sleep — the leader forgets its controllers when its
+socket is replaced. A follower rig also drops its clock estimate on that signal, so a
+reloaded leader is followed at once. `scripts/check-relay-transport.mjs` pins this.
+
 The status row also carries the **⏻ hold chip** — the pocket lock. Tap it to
 *deactivate* the whole pad: the three send helpers (`act`/`slide`/`tap`) go
 inert (no relay traffic at all) and the body + tabs dim behind

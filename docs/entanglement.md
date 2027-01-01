@@ -17,6 +17,7 @@ landmarks become named joints, then `pose.*` / `crowd.*` modulation channels.
 |---|---|
 | `pose.js` | `createPose()` — owns the video element, the `getUserMedia` attempt-ladder, the detect loop, adaptive smoothing, linger, output scale, joint reshaping (`shapePerson`), model quality (lite/full/heavy), hardware camera controls (`getCamCaps`/`setCamConstraint`), and the low-light boost config. |
 | `pose-sanity.js` | Pure helpers that screen out impossible bodies, fold duplicates and match fresh bodies to last frame's people (see *Keeping the skeleton on the performer*). |
+| `pose-smooth.js` | The smoothing curve: amount `k` (0…2, default 1) → the adaptive low-pass's floor / cap / slope. 0…1 is the original curve (saved settings keep their feel; 1 was the old slider maximum and is now the default); 1…2 keeps going — at 15 detections/s a big move is 90 % done in 0.6 s at 1, ~1 s at 1.5, ~1.9 s at 2. Per detection, so a higher detect rate shortens those. Checked in `check-qualia-pose-sanity.mjs`. |
 | `pose-worker.js` | Classic worker running `detectForVideo()` off-thread (and `detect()` on an IMAGE-mode landmarker during the rescue search). Preps the transferred bitmap before inference (**low-light boost**, optional **selfie letterbox pad**, one draw) and maps landmarks back to original-frame coords. Also hosts the **opt-in face anchor** (BlazeFace; entangle phones, below). |
 | `hand-worker.js` | Classic worker running the **hand landmarker** for every hands consumer (horns, `wantsHands` quales, fingers overlay): a whole-frame tracker plus **pose-guided wrist crops** for far/dark hands, on the RAW frame (no low-light boost). See *Hands in the dark* below. |
 | `horns.js` | Metal horns 🤘 — pure geometric classifier over MediaPipe hand landmarks + hold/re-arm debounce (node-testable: `scripts/check-qualia-horns.mjs`). |
@@ -90,8 +91,12 @@ and saved in qualems (missing → 0); pose reset re-centres it.
   URLs pinned like everything else. `full` is markedly more robust in low light for ~2–3× the
   inference cost — still off the main thread, so on a capable machine it's the honest fix; `heavy`
   wants a lower detect rate. Rebuilds the landmarker in place, linger holds through the swap.
+  Every rebuild (model, thresholds, pose count) builds the new landmarker **before** closing the
+  old one, and the worker keeps answering frames with the old one meanwhile, so tracking doesn't
+  freeze for the model load; overlapping rebuilds resolve to the newest. The threshold sliders
+  rebuild once the drag settles (300 ms) or is released, not on every tick.
 - **Dark stage** (pose card toggle, `qualia.pose.darkStage`). One switch: model `full` (only steps
-  up from `lite`), linger 1600 ms, smoothing 0.7, detect 12 fps, night boost on. Previous values are stored (and persisted) so *off* returns
+  up from `lite`), linger 1600 ms, smoothing raised to at least 1.3 (never lowered), detect 12 fps, night boost on. Previous values are stored (and persisted) so *off* returns
   exactly where you were. Thresholds are left alone — they already default to 0.05, the floor.
 
 **Keeping the skeleton on the performer** (`pose-sanity.js`, used by `pose.js`; checked by
@@ -103,12 +108,18 @@ count and order change every few frames. Three layers deal with it, all automati
   the nose off the shoulder line (≥ 0.18 spans), a torso at least half a span long, head and hips
   on opposite sides of the shoulders, and the head within 70° of the screen's up (the preview's
   rotation is taken into account; dual camera's per-camera rotation is already undone by then).
-  Bodies whose shoulder centres sit within half a span of each other are one person; the more
-  confident copy stays. Rejected frames count as empty, so linger holds the last good pose.
+  Bodies whose shoulder centres sit within half a span of each other are one person, and so are
+  bodies of comparable size whose **heads coincide** (noses within 0.3 spans) — in a close-up the
+  shoulders sit at the frame edge and the model's copies agree on the face but not the shoulders.
+  The more confident copy stays. Rejected frames count as empty, so linger holds the last good pose.
 - **Identity.** Smoothing matches each fresh body to the person it was last frame by shoulder
   centre, so slot 0 keeps meaning the same performer, and a person missed for a frame keeps their
   slot for `lingerMs`. It used to match by array index and restart whenever the count changed,
-  which made the skeleton jump between duplicates even on a clean frame.
+  which made the skeleton jump between duplicates even on a clean frame. The same-person test
+  applies across frames too: a fresh body that missed the shoulder gate but shares the tracked
+  person's head takes that slot, and a missed slot does **not** linger when a body seen this
+  frame is that same person — otherwise a model that flips between two reads of one performer
+  kept two slots alive, drawn as two skeletons on one body.
 - **Tracker restart and rescue search** (worker path only). VIDEO-mode tracking keeps following
   the one body it found first; under a wide-brim hat that was a ghost on the brim, forever. After
   ~0.5 s of nothing but rejects the landmarker is rebuilt (from model bytes kept in memory) so

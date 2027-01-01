@@ -41,6 +41,7 @@ import { loopAutoTrim, LOOP_LIMITER_CEILING_DB, LOOP_LIMITER_LOOKAHEAD_MS, LOOP_
 import { autoCorrelate } from './pitch.js';
 import { planLock, lockErrorSec, retroOutCycle, recordInCycle, countAudibleBlocks } from './looper-lock.js';
 import { registerContext, resumeContext } from './audio-unlock.js';
+import { rampParam } from './param-ramp.js';
 
 // Reused analysis window for the input-pitch reader (allocation-free hot path).
 // A ~43 ms window at 48 k still resolves down to ~70 Hz (two periods fit), and
@@ -80,7 +81,7 @@ const LOCK_TOL_SEC = 0.03;
 const LOCK_STRIKES = 2;
 const LOCK_CPS_TOL = 0.01;   // relative tempo change that forces a re-lock (fit rate)
 
-export function createLooperAudio({ audio, syncStrudel } = {}) {
+export function createLooperAudio({ audio, syncStrudel, onStripFault } = {}) {
   let ctx = null;
   let workletReady = null;          // Promise<boolean> — memoised module load
   let neuralReady = null;           // Promise<boolean> — neural-amp worklet module
@@ -251,6 +252,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
           .then(() => true)
           .catch((err) => {
             console.warn('[qualia] looper-recorder worklet failed to load — using ScriptProcessor fallback:', err);
+            workletReady = null;   // a flaky fetch must not stick: retry on the next open
             return false;
           });
       } else {
@@ -263,7 +265,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       if (ctx.audioWorklet && typeof ctx.audioWorklet.addModule === 'function') {
         neuralReady = ctx.audioWorklet.addModule(neuralWorkletUrl)
           .then(() => true)
-          .catch((err) => { console.warn('[qualia] neural-amp worklet failed to load:', err); return false; });
+          .catch((err) => { console.warn('[qualia] neural-amp worklet failed to load:', err); neuralReady = null; return false; });
       } else {
         neuralReady = Promise.resolve(false);
       }
@@ -273,11 +275,13 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       if (ctx.audioWorklet && typeof ctx.audioWorklet.addModule === 'function') {
         octaveReady = ctx.audioWorklet.addModule(octaveWorkletUrl)
           .then(() => true)
-          .catch((err) => { console.warn('[qualia] octave worklet failed to load:', err); return false; });
+          .catch((err) => { console.warn('[qualia] octave worklet failed to load:', err); octaveReady = null; return false; });
       } else {
         octaveReady = Promise.resolve(false);
       }
     }
+    // (A failed load clears its memo above, so the next open tries again —
+    // one dropped request at load-in no longer costs the amp for the session.)
     try { await Promise.all([neuralReady, octaveReady]); } catch {}
     return ctx;
   }
@@ -423,7 +427,11 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     // monitor + the mix carry the PROCESSED signal. The RECORDER taps the strip's
     // OUTPUT (post-fx, see recTap below) so loops bake in the effects that were on
     // at record time; the scope + tuner stay PRE-strip for a clean signal.
-    strip = createRigStrip(ctx, _stripConfig, { interfaceDbu: _interfaceDbu ?? undefined });
+    strip = createRigStrip(ctx, _stripConfig, {
+      interfaceDbu: _interfaceDbu ?? undefined,
+      // A pedal whose worklet died has been routed around; tell the panel.
+      onFault: (stage, message) => { try { onStripFault?.(stage, message); } catch {} },
+    });
     if (_cabBuffer) strip.setCabBuffer(_cabBuffer);
     if (_ampModel) strip.setAmpModel(_ampModel).catch((e) => console.warn('[qualia] amp reload failed:', e));
     inputNode.connect(strip.input);
@@ -1248,6 +1256,11 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
           cycleOut = Math.round(info.pos / N) * N;                 // NEAREST grid boundary
           if (cycleOut <= snapIn.cycleIn) cycleOut = snapIn.cycleIn + N;   // ≥ one grid unit
           outAbs = stopAbs + (cycleOut - info.pos) / info.cps;
+          // Same cut as the fixed-length take above: a hand-stopped synced take
+          // spans a whole number of cycles too, so at a steady tempo its length
+          // is exactly cycles / cps — not whatever two quantised clock reads
+          // happen to differ by.
+          if (snapIn.cps > 0 && Math.abs(info.cps / snapIn.cps - 1) < 1e-6) exactSec = (cycleOut - snapIn.cycleIn) / snapIn.cps;
         }
       }
 
@@ -1905,13 +1918,9 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (voices.size === 0 && _adopted) { audio?.releaseAdopted?.('looper'); _adopted = false; }
   }
 
-  function ramp(param, target) {
-    try {
-      const t = ctx.currentTime;
-      param.cancelScheduledValues(t);
-      param.linearRampToValueAtTime(target, t + 0.04);
-    } catch { try { param.value = target; } catch {} }
-  }
+  // Anchored (see param-ramp.js): every mute, fader and master move is a real
+  // 40 ms ramp, not only the first one on each param.
+  function ramp(param, target) { rampParam(param, target, ctx.currentTime, 0.04); }
 
   const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
   const clampPan = (v) => Math.max(-1, Math.min(1, Number(v) || 0));
