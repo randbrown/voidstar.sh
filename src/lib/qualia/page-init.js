@@ -1656,13 +1656,25 @@ export function initQualiaPage() {
     const initial = pose.getThresholds()[key];
     input.value = String(initial);
     val.textContent = initial.toFixed(2);
-    input.addEventListener('input', async () => {
+    // A threshold change rebuilds the pose model in the worker, so the label
+    // follows the drag but the rebuild waits for the slider to settle (or be
+    // released) — it used to fire on every tick of the drag.
+    let settle = 0;
+    const apply = async () => {
+      clearTimeout(settle); settle = 0;
+      const v = parseFloat(input.value);
+      if (pose.getThresholds()[key] === v) return;
+      await pose.setThresholds({ [key]: v });
+      settings.save();
+    };
+    input.addEventListener('input', () => {
       const v = parseFloat(input.value);
       val.textContent = v.toFixed(2);
       echo.log(`qualia.pose.thresholds({ ${key}: ${fmtVal(v)} })`, `pose.thresholds:${key}`);
-      await pose.setThresholds({ [key]: v });
-      settings.save();
+      clearTimeout(settle);
+      settle = setTimeout(apply, 300);
     });
+    input.addEventListener('change', apply);
   }
   wirePoseThresh('pose-detect',   'detect');
   wirePoseThresh('pose-presence', 'presence');

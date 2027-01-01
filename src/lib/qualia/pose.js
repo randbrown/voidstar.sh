@@ -571,7 +571,10 @@ export function createPose() {
   async function buildLandmarker() {
     // Worker path: (re)configure the off-thread landmarker, resolve on 'ready'.
     if (ensureWorker()) {
-      workerReady = false;
+      // workerReady is left as it is: a worker that is already tracking keeps
+      // getting frames and answers them with its current model until the new
+      // one is built (pose-worker.js swaps, then closes the old). A fresh
+      // worker starts not-ready and flips on its first 'ready'.
       await new Promise((resolve) => {
         const onReady = (e) => {
           const ty = e.data?.type;

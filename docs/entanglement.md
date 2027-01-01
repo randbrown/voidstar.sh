@@ -90,6 +90,10 @@ and saved in qualems (missing → 0); pose reset re-centres it.
   URLs pinned like everything else. `full` is markedly more robust in low light for ~2–3× the
   inference cost — still off the main thread, so on a capable machine it's the honest fix; `heavy`
   wants a lower detect rate. Rebuilds the landmarker in place, linger holds through the swap.
+  Every rebuild (model, thresholds, pose count) builds the new landmarker **before** closing the
+  old one, and the worker keeps answering frames with the old one meanwhile, so tracking doesn't
+  freeze for the model load; overlapping rebuilds resolve to the newest. The threshold sliders
+  rebuild once the drag settles (300 ms) or is released, not on every tick.
 - **Dark stage** (pose card toggle, `qualia.pose.darkStage`). One switch: model `full` (only steps
   up from `lite`), linger 1600 ms, smoothing 0.7, detect 12 fps, night boost on. Previous values are stored (and persisted) so *off* returns
   exactly where you were. Thresholds are left alone — they already default to 0.05, the floor.
