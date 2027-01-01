@@ -1308,6 +1308,19 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       border: 1px solid var(--border); border-radius: 3px;
       padding: 0 5px; font-size: 0.66rem; justify-self: end;
     }
+    /* Input filter: one chip per connected input (lit = listening) + channel. */
+    #midi-mon-devs { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; vertical-align: middle; }
+    #midi-mon-devs .midi-dev, #midi-mon-devs .midi-ch {
+      font: inherit; font-size: 0.62rem; line-height: 1.3; cursor: pointer;
+      color: var(--muted); background: transparent;
+      border: 1px solid var(--border); border-radius: 3px; padding: 0 5px;
+      text-transform: none; letter-spacing: 0;
+    }
+    #midi-mon-devs .midi-dev { text-decoration: line-through; opacity: 0.7; }
+    #midi-mon-devs .midi-dev.on {
+      color: var(--text); text-decoration: none; opacity: 1;
+      border-color: var(--cyan, #22d3ee);
+    }
     #midi-mon-log {
       margin: 0.25rem 0 0; padding: 0.3rem 0.4rem;
       min-height: 4.4em; max-height: 9.5em; overflow: hidden;

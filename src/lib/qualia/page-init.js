@@ -10553,10 +10553,65 @@ export function initQualiaPage() {
   const midiMonLog  = document.getElementById('midi-mon-log');
   const midiMonBuf = [];          // newest first: { key, text }
   let midiMonRaf = 0;
+  // ── Input filter ──
+  // By default every connected input on every channel drives the pad map, so a
+  // second device on the machine (a synth sending notes, a sequencer's clock
+  // port, an audio interface's own MIDI) could stomp pedals or switch quales.
+  // Two switches, both in the monitor header and both remembered: each input
+  // can be turned off by name, and the pad map can be pinned to one channel.
+  // Ignored messages still show in the monitor, marked as ignored.
+  const MIDI_OFF_KEY = 'voidstar.qualia.midi.off';       // JSON array of input names
+  const MIDI_CH_KEY  = 'voidstar.qualia.midi.channel';   // 0 = any, 1–16
+  const midiOffNames = new Set((() => {
+    try { const v = JSON.parse(localStorage.getItem(MIDI_OFF_KEY) || '[]'); return Array.isArray(v) ? v.filter((n) => typeof n === 'string') : []; }
+    catch { return []; }
+  })());
+  let midiChannel = (() => {
+    try { const n = Number(localStorage.getItem(MIDI_CH_KEY)); return Number.isInteger(n) && n >= 1 && n <= 16 ? n : 0; }
+    catch { return 0; }
+  })();
+  const midiInputName = (input) => input?.name || 'unnamed';
+  /** Why a channel message from this input is ignored, or '' if it is live. */
+  function midiIgnoreReason(input, status) {
+    if (midiOffNames.has(midiInputName(input))) return 'input off';
+    if (midiChannel && ((status & 0x0f) + 1) !== midiChannel) return `not ch${midiChannel}`;
+    return '';
+  }
   function midiMonDevices() {
     if (!midiMonDevs) return;
-    const names = midiAccess ? [...midiAccess.inputs.values()].map((i) => i.name || 'unnamed') : [];
-    midiMonDevs.textContent = names.length ? `// ${names.join(' · ')}` : '// no inputs connected';
+    const inputs = midiAccess ? [...midiAccess.inputs.values()] : [];
+    midiMonDevs.replaceChildren();
+    if (!inputs.length) { midiMonDevs.textContent = '// no inputs connected'; return; }
+    const names = [...new Set(inputs.map(midiInputName))];
+    for (const name of names) {
+      const on = !midiOffNames.has(name);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'midi-dev' + (on ? ' on' : '');
+      b.textContent = name;
+      b.setAttribute('aria-pressed', String(on));
+      b.title = on ? 'Listening to this input — click to ignore it' : 'Ignored — click to listen to this input';
+      b.addEventListener('click', () => {
+        if (midiOffNames.has(name)) midiOffNames.delete(name); else midiOffNames.add(name);
+        try { localStorage.setItem(MIDI_OFF_KEY, JSON.stringify([...midiOffNames])); } catch {}
+        midiMonDevices();
+      });
+      midiMonDevs.append(b);
+    }
+    const sel = document.createElement('select');
+    sel.className = 'midi-ch';
+    sel.title = 'Channel the pad map listens on';
+    for (let c = 0; c <= 16; c++) {
+      const o = document.createElement('option');
+      o.value = String(c); o.textContent = c ? `ch ${c}` : 'any ch';
+      sel.append(o);
+    }
+    sel.value = String(midiChannel);
+    sel.addEventListener('change', () => {
+      midiChannel = Number(sel.value) || 0;
+      try { localStorage.setItem(MIDI_CH_KEY, String(midiChannel)); } catch {}
+    });
+    midiMonDevs.append(sel);
   }
   function midiMonDraw() {
     midiMonRaf = 0;
@@ -10581,6 +10636,8 @@ export function initQualiaPage() {
     }
     const dev = (e.target?.name || 'midi').slice(0, 14);
     const key = `${dev}|${ch}|${what}`;
+    const ignored = midiIgnoreReason(e.target, status);
+    if (ignored) maps = `ignored (${ignored})`;
     const text = `${dev.padEnd(14)} ${what.padEnd(12)} ${String(val).padStart(5)}  ch${String(ch).padEnd(2)} → ${maps || 'unmapped'}`;
     if (midiMonBuf[0]?.key === key) midiMonBuf[0].text = text;
     else { midiMonBuf.unshift({ key, text }); midiMonBuf.length = Math.min(midiMonBuf.length, MIDI_MON_LINES); }
@@ -10595,6 +10652,8 @@ export function initQualiaPage() {
   function onMIDIMessage(e) {
     midiMonPush(e);
     const [status, d1, d2] = e.data;
+    if (status >= 0xf0) return;                    // clock / sysex / active sensing: never mapped
+    if (midiIgnoreReason(e.target, status)) return;
     const type = status & 0xf0;
     // Note-On (buttons) — fire the mapped pad action on press. A Note-On
     // with velocity 0 is the conventional Note-Off, so ignore it; Note-Off
