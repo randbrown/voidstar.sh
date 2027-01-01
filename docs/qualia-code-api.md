@@ -54,6 +54,7 @@ stack(
 | Function | Semantics |
 |---|---|
 | `quale(pat)` | Switch the active quale per event (fuzzy id/name). Honors transition style + cycle quantize. `"null"` selects the null quale (blank fx layer). Claims **auto-cycle**. |
+| `qshade(pat)` | Put a saved **Shade** fragment on stage per event, by name — `qshade("<supernova 8k_intro_sk8>").slow(8)`. Switches to the shade quale first if another is up, so it claims **auto-cycle** like `quale`. Names are fuzzy: any case, underscores for spaces, a unique part (`sk8`); `builtin` is the built-in. |
 | `qset(paramId, pat)` | Set an **active-quale** param per event. Continuous signals need `.segment(n)`. Claims **auto-phase** on a colliding param. |
 | `qpreset(pat)` | Apply factory/user presets by name per event. Claims **auto-phase**. |
 | `qphase(pat)` | Step the quale's phase per event (value = direction ±1). Claims **auto-phase**. |
@@ -653,6 +654,20 @@ qualia.quale(null)                 // same — JS null resolves to the null qual
 param `fragment` names the entry on stage, and `k1`…`k8` are the fragment's
 knobs — `quale("shade")` with `qset("fragment", "<dunes seascape>")` and
 `qset("k1", sine.segment(16))`. See [`shade-quale.md`](shade-quale.md).
+
+```js
+qualia.shades()                    // saved fragment names, sorted
+qualia.shade()                     // the one on stage ('' = the built-in)
+qualia.shade("supernova")          // put it on stage (fuzzy; switches to shade if needed)
+qshade("<supernova 8k_intro_sk8>").slow(8)   // the same as a lane
+```
+
+Names resolve exact → any case → ignoring spaces/underscores/punctuation →
+unique start → unique part, so a mini-notation token (`8k_intro_sk8`) or a
+fragment of one (`sk8`) finds `8k Intro - Sk8`. Picking a fragment in the
+shade panel prints its `qualia.shade('…')` call in the command log (training
+mode, `qualia.echo(true)`). Unlike `qset("fragment", …)`, which needs the exact
+name and shade already on stage, `qshade` does both.
 
 The **null quale** (id `null`) is the blank default: it vacates the fx layer
 while Hydra (below) and the overlay (above) keep running — unlike

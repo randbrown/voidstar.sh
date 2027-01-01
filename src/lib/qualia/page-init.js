@@ -111,7 +111,7 @@ import thread         from './fx/thread.js';
 import deathLogo      from './fx/death-logo.js';
 import mahakala       from './fx/mahakala.js';
 import guardian       from './fx/guardian.js';
-import shade, { addFragmentToLibrary } from './fx/shade.js';
+import shade, { addFragmentToLibrary, setShadeEcho } from './fx/shade.js';
 
 // Auto-phase: walks modes/presets WITHIN the active qfx (one quale's
 // internal phases — palettes, modes, etc.). The qfx declares the steps via
@@ -8144,6 +8144,8 @@ export function initQualiaPage() {
   // setParam never fires. Default off — toggled by the diag card row or
   // qualia.echo(true).
   const echo = createEcho();
+  // Picking a shade fragment in its panel prints the call that does the same.
+  setShadeEcho((name) => echo.log(`qualia.shade(${fmtVal(name || 'builtin')})`));
   // Config-object controls (card sliders/selects/toggles) echo as a one-key
   // patch — `qualia.mosh({ smear: 0.4 })` — keyed per field so a drag
   // rewrites one line instead of scrolling the strip. A function

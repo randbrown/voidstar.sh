@@ -60,6 +60,12 @@ const AUDIO_W = 512;
 // Drive browser in the qualem card) show in its library at once.
 let refreshLibrary = null;
 
+// The command log (api echo): page-init hands in a printer so picking a
+// fragment in the panel shows the qualia.shade(…) call that does the same.
+let echoPick = null;
+/** @param {((name: string) => void) | null} fn  called with the picked name ('' = the built-in) */
+export function setShadeEcho(fn) { echoPick = typeof fn === 'function' ? fn : null; }
+
 /**
  * Add a fragment document (a file's or Drive's JSON) to the library. It is
  * not run: the performer picks it. Resolves the name it was kept under, or ''.
@@ -530,7 +536,11 @@ export default {
           ui.setLibrary(libNames(), rec.name, suspectNames());
           return { ok: true, message: `saved "${rec.name}"`, knobs: res.knobs };
         },
-        pick(name) { reload = true; setParam('fragment', name); },
+        pick(name) {
+          reload = true;
+          setParam('fragment', name);
+          try { echoPick?.(name); } catch { /* the log is a nicety */ }
+        },
         async remove(name) {
           await deleteFragment(name);
           lib.delete(name);

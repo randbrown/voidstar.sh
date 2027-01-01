@@ -37,7 +37,8 @@
 
 import { THEMES, getTheme, setTheme, cycleTheme, readKnobs } from './theme.js';
 import { CHANNEL_IDS } from './modulation.js';
-import { AUDIO_PRESET_NAMES, loadFxUserPresets, saveFxUserPreset } from './presets.js';
+import { AUDIO_PRESET_NAMES, loadFxUserPresets, saveFxUserPreset, loadFxParams, saveFxParams } from './presets.js';
+import { knownNames, refreshNames, matchName } from './fx/shade/store.js';
 import * as qualemStore from './qualem.js';
 import { getRotation, setRotation, getMirror, setMirror } from './video.js';
 import { QUALIA_FUNCTIONS, filterFunctions, groupByCategory } from './strudel-reference.js';
@@ -237,6 +238,34 @@ export function installCodeApi(deps) {
     return id;
   }
 
+  // ── Shade fragments by name ──────────────────────────────────────────────
+  // qualia.shade('supernova') / qshade("<supernova sk8>"): put a saved shade
+  // fragment on stage, switching to the shade quale first if another is up.
+  // The name is fuzzy (see matchName). With shade off stage the name goes into
+  // its saved params, which the quale reads as it starts, so the switch and
+  // the fragment land together instead of the last fragment flashing first.
+  refreshNames().catch(() => {});
+  const SHADE = 'shade';
+  function currentFragment() {
+    if (core.activeId() === SHADE) return core.field.params.fragment ?? '';
+    return loadFxParams(SHADE)?.fragment ?? '';
+  }
+  function setShade(q) {
+    const names = knownNames();
+    const name = matchName(names, q);
+    if (name === null) {
+      console.warn(`[qualia] no shade fragment "${q}" — saved:`, names.length ? names.join(', ') : '(none yet)');
+      return null;
+    }
+    if (core.activeId() === SHADE) {
+      if ((core.field.params.fragment ?? '') !== name) core.setParam(SHADE, 'fragment', name);
+    } else {
+      saveFxParams(SHADE, { ...(loadFxParams(SHADE) || {}), fragment: name });
+      if (setQuale(SHADE) === null) return null;
+    }
+    return name;
+  }
+
   function setActiveParam(name, value) {
     const fxId = core.activeId();
     if (!fxId) return false;
@@ -282,6 +311,12 @@ export function installCodeApi(deps) {
     prevQuale: () => { page.qualeStep(-1); return core.activeId(); },
     /** Blank the fx layer (switch to the null quale). Hydra + overlay stay live. */
     nullQuale: () => setQuale('null'),
+    /** Saved shade fragments' names (the library, sorted). */
+    shades: () => knownNames(),
+    /** The shade fragment on stage ('' = the built-in); pass a name (fuzzy) to
+     *  put that one on stage, switching to the shade quale if needed.
+     *  Resolves to the library name, or null when none fits. */
+    shade: (q) => (q === undefined ? currentFragment() : setShade(q === null ? '' : q)),
     randomQuale: () => {
       // autoPick:false quales (null) don't come up on a random roll.
       const ids = mesh.list()
@@ -1267,6 +1302,15 @@ function tryRegisterStrudelBindings(api, hooks) {
     return lane(pat, (hap) => { if (api.phase(Number(laneValue(hap)) || 1)) claim(); });
   });
 
+  // Saved shade fragments by name on the beat: qshade("<supernova 8k_intro_sk8>").
+  // Switches to the shade quale if another is up, so like quale() it claims
+  // auto-cycle (a timer swapping the quale away would fight it). Names are
+  // fuzzy: underscores stand for spaces, and a unique part will do ("sk8").
+  define('qshade', (pat) => {
+    const claim = yieldClaim('cycle');
+    return lane(pat, (hap) => { if (api.shade(String(laneValue(hap))) !== null) claim(); });
+  });
+
   // Glitch mode rides a pattern: qglitch("mosh", "<off on off flip>")
   define('qglitch', (name, pat) =>
     lane(pat, (hap) => api.glitch(String(name), String(laneValue(hap)))));
@@ -1607,7 +1651,7 @@ function tryRegisterStrudelBindings(api, hooks) {
     console.warn('[qualia] voicing chord-stash wrapper skipped:', e);
   }
 
-  console.log('[qualia] strudel bindings registered: quale, qset, qpreset, qphase, qglitch, qtext, qcall, qtrig, qloop, track, tape, _wave, _rigscope, aether, edo, edoscale, ji, cents, jitune');
+  console.log('[qualia] strudel bindings registered: quale, qshade, qset, qpreset, qphase, qglitch, qtext, qcall, qtrig, qloop, track, tape, _wave, _rigscope, aether, edo, edoscale, ji, cents, jitune');
   return true;
 }
 
