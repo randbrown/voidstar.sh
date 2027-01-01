@@ -240,8 +240,67 @@ export async function initTetherClient(root) {
   // Re-announce on EVERY peer (re)appearance — a leader page reload wipes its
   // authenticated-controllers set, and only a fresh chello re-authorizes us.
   transport.onPeer(() => hello());
-  transport.onLeave(() => { if (welcomed) setStatus('livecoding station transceiver (link lost)', 'err'); });
+  transport.onLeave(() => { if (welcomed) setLink(false); });
   hello();
+
+  // ── Link health ───────────────────────────────────────────────────────────
+  // "link active" has to mean a tap will land. Three things can make it a lie,
+  // and none of them closes the socket promptly:
+  //   · the phone's own socket is half-open (app switch, NAT timeout, wifi ↔
+  //     cellular) — the leader's clock beacon (every 1.5 s) stops arriving;
+  //   · the leader dropped us from its authorised set (it reconnected) — taps
+  //     are ignored, so the state echo every accepted tap triggers never comes;
+  //   · the page was in the background and the OS froze the socket.
+  // So: track when the leader was last heard and whether a tap is still
+  // waiting for its echo, and re-introduce ourselves / rebuild the socket when
+  // either goes stale. While the link is down the pads refuse input (with a
+  // distinct buzz) instead of pretending.
+  const HEARD_STALE_MS = 5000;     // > 3 missed beacons
+  const ECHO_WAIT_MS   = 1500;     // the leader echoes an accepted tap in ~120 ms
+  const KICK_EVERY_MS  = 8000;
+  let lastHeardAt = performance.now();
+  let awaitingEchoSince = 0;
+  let lastKickAt = 0;
+  let linkUp = true;               // meaningful once welcomed
+  const setLink = (up) => {
+    if (!welcomed || denied) return;
+    if (up === linkUp) return;
+    linkUp = up;
+    root.classList.toggle('linkdown', !up);
+    setStatus(up ? 'livecoding station transceiver link active'
+                 : 'livecoding station transceiver (link lost — reconnecting)', up ? 'ok' : 'err');
+  };
+  const heard = () => { lastHeardAt = performance.now(); setLink(true); };
+  const relink = () => {
+    const now = performance.now();
+    if (now - lastKickAt < KICK_EVERY_MS) return;
+    lastKickAt = now;
+    try { transport.kick(); } catch {}
+  };
+  setInterval(() => {
+    if (!welcomed || denied) return;
+    const now = performance.now();
+    if (awaitingEchoSince && now - awaitingEchoSince > ECHO_WAIT_MS) {
+      // A tap went out and nothing came back: the leader no longer knows us.
+      awaitingEchoSince = 0;
+      hello();
+    }
+    if (!transport.isOpen() || now - lastHeardAt > HEARD_STALE_MS) {
+      setLink(false);
+      // Only rebuild the socket while visible — a hidden page's timers are
+      // throttled and the return-to-visible handler below does it promptly.
+      if (document.visibilityState === 'visible') relink();
+    }
+  }, 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !welcomed || denied) return;
+    // Back from the background: don't trust the socket. If it still reports
+    // open, a hello proves it (the welcome marks the link heard); if not, or
+    // if nothing answers, the watchdog above rebuilds it.
+    if (transport.isOpen()) { lastHeardAt = performance.now() - (HEARD_STALE_MS - 2000); hello(); }
+    else { setLink(false); lastKickAt = 0; relink(); }
+  });
+  window.addEventListener('online', () => { if (welcomed && !denied && !transport.isOpen()) { lastKickAt = 0; relink(); } });
 
   // ── Version check against the rig ─────────────────────────────────────────
   // The rig sends its build stamp with every welcome. Older than the rig means
@@ -286,9 +345,12 @@ export async function initTetherClient(root) {
       linked = true;
       clearTimeout(connectTimer);
       setStatus('livecoding station transceiver link active', 'ok');
+      lastHeardAt = performance.now();
       render();
     } else {
-      setStatus('livecoding station transceiver link active', 'ok');
+      // A re-welcome (we re-introduced ourselves after a drop on either side).
+      linkUp = false;          // force the status + dim to repaint
+      heard();
     }
   });
 
@@ -311,6 +373,8 @@ export async function initTetherClient(root) {
   };
   transport.on(ST.CSTATE, (s) => {
     if (!s || typeof s !== 'object') return;
+    awaitingEchoSince = 0;
+    heard();
     const voicesChanged = JSON.stringify(s.voices || []) !== JSON.stringify(state.voices || []);
     // The quale list arrives once (on hello) — rebuild so the picker fills.
     const qualesChanged = Array.isArray(s.quales) && s.quales.length !== (state.quales || []).length;
@@ -320,6 +384,7 @@ export async function initTetherClient(root) {
     else reflect();                       // just repaint lit states / readouts
   });
   transport.on(ST.CLOCK, (b) => {
+    heard();
     if (b && b.cps > 0) { state.cps = b.cps; state.strudelPlaying = !!b.playing; reflect(); }
   });
 
@@ -328,18 +393,51 @@ export async function initTetherClient(root) {
   // ── Send helpers ──────────────────────────────────────────────────────────
   // Every outbound control rides one of these three, so the ⏻ deactivate
   // guard here locks the entire pad at the source (no relay traffic).
-  const act = (a) => { if (!padsLive) return; buzz(); try { transport.send(ST.CTL, { k: key, a }); } catch {} };
-  const pickQuale = (q) => { if (!padsLive || !q) return; buzz(); try { transport.send(ST.CTL, { k: key, q }); } catch {} };
-  const sliderTimers = new Map();
+  //
+  // Control messages are `volatile`: sent now or not at all. A tap queued
+  // through an outage would replay when the link returned — a burst of stale
+  // toggles (solo, record, clear) seconds after the fact. ctl() returns false
+  // when nothing went out, and the pad answers with a long double buzz and
+  // no optimistic state, so a dead link feels dead under the thumb.
+  const ctl = (msg, isTap = true) => {
+    let sent = false;
+    if (linkUp) { try { sent = transport.send(ST.CTL, { k: key, ...msg }, undefined, { volatile: true }) !== false; } catch {} }
+    if (!sent) {
+      setLink(false);
+      // Taps get the "nothing happened" buzz; a slider drag stays quiet (it
+      // would fire on every throttle tick).
+      if (isTap) { try { navigator.vibrate?.([40, 60, 40]); } catch {} }
+      return false;
+    }
+    if (isTap && !awaitingEchoSince) awaitingEchoSince = performance.now();
+    return true;
+  };
+  const act = (a) => { if (!padsLive) return; if (ctl({ a })) buzz(); };
+  const pickQuale = (q) => { if (!padsLive || !q) return; if (ctl({ q })) buzz(); };
+  // Sliders: leading + trailing throttle. The first move goes out at once and
+  // a steady drag sends every SLIDER_DEBOUNCE_MS (a trailing-only debounce
+  // sent nothing at all until the finger stopped — no swells). The leader
+  // doesn't echo sliders, so they don't arm the echo watchdog.
+  const sliderTimers = new Map();   // id → trailing timer
+  const sliderSentAt = new Map();   // id → last send time
+  const sliderNext = new Map();     // id → latest unsent value
   const slide = (s, v) => {
     if (!padsLive) return;
-    clearTimeout(sliderTimers.get(s));
-    sliderTimers.set(s, setTimeout(() => { try { transport.send(ST.CTL, { k: key, s, v }); } catch {} }, SLIDER_DEBOUNCE_MS));
+    sliderNext.set(s, v);
+    if (sliderTimers.has(s)) return;                       // a trailing send is already due
+    const flush = () => {
+      sliderTimers.delete(s);
+      sliderSentAt.set(s, performance.now());
+      ctl({ s, v: sliderNext.get(s) }, false);
+    };
+    const wait = SLIDER_DEBOUNCE_MS - (performance.now() - (sliderSentAt.get(s) || 0));
+    if (wait <= 0) flush();
+    else sliderTimers.set(s, setTimeout(flush, wait));
   };
   const tap = (voice) => {
     if (!padsLive) return;
+    if (!ctl({ hit: voice, w: writeArmed ? 1 : 0 })) return;
     buzz(12);
-    try { transport.send(ST.CTL, { k: key, hit: voice, w: writeArmed ? 1 : 0 }); } catch {}
     // Optimistic history depth — a written tap is undoable (and clears redo)
     // the moment it lands; the next cstate snapshot corrects any miss.
     if (writeArmed && state.seqPlaying) {
