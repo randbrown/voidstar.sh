@@ -12,7 +12,7 @@
 import { emptyPoseFrame } from './field.js';
 import { loadVision } from './vision-loader.js';
 import { getMirror, getRotation } from './video.js';
-import { cleanBodies, matchBodies, isUpright } from './pose-sanity.js';
+import { cleanBodies, matchBodies, isUpright, nearHands } from './pose-sanity.js';
 
 // Model versions pinned ('1', not 'latest') so an upstream reissue can't
 // change pose behavior between soundcheck and the set. Mirrors pose-worker.js
@@ -708,8 +708,28 @@ export function createPose() {
   // people[0] is camera 1's performer only while camera 1 sees someone, so
   // anything that means "the main performer" picks by camera — primaryPerson()
   // in pose-features.js — rather than by index.
+  // Camera 2's bodies pass the hand anchor (pose-sanity.js nearHands) while
+  // hand tracking is on: overhead, the body model latches onto the steel's
+  // pedal rods, while hands track cleanly. A body stays for HAND_HOLD_MS
+  // after its last hand contact so a hand lifted off the keys doesn't blink
+  // it out. Hands off entirely = no anchor, bodies pass as before.
+  const HAND_HOLD_MS = 1500;
+  let companionAnchoredAt = [];
+  function anchoredCompanion(extra) {
+    if (!handsWanted || !extra?.length) return extra;
+    const now = performance.now();
+    const h = frame.hands;
+    const hands = h && now - h.t < 1000 ? h.landmarks : null;
+    const out = [];
+    extra.forEach((p, i) => {
+      if (nearHands(p.raw, hands)) companionAnchoredAt[i] = now;
+      if (now - (companionAnchoredAt[i] ?? -Infinity) <= HAND_HOLD_MS) out.push(p);
+    });
+    companionAnchoredAt.length = extra.length;
+    return out;
+  }
   function publishPeople() {
-    const extra = companion?.frame.people;
+    const extra = anchoredCompanion(companion?.frame.people);
     frame.people = extra && extra.length ? ownPeople.concat(extra) : ownPeople;
     for (const cb of peopleCbs) {
       try { cb(frame.people); } catch (err) { console.warn('[qualia] pose people callback:', err); }
