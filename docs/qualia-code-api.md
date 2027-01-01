@@ -63,6 +63,45 @@ stack(
 | `qloop(pat)` | Rig looper transport on the beat: `play` (or `1`/`on`) starts every rig loop — each on its own next snap boundary, like the rig's ▶ — and `stop` (`0`/`off`) stops them all. `qloop("<play ~ ~ stop>").slow(4)`. Takes Strudel plays through `tape()` follow their own pattern. |
 | `qcall(fn, pat)` | Call `fn(value, hap)` per event — the generic escape hatch. |
 | `pat.qtrig(fn)` | **Chainable, keeps the audio**: fires `fn(value, hap)` on each event of the pattern it's chained to — `s("bd*4").qtrig(() => qualia.phase())`. |
+| `qlog(...values)` / `pat.qlog(fmt?)` | **Stage console** — see below. `qlog(…)` prints now; chained, `.qlog()` keeps the audio and prints each event's value. |
+
+### Printing to the stage — `qlog()` / `qualia.log()`
+
+Read a value back without opening devtools. `qlog(...)` prints its arguments
+(console.log-style) in a small console at the top-left of the stage, under
+the topbar, and to devtools too. Only what **you** print shows up there,
+never the rest of the browser console:
+
+```js
+qlog(qualia.shades())                 // ['supernova', '8k_intro_sk8']
+qlog('cps', qualia.strudel.cps())     // cps 0.5
+qualia.log.warn('careful')            // amber line (.error = magenta)
+
+$: s("bd sd").n("<0 1>").qlog(v => `${v.s} ${v.n}`)  // prints each event, keeps sounding
+$: s("hh*2").log()                    // Strudel's own .log() is mirrored too
+```
+
+- **What shows**: `qlog()` / `qualia.log()` lines (accent), `.qlog()` and
+  Strudel `.log()` / `.logValues()` events (signal blue), and the `[qualia] …`
+  warnings your own calls raise (unknown quale, no shade of that name, unknown
+  preset, a throwing `qcall`/`qtrig`; amber). Strudel's housekeeping messages
+  (`[eval] code updated`, `[cyclist] start`, …) are left out: only logger
+  events that carry a hap (what `.log()` emits) are mirrored.
+- **Reads as typed**: strings print bare, lists and objects as you'd type them
+  (`['a', 'b']`, `{cps: 0.5}`), numbers rounded to 4 places. A double-quoted
+  `qlog("hello")` arrives mini-notated as a pattern; it prints that
+  pattern's first cycle (`hello`).
+- **Housekeeping**: up to 8 lines; a repeat of the last line bumps a `×n`
+  counter; when full, a streaming `.qlog()` line gives way before a one-shot
+  print does. Each line fades out ~20 s after it arrives:
+  `qualia.log.fade(sec)` sets that (`0` = never, persisted).
+  `qualia.log.clear()` wipes the console. `qualia.log.strudel(false)` stops
+  mirroring Strudel's `.log()` (persisted). Click a line to copy its text.
+- **Zen**: the console stays up in zen, since everything on it was printed on
+  purpose. `qlog()` returns its first argument, so it can wrap a value inline.
+- A buffer with no `$:` pattern and no pattern as its last expression evaluates
+  to silence (stock Strudel). To print mid-set without stopping the music, put
+  the `qlog(...)` line in the same buffer as your `$:` patterns.
 
 ### Live qualia state into a pattern — `signal(fn)`
 
@@ -1116,6 +1155,9 @@ toggles, `mixer.*`) all still exist unchanged.
 
 - **funcs tab**: the Strudel panel's funcs search includes every entry above
   under the `qualia*` categories — search "qualia", "glitch", "cam", etc.
+- **stage console**: `qlog(value)` / `qualia.log(value)` prints on the stage,
+  so you can read back `qualia.shades()`, `qualia.quales()` and friends
+  without devtools (see *Printing to the stage* above).
 - **console**: `qualia.help()` prints the whole reference; `qualia.help("seq")`
   filters.
 - **api echo (training mode)**: `qualia.echo(true)` (or the diagnostics-card

@@ -49,6 +49,7 @@ import { makePalette } from './code-palette.js';
 import { makeKit } from './code-kit.js';
 import { makeScales } from './code-scales.js';
 import { createCodeMode } from './code-mode.js';
+import { createStagePrint, formatPrint } from './stage-print.js';
 import { COLLECTIONS, GENRES, GENRE_DESCS, getActiveCollectionId, setActiveCollectionId } from './samples-manifest.js';
 import {
   parseRoot, parseEdoSpec, parseRatio, parseTuneSpec,
@@ -64,7 +65,21 @@ let _autoYield = getBool(AUTO_YIELD_KEY, true);
 
 /** No-throw wrapper for engine calls made from pattern callbacks. */
 function safe(fn, fallback = null) {
-  try { return fn(); } catch (e) { console.warn('[qualia] code api:', e); return fallback; }
+  try { return fn(); } catch (e) { qwarn('[qualia] code api:', e); return fallback; }
+}
+
+// The stage console (stage-print.js) — what qlog()/qualia.log()/.qlog()
+// print, shown on the stage instead of only in devtools. Module-level so the
+// pattern bindings below can reach it; null until installCodeApi runs (or
+// with no DOM).
+let _stagePrint = null;
+
+/** console.warn that ALSO prints on the stage console. For warnings a
+ *  performer's own call caused (unknown quale, no such shade, …) — the ones
+ *  worth reading without devtools open. */
+function qwarn(...args) {
+  console.warn(...args);
+  try { _stagePrint?.print('warn', args); } catch {}
 }
 
 // ── Patterned knobs ───────────────────────────────────────────────────────
@@ -203,6 +218,27 @@ export function installCodeApi(deps) {
     pose, overlay, camWalk, logoMark, fader, echoCtl, page,
   } = deps;
 
+  // ── Stage console ─────────────────────────────────────────────────────────
+  // qlog(...) / qualia.log(...) print on the stage (stage-print.js) and to
+  // devtools. Returns its first argument so it can wrap a value inline.
+  try { if (typeof document !== 'undefined') _stagePrint = createStagePrint(); }
+  catch (e) { console.warn('[qualia] stage console unavailable:', e); }
+  // Devtools gets the raw values (inspectable), except Strudel patterns —
+  // a mini-notated "hello" would log as an opaque object — which go as text.
+  const printer = (kind, consoleFn) => (...args) => {
+    consoleFn('[qlog]', ...args.map((a) => (isPattern(a) ? formatPrint([a]) : a)));
+    _stagePrint?.print(kind, args);
+    return args[0];
+  };
+  const log = printer('log', console.log);
+  log.warn = printer('warn', console.warn);
+  log.error = printer('error', console.error);
+  log.clear = () => { _stagePrint?.clear(); };
+  /** Seconds before a printed line fades (0 = never). Persisted. */
+  log.fade = gs(() => _stagePrint?.getFade() ?? 0, (sec) => _stagePrint?.setFade(sec));
+  /** Mirror Strudel's own pat.log() / pat.logValues() onto the stage. Persisted. */
+  log.strudel = gsBool(() => !!_stagePrint?.isMirror(), (on) => _stagePrint?.setMirror(on));
+
   // ── Quale resolution ──────────────────────────────────────────────────────
   // Live-coders type names, not exact ids. Resolve exact id → exact name →
   // case-insensitive id/name → unique prefix. Null (with a warning listing
@@ -220,7 +256,7 @@ export function installCodeApi(deps) {
     const prefixed = mods.filter(m =>
       m.id.toLowerCase().startsWith(lower) || m.name.toLowerCase().startsWith(lower));
     if (prefixed.length === 1) return prefixed[0].id;
-    console.warn(`[qualia] unknown quale "${q}" — try one of:`, mesh.ids().join(', '));
+    qwarn(`[qualia] unknown quale "${q}" — try one of:`, mesh.ids().join(', '));
     return null;
   }
 
@@ -254,7 +290,7 @@ export function installCodeApi(deps) {
     const names = knownNames();
     const name = matchName(names, q);
     if (name === null) {
-      console.warn(`[qualia] no shade fragment "${q}" — saved:`, names.length ? names.join(', ') : '(none yet)');
+      qwarn(`[qualia] no shade fragment "${q}" — saved:`, names.length ? names.join(', ') : '(none yet)');
       return null;
     }
     if (core.activeId() === SHADE) {
@@ -278,6 +314,9 @@ export function installCodeApi(deps) {
 
   // ── The api object ────────────────────────────────────────────────────────
   const api = {
+    /** Print values on the stage console (and devtools): qualia.log(qualia.shades()).
+     *  .warn/.error color the line; .clear() wipes it; .fade(sec) / .strudel(on). */
+    log,
     // — Strudel widget sizing —
     /** Options for _scope/_pianoroll/_punchcard/_spectrum/…: the Strudel
      *  editor panel's width, 1/10 of the window height. viz('tall') / viz(.25) / viz(120) pick the
@@ -360,7 +399,7 @@ export function installCodeApi(deps) {
         for (const [k, v] of Object.entries(user)) core.setParam(fxId, k, v);
         return name;
       }
-      console.warn(`[qualia] unknown preset "${name}" for ${fxId}`);
+      qwarn(`[qualia] unknown preset "${name}" for ${fxId}`);
       return null;
     },
     /** Save the active quale's current base params as a user preset. */
@@ -509,7 +548,7 @@ export function installCodeApi(deps) {
         const lower = String(ref ?? '').toLowerCase();
         const entry = qualemStore.getById(ref)
           || list.find(x => x.name.toLowerCase() === lower);
-        if (!entry) { console.warn(`[qualia] no qualem "${ref}"`); return null; }
+        if (!entry) { qwarn(`[qualia] no qualem "${ref}"`); return null; }
         await page.applyQualem(entry);
         return { id: entry.id, name: entry.name };
       },
@@ -1335,21 +1374,49 @@ function tryRegisterStrudelBindings(api, hooks) {
       const word = String(v).toLowerCase();
       if (v === 1 || v === true || word === 'play' || word === 'on' || word === '1') api.looper.play();
       else if (v === 0 || v === false || word === 'stop' || word === 'off' || word === '0') api.looper.stop();
-      else console.warn(`[qualia] qloop: expected play / stop, got "${v}"`);
+      else qwarn(`[qualia] qloop: expected play / stop, got "${v}"`);
     }));
 
   // Generic escape hatch: qcall(v => qualia.blackout(v > 0), "0 1")
   define('qcall', (fn, pat) =>
-    lane(pat, (hap) => { try { fn(laneValue(hap), hap); } catch (e) { console.warn('[qualia] qcall:', e); } }));
+    lane(pat, (hap) => { try { fn(laneValue(hap), hap); } catch (e) { qwarn('[qualia] qcall:', e); } }));
 
   // Non-dominant sibling of qcall — the pattern KEEPS sounding and the
   // callback rides along: s("bd*4").qtrig(() => qualia.phase())
   define('qtrig', (fn, pat) =>
     g.reify(pat).onTrigger(
       (...args) => atAudibleTime(args, (hap) => {
-        try { fn(laneValue(hap), hap); } catch (e) { console.warn('[qualia] qtrig:', e); }
+        try { fn(laneValue(hap), hap); } catch (e) { qwarn('[qualia] qtrig:', e); }
       }),
       false));
+
+  // ── Stage console: qlog() now, pat.qlog() per event ──────────────────────
+  // qlog(...) is a PLAIN global (not register()ed): its arguments are values
+  // to print right now — `qlog(qualia.shades())` — not patterns to query. A
+  // double-quoted "hello" still arrives mini-notated; stage-print prints a
+  // pattern argument as its first cycle's values, so it reads as typed.
+  defineFn('qlog', (...args) => api.log(...args));
+  // pat.qlog() — chainable, KEEPS the audio (non-dominant, like qtrig): each
+  // event's value prints on the stage console at its audible time.
+  // pat.qlog(v => `kick ${v.n}`) formats the line yourself.
+  const proto = g.Pattern?.prototype;
+  if (proto && (!proto.qlog || proto.qlog.__qualiaBinding)) {
+    proto.qlog = function qlog(fmt) {
+      return this.onTrigger(
+        (...args) => atAudibleTime(args, (hap) => {
+          const v = laneValue(hap);
+          let out = v;
+          if (typeof fmt === 'function') {
+            try { out = fmt(v, hap); } catch (e) { qwarn('[qualia] qlog:', e); return; }
+          }
+          _stagePrint?.print('hap', [out]);
+        }),
+        false);
+    };
+    proto.qlog.__qualiaBinding = true;
+  } else if (proto) {
+    console.warn('[qualia] strudel binding ".qlog" skipped — Pattern.qlog already defined');
+  }
 
   // Transmit each hap's value through the modem as audible data (honest FSK by
   // default): modem("<voidstar qualia>").slow(2) chirps one word per cycle. The
@@ -1373,7 +1440,7 @@ function tryRegisterStrudelBindings(api, hooks) {
   const tuningWarn = (key, msg) => {
     if (_tuningWarned.has(key)) return;
     _tuningWarned.add(key);
-    console.warn(`[qualia] ${msg}`);
+    qwarn(`[qualia] ${msg}`);
   };
 
   // Prefer the bundle's own note-name parser when evalScope exposes one —
@@ -1651,7 +1718,7 @@ function tryRegisterStrudelBindings(api, hooks) {
     console.warn('[qualia] voicing chord-stash wrapper skipped:', e);
   }
 
-  console.log('[qualia] strudel bindings registered: quale, qshade, qset, qpreset, qphase, qglitch, qtext, qcall, qtrig, qloop, track, tape, _wave, _rigscope, aether, edo, edoscale, ji, cents, jitune');
+  console.log('[qualia] strudel bindings registered: quale, qshade, qset, qpreset, qphase, qglitch, qtext, qcall, qtrig, qlog, qloop, track, tape, _wave, _rigscope, aether, edo, edoscale, ji, cents, jitune');
   return true;
 }
 
