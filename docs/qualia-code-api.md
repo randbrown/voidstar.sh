@@ -853,7 +853,7 @@ qualia.cam.reset()                 // light pipeline back to defaults: boost off
                                    // overrides cleared, exposure continuous, torch off
                                    // (zoom/facing/rotation untouched)
 
-qualia.pose.smoothing(0.7)
+qualia.pose.smoothing(1.4)         // 0 raw … 1 default (the old max) … 2 trails ~2 s
 qualia.pose.poses(2)               // tracked people 1..6
 qualia.pose.thresholds({ detect: 0.1 })
 qualia.pose.linger(1200)           // ms a vanished pose lingers

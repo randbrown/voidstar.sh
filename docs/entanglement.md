@@ -17,6 +17,7 @@ landmarks become named joints, then `pose.*` / `crowd.*` modulation channels.
 |---|---|
 | `pose.js` | `createPose()` — owns the video element, the `getUserMedia` attempt-ladder, the detect loop, adaptive smoothing, linger, output scale, joint reshaping (`shapePerson`), model quality (lite/full/heavy), hardware camera controls (`getCamCaps`/`setCamConstraint`), and the low-light boost config. |
 | `pose-sanity.js` | Pure helpers that screen out impossible bodies, fold duplicates and match fresh bodies to last frame's people (see *Keeping the skeleton on the performer*). |
+| `pose-smooth.js` | The smoothing curve: amount `k` (0…2, default 1) → the adaptive low-pass's floor / cap / slope. 0…1 is the original curve (saved settings keep their feel; 1 was the old slider maximum and is now the default); 1…2 keeps going — at 15 detections/s a big move is 90 % done in 0.6 s at 1, ~1 s at 1.5, ~1.9 s at 2. Per detection, so a higher detect rate shortens those. Checked in `check-qualia-pose-sanity.mjs`. |
 | `pose-worker.js` | Classic worker running `detectForVideo()` off-thread (and `detect()` on an IMAGE-mode landmarker during the rescue search). Preps the transferred bitmap before inference (**low-light boost**, optional **selfie letterbox pad**, one draw) and maps landmarks back to original-frame coords. Also hosts the **opt-in face anchor** (BlazeFace; entangle phones, below). |
 | `hand-worker.js` | Classic worker running the **hand landmarker** for every hands consumer (horns, `wantsHands` quales, fingers overlay): a whole-frame tracker plus **pose-guided wrist crops** for far/dark hands, on the RAW frame (no low-light boost). See *Hands in the dark* below. |
 | `horns.js` | Metal horns 🤘 — pure geometric classifier over MediaPipe hand landmarks + hold/re-arm debounce (node-testable: `scripts/check-qualia-horns.mjs`). |
@@ -95,7 +96,7 @@ and saved in qualems (missing → 0); pose reset re-centres it.
   freeze for the model load; overlapping rebuilds resolve to the newest. The threshold sliders
   rebuild once the drag settles (300 ms) or is released, not on every tick.
 - **Dark stage** (pose card toggle, `qualia.pose.darkStage`). One switch: model `full` (only steps
-  up from `lite`), linger 1600 ms, smoothing 0.7, detect 12 fps, night boost on. Previous values are stored (and persisted) so *off* returns
+  up from `lite`), linger 1600 ms, smoothing raised to at least 1.3 (never lowered), detect 12 fps, night boost on. Previous values are stored (and persisted) so *off* returns
   exactly where you were. Thresholds are left alone — they already default to 0.05, the floor.
 
 **Keeping the skeleton on the performer** (`pose-sanity.js`, used by `pose.js`; checked by

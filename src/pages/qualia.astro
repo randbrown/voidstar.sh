@@ -4028,9 +4028,9 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
       <span>▾</span>
     </div>
     <div class="qp-body">
-      <div class="qp-row" data-qp="pose-smooth">
-        <label>smooth<span class="qp-val">50%</span></label>
-        <input type="range" min="0" max="1" step="0.01" value="0.5">
+      <div class="qp-row" data-qp="pose-smooth" title="Pose smoothing. 0% = raw landmarks · 100% = steady at rest, catches a big move in about half a second (the default; this was the old maximum) · up to 200% = the skeleton glides, trailing the body by up to ~2 s. Double-click to reset.">
+        <label>smooth<span class="qp-val">100%</span></label>
+        <input type="range" min="0" max="2" step="0.01" value="1">
       </div>
       <div class="qp-row" data-qp="pose-fps" title="Pose detection rate. Independent of the visualizer frame rate — run the viz high while pose tracks slow (less CPU, or a deliberate stutter aesthetic).">
         <label>rate<span class="qp-val">15fps</span></label>

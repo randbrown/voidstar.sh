@@ -8,6 +8,7 @@
 // bodies; both frames returned two or three near-duplicates of the performer
 // whose count changed from frame to frame.
 
+import { smoothingCurve, clampSmoothing, SMOOTH_MAX, SMOOTH_DEFAULT } from '../src/lib/qualia/pose-smooth.js';
 import { isPlausibleBody, isUpright, dedupeBodies, cleanBodies, matchBodies, samePerson } from '../src/lib/qualia/pose-sanity.js';
 
 let failed = 0;
@@ -110,6 +111,33 @@ section('matching');
   const small = shift(body({ n: [0.5, 0.4], sL: [0.53, 0.45], sR: [0.47, 0.45], hL: [0.52, 0.55], hR: [0.48, 0.55] }), 0.3, 0.2);
   const { extra } = matchBodies([small, good], []);
   check('new people join nearest the lens first', extra[0] === 1 && extra[1] === 0, JSON.stringify(extra));
+}
+
+section('smoothing curve');
+{
+  const near = (a, b, e = 1e-9) => Math.abs(a - b) < e;
+  // 0…1 is the curve the slider always had (saved settings keep their feel).
+  const legacy = (k) => ({ minA: Math.pow(1 - k, 1.8) * 0.97 + 0.03, maxA: Math.pow(1 - k, 0.3) * 0.75 + 0.25 });
+  check('0…1 matches the original curve', [0, 0.25, 0.5, 0.7, 1].every((k) => {
+    const a = smoothingCurve(k), b = legacy(k);
+    return near(a.minA, b.minA) && near(a.maxA, b.maxA) && a.slope === 22;
+  }));
+  check('0 is raw (alpha 1)', smoothingCurve(0).minA === 1 && smoothingCurve(0).maxA === 1);
+  const below = smoothingCurve(1), above = smoothingCurve(1 + 1e-9);   // the two branches meet at 1
+  check('no step at the old maximum', near(below.minA, above.minA, 1e-4) && near(below.maxA, above.maxA, 1e-3) && near(below.slope, above.slope, 1e-3));
+  let mono = true, prev = smoothingCurve(0);
+  for (let k = 0.01; k <= SMOOTH_MAX + 1e-9; k += 0.01) {
+    const c = smoothingCurve(k);
+    if (c.minA > prev.minA + 1e-12 || c.maxA > prev.maxA + 1e-12 || c.minA > c.maxA) mono = false;
+    prev = c;
+  }
+  check('more smoothing never means a faster filter', mono);
+  const top = smoothingCurve(SMOOTH_MAX);
+  check('the top still moves (cap 0.08, floor 0.01)', near(top.maxA, 0.08) && near(top.minA, 0.01));
+  check('the "really moved" threshold stays near 1% of the frame past 1',
+    [1, 1.5, 2].every((k) => { const c = smoothingCurve(k); const e = (c.maxA - c.minA) / c.slope; return e > 0.008 && e < 0.011; }));
+  check('default is the old maximum', SMOOTH_DEFAULT === 1 && SMOOTH_MAX === 2);
+  check('out-of-range and junk values clamp', clampSmoothing(5) === 2 && clampSmoothing(-1) === 0 && clampSmoothing('x') === SMOOTH_DEFAULT && smoothingCurve(9).maxA === top.maxA);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall pose-sanity checks passed');

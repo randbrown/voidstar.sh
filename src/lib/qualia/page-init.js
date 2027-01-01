@@ -83,6 +83,7 @@ import camera          from './fx/camera.js';
 import nullPortal      from './fx/null-portal.js';
 import darkSpace       from './fx/dark-space.js';
 import code, { preloadCodeSource } from './fx/code.js';
+import { SMOOTH_DEFAULT, SMOOTH_MAX, clampSmoothing } from './pose-smooth.js';
 import anomaly         from './fx/anomaly.js';
 import atomicOrbital   from './fx/atomic-orbital.js';
 import galaxy          from './fx/galaxy.js';
@@ -850,9 +851,9 @@ export function initQualiaPage() {
   if (stored.voxelConfig) overlay.setVoxelConfig(stored.voxelConfig);
 
   // ── Pose smoothing + thresholds restore ──────────────────────────────────
-  let poseSmoothingValue = 0.5;
+  let poseSmoothingValue = SMOOTH_DEFAULT;
   if (typeof stored.poseSmoothing === 'number') {
-    poseSmoothingValue = stored.poseSmoothing;
+    poseSmoothingValue = clampSmoothing(stored.poseSmoothing);
     pose.setSmoothing(poseSmoothingValue);
   }
   if (stored.poseThresh) pose.setThresholds(stored.poseThresh);
@@ -1623,6 +1624,10 @@ export function initQualiaPage() {
   const smoothInput = document.querySelector('[data-qp="pose-smooth"] input[type=range]');
   const smoothVal   = document.querySelector('[data-qp="pose-smooth"] .qp-val');
   if (smoothInput) {
+    // Range and factory value come from pose-smooth.js, so the "reset" button
+    // (which returns each slider to its defaultValue) follows the default too.
+    smoothInput.max = String(SMOOTH_MAX);
+    smoothInput.defaultValue = String(SMOOTH_DEFAULT);
     smoothInput.value = String(poseSmoothingValue);
     if (smoothVal) smoothVal.textContent = `${Math.round(poseSmoothingValue * 100)}%`;
     smoothInput.addEventListener('input', () => {
@@ -1820,7 +1825,10 @@ export function initQualiaPage() {
   // stored (and persisted) so off = exactly where you were.
   // The full model is markedly more robust than lite on dark / low-contrast
   // stages; 12fps keeps its ~2-3× cost comfortable on a phone (worker CPU).
-  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 0.7, fps: 12, model: 'full' };
+  // smoothing is a floor, not a target: dark stage never makes the skeleton
+  // twitchier than the performer already had it (it used to set 0.7 outright,
+  // which with the default now at 1 would have been a step down).
+  const DARK_STAGE_PRESET = { lingerMs: 1600, smoothing: 1.3, fps: 12, model: 'full' };
   const btnDarkStage = document.getElementById('btn-dark-stage');
   function paintDarkStage() {
     btnDarkStage?.classList.toggle('active', darkStageOn);
@@ -1841,13 +1849,13 @@ export function initQualiaPage() {
       // Only step UP to full — never downgrade someone already on heavy.
       if (pose.getModelQuality() === 'lite') pose.setModelQuality(DARK_STAGE_PRESET.model);
       pose.setLingerMs(DARK_STAGE_PRESET.lingerMs);
-      pose.setSmoothing(DARK_STAGE_PRESET.smoothing);
+      pose.setSmoothing(Math.max(pose.getSmoothing(), DARK_STAGE_PRESET.smoothing));
       pose.setDetectFps(DARK_STAGE_PRESET.fps);
       pose.setLowLight({ auto: true });
     } else {
       const p = darkStagePrev || {};
       pose.setLingerMs(typeof p.lingerMs === 'number' ? p.lingerMs : 800);
-      pose.setSmoothing(typeof p.smoothing === 'number' ? p.smoothing : 0.5);
+      pose.setSmoothing(typeof p.smoothing === 'number' ? p.smoothing : SMOOTH_DEFAULT);
       pose.setDetectFps(typeof p.fps === 'number' ? p.fps : 15);
       pose.setLowLight(p.lowLight || { auto: false });
       if (typeof p.model === 'string') pose.setModelQuality(p.model);
@@ -8951,7 +8959,7 @@ export function initQualiaPage() {
     // 5. Pose
     if (q.pose) {
       if (typeof q.pose.smoothing === 'number') {
-        poseSmoothingValue = q.pose.smoothing;
+        poseSmoothingValue = clampSmoothing(q.pose.smoothing);
         pose.setSmoothing(poseSmoothingValue);
         const sm  = document.querySelector('[data-qp="pose-smooth"] input[type=range]');
         const smv = document.querySelector('[data-qp="pose-smooth"] .qp-val');
@@ -10234,7 +10242,7 @@ export function initQualiaPage() {
         return true;
       },
       setPoseSmoothing: (v) => {
-        poseSmoothingValue = Math.max(0, Math.min(1, Number(v) || 0));
+        poseSmoothingValue = clampSmoothing(Number(v) || 0);
         pose.setSmoothing(poseSmoothingValue);
         if (smoothInput) smoothInput.value = String(poseSmoothingValue);
         if (smoothVal) smoothVal.textContent = `${Math.round(poseSmoothingValue * 100)}%`;
