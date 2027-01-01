@@ -24,6 +24,11 @@ is reused, so record never strands an empty lane. The `rec → new` checkbox in 
 (persisted at `voidstar.qualia.looper.recordNewTrack`, default on; also part of the qualem config)
 turns this off for the old replace-the-armed-take behavior.
 
+A take belongs to the track it was started on (`recTrackId`, fixed when ● lands), not to whichever
+track is armed when ■ is pressed. Deleting that track mid-take discards the take; it is never
+committed over another loop. The header 🗑 (clear every loop, no undo) takes two taps: the first
+arms it for 3 s ("clear all?"), the second clears.
+
 **Free-run record arming** — two ways to decide the IN point when you can't also be at the
 keyboard for it (one hand on the computer, both on the steel). Chips live in the loop subhead
 (`dly` · `♪` · `trns`) so they stay put with the tracks folded away, persist under

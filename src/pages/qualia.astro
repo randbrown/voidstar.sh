@@ -3245,6 +3245,10 @@ const buildStampShort = `${buildStamp.commit} · built ${buildStamp.builtAt.slic
     #btn-looper-close, #btn-looper-delete {
       padding: 0.1rem 0.55rem; font-size: 0.95rem; line-height: 1;
     }
+    #btn-looper-delete.confirming {
+      color: var(--pink); border-color: var(--pink);
+      background: rgba(244, 114, 182, 0.14); font-size: 0.72rem;
+    }
     #btn-looper-delete:disabled, #btn-looper-play:disabled, #btn-looper-stop:disabled {
       opacity: 0.4; cursor: default;
     }
