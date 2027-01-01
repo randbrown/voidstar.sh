@@ -337,5 +337,21 @@ section('fragment records');
   check('a record survives being written and read back', JSON.stringify(S.cleanRecord(JSON.parse(JSON.stringify(rec)), isChannel)) === JSON.stringify({ ...rec, updatedAt: S.cleanRecord(JSON.parse(JSON.stringify(rec)), isChannel).updatedAt }));
 }
 
+section('fragment names (qualia.shade / qshade)');
+{
+  const names = ['8k Intro - Sk8', 'Supernova', 'seascape', 'sea side', 'dunes'];
+  const m = (q) => S.matchName(names, q);
+  check('exact name', m('seascape') === 'seascape' && m('8k Intro - Sk8') === '8k Intro - Sk8');
+  check('any case', m('supernova') === 'Supernova' && m('SUPERNOVA') === 'Supernova');
+  check('underscores for spaces (a mini-notation token)', m('8k_intro_sk8') === '8k Intro - Sk8' && m('sea_side') === 'sea side');
+  check('a unique start', m('super') === 'Supernova' && m('dun') === 'dunes');
+  check('a unique part', m('sk8') === '8k Intro - Sk8');
+  check('ambiguous: nothing', m('sea') === null);
+  check('unknown: nothing', m('lattice2') === null && m('!!') === null);
+  check('the built-in by word', m('builtin') === '' && m('') === '' && m('default') === '');
+  check('a fragment actually called "default" wins over the word', S.matchName(['default'], 'default') === 'default');
+  check('names before the library is read: none', Array.isArray(S.knownNames()));
+}
+
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall shade checks passed');
 process.exit(failed ? 1 : 0);

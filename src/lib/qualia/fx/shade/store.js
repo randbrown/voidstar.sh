@@ -208,21 +208,64 @@ function run(mode, fn) {
   }));
 }
 
+// The library's names, kept in step with every read and write below, so a
+// Strudel lane (qshade) can resolve a name synchronously on its hap. null
+// until the library has been read once.
+let known = null;
+
+/** The saved fragments' names as last seen (sorted; [] before the first read). */
+export function knownNames() { return known ? [...known].sort((a, b) => a.localeCompare(b)) : []; }
+
+/** Read the library's names now (also fills knownNames()). */
+export async function refreshNames() { await listFragments(); return knownNames(); }
+
 /** Every saved fragment, by name. [] when storage is unavailable. */
 export async function listFragments() {
   try {
     const all = await run('readonly', (s) => s.getAll());
-    return (all || []).filter((r) => r && typeof r.name === 'string').sort((a, b) => a.name.localeCompare(b.name));
+    const list = (all || []).filter((r) => r && typeof r.name === 'string').sort((a, b) => a.name.localeCompare(b.name));
+    known = new Set(list.map((r) => r.name));
+    return list;
   } catch { return []; }
 }
 
 /** Save (or replace) a fragment. Resolves false if it could not be kept. */
 export async function putFragment(record) {
-  try { await run('readwrite', (s) => s.put(record)); return true; }
+  try { await run('readwrite', (s) => s.put(record)); (known ||= new Set()).add(record.name); return true; }
   catch (e) { console.warn('[qualia] shade: could not save the fragment', e); return false; }
 }
 
 export async function deleteFragment(name) {
-  try { await run('readwrite', (s) => s.delete(name)); return true; }
+  try { await run('readwrite', (s) => s.delete(name)); known?.delete(name); return true; }
   catch { return false; }
+}
+
+const BUILTIN_WORDS = new Set(['', 'builtin', 'built-in', 'default', 'none']);
+const squash = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/**
+ * The library name a typed or patterned name means: exact, then any case,
+ * then with spaces / underscores / punctuation ignored (so a mini-notation
+ * token "8k_intro_sk8" finds "8k Intro - Sk8"), then a unique start, then a
+ * unique part ("sk8"). '' for the built-in ("builtin", "default", ""). null
+ * when nothing, or more than one, fits.
+ * @param {string[]} names
+ * @param {unknown} q
+ * @returns {string|null}
+ */
+export function matchName(names, q) {
+  const want = cleanName(q);
+  if (BUILTIN_WORDS.has(want.toLowerCase()) && !names.includes(want)) return '';
+  if (names.includes(want)) return want;
+  const lower = want.toLowerCase();
+  const ci = names.filter((n) => n.toLowerCase() === lower);
+  if (ci.length === 1) return ci[0];
+  const sq = squash(want);
+  if (!sq) return null;
+  for (const test of [(n) => n === sq, (n) => n.startsWith(sq), (n) => n.includes(sq)]) {
+    const hit = names.filter((n) => test(squash(n)));
+    if (hit.length === 1) return hit[0];
+    if (hit.length > 1) return null;
+  }
+  return null;
 }
