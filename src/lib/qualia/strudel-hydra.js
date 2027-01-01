@@ -736,7 +736,7 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
         // marks playing itself (and sets _inExplicitTransport so we don't
         // double-fire). The <strudel-editor> element does not auto-evaluate
         // on mount, so this only ever fires on a deliberate user evaluate.
-        if (!_inExplicitTransport) {
+        if (!_inExplicitTransport && getEditor() === ed) {
           try { markStrudelPlaying(); } catch {}
         }
         return r;
@@ -755,7 +755,10 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
         // for our own stop()/stopPlayback() (_inExplicitTransport) — those
         // manage state themselves, and treating the eval-internal stop as a
         // user stop would race every restart.
-        if (!_inEvaluate && !_inExplicitTransport) {
+        // Nor for an editor that is no longer the mounted one (belt and
+        // braces with instantiateEditor's clear(): a retired editor must never
+        // speak for the transport).
+        if (!_inEvaluate && !_inExplicitTransport && getEditor() === ed) {
           try { markStrudelStopped(); } catch {}
         }
         return r;
@@ -1114,6 +1117,20 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
   }
   function instantiateEditor(code) {
     if (!mount) return;
+    // Retire the outgoing editor properly. Removing its element does NOT remove
+    // its StrudelMirror: that stays subscribed to Strudel's document-level
+    // events, so every later ▶ on the new editor made the orphan "stop itself"
+    // — through the stop we patched, which then marked the transport stopped
+    // while the new scheduler was running (▶ unlit, sequencer sync and the
+    // set fade both believing nothing plays). It also still answered
+    // `repl-evaluate`. Stop it, and drop its listeners (StrudelMirror.clear).
+    const old = getEditor();
+    if (old) {
+      _inExplicitTransport = true;
+      try { old.stop?.(); } catch {}
+      finally { _inExplicitTransport = false; }
+      try { old.clear?.(); } catch {}
+    }
     mount.innerHTML = '';
     const ed = document.createElement('strudel-editor');
     ed.appendChild(document.createComment(`\n${code}\n`));
