@@ -41,6 +41,7 @@ import { loopAutoTrim, LOOP_LIMITER_CEILING_DB, LOOP_LIMITER_LOOKAHEAD_MS, LOOP_
 import { autoCorrelate } from './pitch.js';
 import { planLock, lockErrorSec, retroOutCycle, recordInCycle, countAudibleBlocks } from './looper-lock.js';
 import { registerContext, resumeContext } from './audio-unlock.js';
+import { rampParam } from './param-ramp.js';
 
 // Reused analysis window for the input-pitch reader (allocation-free hot path).
 // A ~43 ms window at 48 k still resolves down to ~70 Hz (two periods fit), and
@@ -251,6 +252,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
           .then(() => true)
           .catch((err) => {
             console.warn('[qualia] looper-recorder worklet failed to load — using ScriptProcessor fallback:', err);
+            workletReady = null;   // a flaky fetch must not stick: retry on the next open
             return false;
           });
       } else {
@@ -263,7 +265,7 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       if (ctx.audioWorklet && typeof ctx.audioWorklet.addModule === 'function') {
         neuralReady = ctx.audioWorklet.addModule(neuralWorkletUrl)
           .then(() => true)
-          .catch((err) => { console.warn('[qualia] neural-amp worklet failed to load:', err); return false; });
+          .catch((err) => { console.warn('[qualia] neural-amp worklet failed to load:', err); neuralReady = null; return false; });
       } else {
         neuralReady = Promise.resolve(false);
       }
@@ -273,11 +275,13 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
       if (ctx.audioWorklet && typeof ctx.audioWorklet.addModule === 'function') {
         octaveReady = ctx.audioWorklet.addModule(octaveWorkletUrl)
           .then(() => true)
-          .catch((err) => { console.warn('[qualia] octave worklet failed to load:', err); return false; });
+          .catch((err) => { console.warn('[qualia] octave worklet failed to load:', err); octaveReady = null; return false; });
       } else {
         octaveReady = Promise.resolve(false);
       }
     }
+    // (A failed load clears its memo above, so the next open tries again —
+    // one dropped request at load-in no longer costs the amp for the session.)
     try { await Promise.all([neuralReady, octaveReady]); } catch {}
     return ctx;
   }
@@ -1905,13 +1909,9 @@ export function createLooperAudio({ audio, syncStrudel } = {}) {
     if (voices.size === 0 && _adopted) { audio?.releaseAdopted?.('looper'); _adopted = false; }
   }
 
-  function ramp(param, target) {
-    try {
-      const t = ctx.currentTime;
-      param.cancelScheduledValues(t);
-      param.linearRampToValueAtTime(target, t + 0.04);
-    } catch { try { param.value = target; } catch {} }
-  }
+  // Anchored (see param-ramp.js): every mute, fader and master move is a real
+  // 40 ms ramp, not only the first one on each param.
+  function ramp(param, target) { rampParam(param, target, ctx.currentTime, 0.04); }
 
   const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
   const clampPan = (v) => Math.max(-1, Math.min(1, Number(v) || 0));

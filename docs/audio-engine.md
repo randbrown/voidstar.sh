@@ -155,6 +155,22 @@ neutral**, so toggling a pedal never re-wires the graph (no clicks) — except t
 hard-bypasses (rewired around, under a ~6 ms gain dip): a "transparent" `DynamicsCompressor`
 still delays the signal by its ~6 ms lookahead, and this is the live monitoring path.
 
+**Stomp swaps.** Switching a drive or boost on/off swaps its shaper's curve *and* its oversampling
+in one step, which no gain glide can hide (the waveform jumps and 2–4 ms of resampler delay
+appears or vanishes). So those swaps land inside a short duck (`stompSwap` / the `stompDuck` gain,
+after the last shaper and before the spring, amp and time fx): ~3 ms down, swap, ~10 ms back —
+about 20 ms end to end, with reverb/delay tails ringing through it. The dip is scheduled on the
+audio clock with its own return to unity, so a stalled main thread can't leave the rig muted; if
+the swap timer runs late the level is already back and the swap clicks as it used to. Amp, cab,
+delay and reverb switches glide their dry/wet gains (10 ms) instead. Measured on a 220 Hz tone at
+−12 dBFS (offline render, largest sample step vs. steady state): earth on −19 → −31 dBFS, earth off
+−11 → −34, boost ep −10 → −35, cab −14 → −43, delay off with repeats ringing −23 → −41.
+
+A worklet processor that throws is dead for good (its node outputs silence). The octave is in
+series with the whole rig and the amp's wet path is the whole signal at mix 1, so the strip
+listens for `processorerror` on both and routes around the dead node (octave → straight wire, amp
+→ dry path) rather than going silent.
+
 ```
 in → trim → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) → earth gate → Metal(drive) → metal gate
    → vol(virtual volume pedal) → boosts(sat → mid → bloom → ep) → spring(IR, pre-amp) → neural amp
@@ -216,7 +232,9 @@ in → trim → GEQ(7-band graphic) → octave(poly) → comp → Earth(drive) �
   edge-of-breakup to the wall (it used to span +42…+100 dB — a square wave at every setting).
   Both drives use one fixed curve each spanning ±6 of post-gain signal, with all the drive in the
   pre-gain — no curve rebuild per knob tick. **Cab** + **reverb** are `ConvolverNode`s (reverb IR is generated
-  decaying noise, rebuilt on decay change). **Delay** is a true ping-pong. The two time fx run
+  decaying noise from a fixed seed, so a decay value always gives the same tail; recent tails are
+  cached and a fresh build waits 150 ms for the decay knob to settle, like the spring tank. The
+  buffer is dropped 300 ms after bypass — a bypassed convolver still convolves). **Delay** is a true ping-pong. The two time fx run
   **in series** — the delay's output (dry + repeats) feeds the reverb, so echoes get reverberated
   and share the dry signal's room. **Comp** sits up front as an instrument compressor (clarity /
   attack into the drives); output limiting stays at the rig master (`limiter.js`), never in the

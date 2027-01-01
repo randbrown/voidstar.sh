@@ -18,6 +18,7 @@ import { makeDraggablePanel } from './panel-pos.js';
 import { cssVar, onThemeChange } from './theme.js';
 import { getBool, setBool, getNum, setRaw } from './prefs.js';
 import { makeLimiter, setLimiterEngaged } from './limiter.js';
+import { rampParam } from './param-ramp.js';
 import {
   resolveManifest, toStrudelSampleMap, COLLECTIONS, collectionPacks, getActiveCollectionId, onActiveCollectionChange,
 } from './samples-manifest.js';
@@ -1658,14 +1659,7 @@ export function createStrudelHydra({ audio, getField, setParam, scopeCanvas, onP
   }
   function applyMuteGate() {
     if (!muteGate) return;
-    const target = effGate();
-    try {
-      const t = muteGate.context.currentTime;
-      muteGate.gain.cancelScheduledValues(t);
-      muteGate.gain.linearRampToValueAtTime(target, t + 0.04);
-    } catch {
-      try { muteGate.gain.value = target; } catch {}
-    }
+    rampParam(muteGate.gain, effGate(), muteGate.context.currentTime, 0.04);
   }
   /** Set-level fade (fade.js): ramp the gate to volume×scale over `seconds`
    *  natively — no main-thread work while the fade runs. The scale sticks

@@ -15,6 +15,8 @@
 // layers sitting under a dry lead — a PSOLA worklet is the planned upgrade,
 // and this module's {input,output,setRatio,dispose} shape is the seam for it.
 
+import { rampParam } from './param-ramp.js';
+
 const GRAIN = 0.060;   // grain period (s) — latency ≈ this; smaller = warblier
 
 function rampBuffer(ctx, len) {
@@ -93,10 +95,7 @@ export function createGranularShifter(ctx, grainSize = GRAIN) {
       const delta = (1 - r) * Tg;            // signed sweep depth
       const t = ctx.currentTime;
       for (const gr of grains) {
-        try {
-          gr.depth.gain.cancelScheduledValues(t);
-          gr.depth.gain.linearRampToValueAtTime(delta, t + 0.02);
-        } catch {}
+        rampParam(gr.depth.gain, delta, t, 0.02);
       }
     },
     dispose() {
