@@ -107,12 +107,18 @@ count and order change every few frames. Three layers deal with it, all automati
   the nose off the shoulder line (≥ 0.18 spans), a torso at least half a span long, head and hips
   on opposite sides of the shoulders, and the head within 70° of the screen's up (the preview's
   rotation is taken into account; dual camera's per-camera rotation is already undone by then).
-  Bodies whose shoulder centres sit within half a span of each other are one person; the more
-  confident copy stays. Rejected frames count as empty, so linger holds the last good pose.
+  Bodies whose shoulder centres sit within half a span of each other are one person, and so are
+  bodies of comparable size whose **heads coincide** (noses within 0.3 spans) — in a close-up the
+  shoulders sit at the frame edge and the model's copies agree on the face but not the shoulders.
+  The more confident copy stays. Rejected frames count as empty, so linger holds the last good pose.
 - **Identity.** Smoothing matches each fresh body to the person it was last frame by shoulder
   centre, so slot 0 keeps meaning the same performer, and a person missed for a frame keeps their
   slot for `lingerMs`. It used to match by array index and restart whenever the count changed,
-  which made the skeleton jump between duplicates even on a clean frame.
+  which made the skeleton jump between duplicates even on a clean frame. The same-person test
+  applies across frames too: a fresh body that missed the shoulder gate but shares the tracked
+  person's head takes that slot, and a missed slot does **not** linger when a body seen this
+  frame is that same person — otherwise a model that flips between two reads of one performer
+  kept two slots alive, drawn as two skeletons on one body.
 - **Tracker restart and rescue search** (worker path only). VIDEO-mode tracking keeps following
   the one body it found first; under a wide-brim hat that was a ghost on the brim, forever. After
   ~0.5 s of nothing but rejects the landmarker is rebuilt (from model bytes kept in memory) so

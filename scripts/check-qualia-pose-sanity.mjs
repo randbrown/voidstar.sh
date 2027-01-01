@@ -8,7 +8,7 @@
 // bodies; both frames returned two or three near-duplicates of the performer
 // whose count changed from frame to frame.
 
-import { isPlausibleBody, isUpright, dedupeBodies, cleanBodies, matchBodies } from '../src/lib/qualia/pose-sanity.js';
+import { isPlausibleBody, isUpright, dedupeBodies, cleanBodies, matchBodies, samePerson } from '../src/lib/qualia/pose-sanity.js';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -70,7 +70,30 @@ check('two people side by side both stay', dedupeBodies([good, other]).length ==
 check('cleanBodies drops the ghost and folds the copies',
   cleanBodies([ghost, good, chin, goodDup]).length === 1);
 
+// Close-up at a desk (Jan 2027): the performer fills the frame, shoulders at
+// the bottom edge. Two reads agree on the face and disagree on the shoulders.
+const closeUp  = body({ n: [0.515, 0.57], sL: [0.67, 0.69], sR: [0.43, 0.71], hL: [0.66, 1.30], hR: [0.45, 1.31] });
+const closeDup = body({ n: [0.510, 0.575], sL: [0.72, 0.93], sR: [0.44, 0.96], hL: [0.70, 1.45], hR: [0.46, 1.46], vis: 0.6 });
+check('the close-up copies are over half a span apart at the shoulders',
+  Math.hypot(0.55 - 0.58, 0.70 - 0.945) > 0.28 * 0.5);
+check('same head, different shoulders is one person', samePerson(closeUp, closeDup));
+check('…and folds to the confident copy', dedupeBodies([closeDup, closeUp]).length === 1 && dedupeBodies([closeDup, closeUp])[0] === closeUp);
+{
+  // Someone standing behind: a small body whose head sits right beside the
+  // performer's in 2D (within the head radius), shoulders well clear.
+  const behind = body({ n: [0.47, 0.53], sL: [0.50, 0.57], sR: [0.44, 0.57], hL: [0.49, 0.69], hR: [0.45, 0.69] });
+  check('a much smaller body behind the performer stays a person', !samePerson(closeUp, behind) && dedupeBodies([closeUp, behind]).length === 2);
+  check('two people side by side are not the same person', !samePerson(good, other));
+}
+
 section('matching');
+{
+  // The shoulder estimate jumps by more than a span while the head stays put:
+  // the fresh body must take the tracked slot, not join as a second skeleton.
+  const jumped = body({ n: [0.515, 0.57], sL: [0.74, 1.00], sR: [0.42, 1.02], hL: [0.70, 1.5], hR: [0.46, 1.5] });
+  const { slots, extra } = matchBodies([jumped], [closeUp]);
+  check('a shoulder jump under a steady head keeps the slot', slots[0] === 0 && extra.length === 0, JSON.stringify({ slots, extra }));
+}
 {
   const prev = [good, other];
   // The model returns them in the other order this frame, slightly moved.

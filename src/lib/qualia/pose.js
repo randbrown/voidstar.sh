@@ -12,7 +12,7 @@
 import { emptyPoseFrame } from './field.js';
 import { loadVision } from './vision-loader.js';
 import { getMirror, getRotation } from './video.js';
-import { cleanBodies, matchBodies, isUpright } from './pose-sanity.js';
+import { cleanBodies, matchBodies, isUpright, samePerson } from './pose-sanity.js';
 
 // Model versions pinned ('1', not 'latest') so an upstream reissue can't
 // change pose behavior between soundcheck and the set. Mirrors pose-worker.js
@@ -622,7 +622,12 @@ export function createPose() {
       const j = slots[p];
       const dst = smoothed[p];
       if (j < 0) {
-        // Not seen this frame: hold the slot through the linger window.
+        // Not seen this frame: hold the slot through the linger window —
+        // unless a body seen this frame is this same person (it went to
+        // another slot). Lingering then would draw two skeletons on one
+        // body, and with the model flipping between two reads of a close-up
+        // each slot kept getting refreshed, so the double never cleared.
+        if (fresh.some(f => samePerson(dst, f))) continue;
         if (t - (smoothedSeen[p] ?? t) <= lingerMs) { next.push(dst); seen.push(smoothedSeen[p] ?? t); }
         continue;
       }
