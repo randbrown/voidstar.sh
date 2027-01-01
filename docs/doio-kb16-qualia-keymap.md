@@ -102,6 +102,10 @@ toggles the tuner on and off.
 
 ## Notes
 
+- **Held keys don't repeat.** Every pad action is a toggle or a step, so the page
+  ignores keyboard auto-repeat (`e.repeat`) for all of them — a pad held a moment
+  too long can't flap a pedal or run through a dozen quales. Only the knob keys
+  (`[ ]`, `- =`, `, .`) repeat.
 - **Freeze** is on Layers 0 **and** 1 so the live grab (`;`) is always a tap away,
   while pop / re-frz / clear ride the audio layer. `⌫` clears the whole stack.
 - **`⇧S` / `⇧W`** act on the *transport / mute* (strudel play-stop, vox mute) —

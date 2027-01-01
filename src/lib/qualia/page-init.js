@@ -2025,29 +2025,57 @@ export function initQualiaPage() {
   // localStorage key, every CacheStorage cache (the SW + any Strudel
   // off-main-thread caches), and unregisters the service worker — then
   // hard-reloads. Effectively a factory reset for the qualia tab.
+  //
+  // The cache + service-worker half only runs when the site actually answers.
+  // Those caches ARE the app when there is no network: wiping them on a venue
+  // with dead wifi turned "something's wedged" into a blank page with no way
+  // back until the laptop was online again. Offline, only the settings go.
+  async function originReachable() {
+    if (navigator.onLine === false) return false;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 4000);
+    try {
+      // HEAD, not GET: the service worker only answers GETs, so this reaches
+      // the network or fails — it can't be satisfied from a cache.
+      const res = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store', signal: ctl.signal });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   document.getElementById('btn-reset-all')?.addEventListener('click', async (ev) => {
     // Stop the click bubbling to the qp-head data-toggle handler so the
     // card doesn't snap shut underneath the confirm dialog.
     ev.stopPropagation();
     const ok = confirm('Reset qualia: clear all settings + cached assets and reload?');
     if (!ok) return;
+    const online = await originReachable();
+    if (!online && !confirm(
+      'No connection to the site right now.\n\n' +
+      'Settings will be reset, but the offline copy of the app is kept — clearing it now ' +
+      'would leave a blank page until you are back online.\n\nReset settings and reload?'
+    )) return;
     try {
       for (const k of Object.keys(localStorage)) {
         if (k.startsWith('voidstar.qualia')) localStorage.removeItem(k);
       }
     } catch {}
-    try {
-      if ('caches' in window) {
-        const names = await caches.keys();
-        await Promise.all(names.map(n => caches.delete(n)));
-      }
-    } catch {}
-    try {
-      if ('serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map(r => r.unregister()));
-      }
-    } catch {}
+    if (online) {
+      try {
+        if ('caches' in window) {
+          const names = await caches.keys();
+          await Promise.all(names.map(n => caches.delete(n)));
+        }
+      } catch {}
+      try {
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(r => r.unregister()));
+        }
+      } catch {}
+    }
     location.reload();
   });
 
@@ -2507,7 +2535,10 @@ export function initQualiaPage() {
       // User explicitly clicked the audio button — surface failures
       // (mic permission denied, no input device) so they know why
       // nothing happened. Auto-boot path silences this via its own catch.
-      alert(`Could not open microphone: ${err?.message || err}`);
+      // A pill, not alert(): this is one pad press away (hotkey A), and a
+      // modal dialog freezes the stage until someone walks to the laptop.
+      console.warn('[qualia] microphone failed:', err);
+      showRecToastError(`Could not open microphone: ${err?.message || err}`);
     });
   });
   function nextAudioMode() {
@@ -2540,6 +2571,10 @@ export function initQualiaPage() {
       try { await _vocoderRef?.setDevice?.(chosen); } catch {}
       return chosen;
     },
+    onError: (err) => {
+      console.warn('[qualia] mic switch failed:', err);
+      showRecToastError(`Could not switch microphone: ${err?.message || err}`);
+    },
   });
   const camPicker = wirePicker({
     select: camSelect,
@@ -2552,6 +2587,11 @@ export function initQualiaPage() {
       const chosen = await pose.startCamera({ deviceId: id, video: videoEl });
       activateCameraTransform(chosen);
       return chosen;
+    },
+    // cam-next is a pad key and lands here: a pill, never a blocking alert().
+    onError: (err) => {
+      console.warn('[qualia] camera switch failed:', err);
+      showRecToastError(`Could not switch camera: ${err?.message || err}`);
     },
   });
 
@@ -2881,7 +2921,8 @@ export function initQualiaPage() {
       setTimeout(refreshCameraCard, 1200);
       settings.save();
     } catch (err) {
-      alert(`Could not flip camera: ${err.message || err}`);
+      console.warn('[qualia] camera flip failed:', err);
+      showRecToastError(`Could not flip camera: ${err.message || err}`);
     }
   }
   camFlipBtn?.addEventListener('click', flipCameraFacing);
@@ -2930,7 +2971,9 @@ export function initQualiaPage() {
         // dismissed by the OS before the user reads them; the console
         // copy survives so a remote debugger can confirm.
         console.error('[qualia] camera startup failed:', err);
-        alert(`Could not open camera: ${err.message || err}`);
+        // Non-blocking (see the mic handler): the pose toggle and cam-next are
+        // pad keys, and a camera that was unplugged must not stop the show.
+        showRecToastError(`Could not open camera: ${err.message || err}`);
         poseSelect.value = 'off';
       }
     }
@@ -9950,6 +9993,9 @@ export function initQualiaPage() {
   // matter what character the OS layout / NumLock / IME resolves it to — so the
   // big knob's CCW detent nudges down even when its char isn't a literal ','.
   // Numpad twins are included because some keymaps send the numpad variants.
+  // The same knobs by character, for pads that send no e.code (see the keydown
+  // switch). These are the only hotkeys allowed to auto-repeat.
+  const KNOB_KEYS = new Set(['[', ']', '-', '=', ',', '.']);
   const KNOB_BY_CODE = {
     BracketLeft:    () => looper.nudgeStripParam?.('delay', 'mix', -0.05),
     BracketRight:   () => looper.nudgeStripParam?.('delay', 'mix', +0.05),
@@ -10301,6 +10347,20 @@ export function initQualiaPage() {
     81: 'octave',
   };
 
+  // A focused <select> swallows every hotkey (it has to: letters are its
+  // type-ahead), and a select keeps focus after a pick — so choosing a camera,
+  // a device or a preset with the mouse left the pad dead until something else
+  // was clicked. Release focus once a pointer pick lands. A pick made with the
+  // keyboard keeps focus, so arrowing through a closed select still works.
+  let selectKeyAt = 0;
+  document.addEventListener('keydown', (e) => {
+    if (/** @type {Element} */ (e.target)?.tagName === 'SELECT') selectKeyAt = performance.now();
+  }, true);
+  document.addEventListener('change', (e) => {
+    const el = /** @type {HTMLElement} */ (e.target);
+    if (el?.tagName === 'SELECT' && performance.now() - selectKeyAt > 500) el.blur();
+  }, true);
+
   window.addEventListener('keydown', (e) => {
     // Ctrl/Cmd/Alt combos belong to the browser/OS — never let a bare-key hotkey
     // fire on paste, zoom, reload, etc. (Shift IS a hotkey modifier: ⇧V prev fx,
@@ -10332,6 +10392,16 @@ export function initQualiaPage() {
     // so it can't double-fire.
     const knob = KNOB_BY_CODE[e.code];
     if (knob) { knob(); e.preventDefault(); return; }
+
+    // A held key auto-repeats ~30×/s. Every action below is a toggle or a
+    // step, so a pad held a moment too long (or a foot resting on a switch)
+    // flapped a pedal on/off, stepped through a dozen quales, or started and
+    // stopped a recording. Only the knob keys are meant to repeat.
+    if (e.repeat && !KNOB_KEYS.has(e.key)) {
+      // Still ours to swallow: don't let a held Space scroll or Backspace navigate.
+      if (e.key === ' ' || e.key === 'Backspace') e.preventDefault();
+      return;
+    }
 
     switch (e.key.toLowerCase()) {
       case 'v': if (e.shiftKey) padActions.qualePrev(); else padActions.qualeNext(); break;   // quale prev / next
