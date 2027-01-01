@@ -57,7 +57,7 @@ the cycle grid owns the IN point there, which is the whole point of syncing.
 | `looper-render.js` | Pure canvas waveform renderer, one per track ("takes in lanes" + sweeping playhead), with cached min/max peaks. Also drives the inline Strudel widget (optional caption / count-in hooks). |
 | `looper-strudel.js` | The Strudel-facing surface: `track(name, cycles)` declarations, the `._wave()` / `._rigscope()` inline widgets and the background `rigscope()`. Drives `looper.code.*`; owns no audio. See *Code tracks* below. |
 | `rig-colors.js` | The rig canvases' colours from the active theme (`--accent` out / `--cyan` in / `--amber` loops / `--pink` clip + playhead), shared by the panel's scopes and lanes and the Strudel widgets. Cached until the theme changes, so it is safe per frame. |
-| `looper-store.js` | Minimal IndexedDB store (`tracks` + `misc`). |
+| `looper-store.js` | Minimal IndexedDB store (`tracks` + `misc`). A take's PCM is written once (`putTrack`); later settings changes (volume, pan, mute, length, grid, fit, code name) go to a small `trackmeta:<id>` overlay record in `misc` (`putTrackMeta`) that `getAllTracks()` folds back in — a fader drag no longer copies and rewrites the whole take. `looper.js` decides which by the track's take revision (`rev`): a new take or a trim bumps it and forces a full write, which clears the overlay in the same transaction. |
 | `looper-stretch.js` | Lazy loader for **signalsmith-stretch** (WASM + worklet, pitch-preserving time-stretch). |
 | `worklets/looper-recorder.js` | The audio-thread processor: armed real-time capture (posts 128-frame quanta) **and** the always-on ~40 s ring for retro grabs (slice posted only on `{cmd:'grab'}`, so lookback is free until used). |
 
@@ -173,7 +173,9 @@ built:
   tempo didn't move during the take, the region is cut to **exactly** `len / cps` frames rather
   than `OUT − IN` (two reads of two clocks that tick in 128-frame quanta — a few ms off): a
   natural-rate loop then holds lock without re-locks, and the take plays at rate 1.000 as a
-  Strudel sample (a 6 ms error on a 2 s take is 5 cents).
+  Strudel sample (a 6 ms error on a 2 s take is 5 cents). A **hand-stopped** synced take gets the
+  same cut — its OUT snaps to a grid boundary, so at a steady tempo it is exactly
+  `(cycleOut − cycleIn) / cps` long.
 - **One recorder.** `codeBusy()` is true during a manual take, a count-in, a grab, or another
   capture; `looper-strudel.js` queues captures and feeds them one at a time. While a capture runs
   the code track is the armed track (the recorder writes to the armed track); when it ends the arm

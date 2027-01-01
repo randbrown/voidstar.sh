@@ -694,19 +694,26 @@ export function createLooper({ audio, syncStrudel } = {}) {
   // so write quietly and degrade gracefully on quota errors.
   const _dirty = new Set();
   let _persistTimer = null;
-  function toRecord(t) {
-    // Store every channel (stereo when recorded so) — array of Float32Array.
-    const pcm = [];
-    for (let c = 0; c < t.buffer.numberOfChannels; c++) pcm.push(new Float32Array(t.buffer.getChannelData(c)));
+  // The take revision whose PCM is on disk, per track. While it matches, a
+  // change to the track is settings only and is written as a small overlay
+  // (looper-store.js) — not a fresh copy + write of the whole take, which is
+  // what every fader move, mute and length change used to cost.
+  const _persistedRev = new Map();
+  function toMeta(t) {
     return {
       id: t.id, order: t.order,
-      pcm,
       sampleRate: t.sampleRate, regionFrames: t.regionFrames, contentFrames: t.contentFrames,
       loopStartBase: t.loopStartBase, naturalSeconds: t.naturalSeconds,
       recordedCycles: t.recordedCycles, anchorCycle: t.anchorCycle ?? null,
       grid: t.grid, length: t.length, fitMode: t.fitMode, volume: t.volume, pan: t.pan, muted: t.muted, preservePitch: t.preservePitch,
       code: t.code || null, codeSig: t.codeSig || null,
     };
+  }
+  function toRecord(t) {
+    // Store every channel (stereo when recorded so) — array of Float32Array.
+    const pcm = [];
+    for (let c = 0; c < t.buffer.numberOfChannels; c++) pcm.push(new Float32Array(t.buffer.getChannelData(c)));
+    return { ...toMeta(t), pcm };
   }
   function onPersistErr(e) {
     console.warn('[qualia] looper persist failed:', e);
@@ -718,7 +725,10 @@ export function createLooper({ audio, syncStrudel } = {}) {
     _persistTimer = null;
     for (const id of _dirty) {
       const t = getTrack(id);
-      if (t && t.buffer) loopStore.putTrack(toRecord(t)).catch(onPersistErr);
+      if (!t || !t.buffer) continue;
+      const rev = t.rev || 0;
+      if (_persistedRev.get(id) === rev) loopStore.putTrackMeta(id, toMeta(t)).catch(onPersistErr);
+      else loopStore.putTrack(toRecord(t)).then(() => { _persistedRev.set(id, rev); }, onPersistErr);
     }
     _dirty.clear();
   }
@@ -772,6 +782,9 @@ export function createLooper({ audio, syncStrudel } = {}) {
     }
     if (!restored.length) return;
     _orderSeq = maxOrder + 1;
+    _persistedRev.clear();
+    for (const t of restored) _persistedRev.set(t.id, t.rev || 0);   // their takes are on disk
+    const restoredCount = restored.length;   // before the empty armed track joins the list
     model.tracks = restored;
     const fresh = makeTrack();
     model.tracks.push(fresh);
@@ -779,7 +792,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     renderTracks();
     refreshTransport();
     refreshLooperBtn();
-    setStatus(`restored ${restored.length} loop${restored.length === 1 ? '' : 's'}`);
+    setStatus(`restored ${restoredCount} loop${restoredCount === 1 ? '' : 's'}`);
     notifyCode();
   }
 
@@ -1494,6 +1507,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     renderers.get(id)?.dispose();
     renderers.delete(id);
     _dirty.delete(id);
+    _persistedRev.delete(id);
     if (loopStore.isAvailable()) loopStore.deleteTrack(id).catch(() => {});
     model.tracks = model.tracks.filter(t => t.id !== id);
     if (model.armedTrackId === id) model.armedTrackId = null;
@@ -1514,6 +1528,7 @@ export function createLooper({ audio, syncStrudel } = {}) {
     for (const r of renderers.values()) r.dispose();
     renderers.clear();
     _dirty.clear();
+    _persistedRev.clear();
     if (loopStore.isAvailable()) loopStore.clearAll().catch(() => {});
     model.tracks = [];
     const t = makeTrack(); model.tracks.push(t); model.armedTrackId = t.id;

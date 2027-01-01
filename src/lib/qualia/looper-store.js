@@ -6,6 +6,8 @@
 // Record shape:
 //   { id, order, pcm: Float32Array, sampleRate, regionFrames, loopStartBase,
 //     naturalSeconds, recordedCycles, grid, length, volume, muted, preservePitch }
+// Settings changed since the take was written live in an overlay record — see
+// "Settings overlay" below. Read through getAllTracks(), which merges them.
 
 const DB_NAME = 'voidstar.qualia.looper';
 const DB_VERSION = 2;
@@ -53,32 +55,75 @@ async function tx(storeName, mode) {
   return { store: t.objectStore(storeName), done };
 }
 
+// ── Settings overlay ──
+// A track record carries its whole take (tens of MB of PCM). Rewriting it for
+// every fader move, mute or length change meant a full copy + disk write per
+// tweak. So the take is written once, and later settings changes go to a small
+// overlay record in the misc store (`trackmeta:<id>`); getAllTracks() folds the
+// overlay back in, so readers always see one current record. A full write
+// clears the track's overlay in the same transaction.
+const META_PREFIX = 'trackmeta:';
+const metaRange = () => IDBKeyRange.bound(META_PREFIX, META_PREFIX + '\uffff');
+
+async function tx2(mode) {
+  const db = await openDb();
+  const t = db.transaction([STORE, MISC], mode);
+  const done = new Promise((res, rej) => {
+    t.oncomplete = () => res();
+    t.onabort = t.onerror = () => rej(t.error);
+  });
+  return { tracks: t.objectStore(STORE), misc: t.objectStore(MISC), done };
+}
+const reqResult = (req, dflt) => new Promise((res, rej) => {
+  req.onsuccess = () => res(req.result || dflt);
+  req.onerror = () => rej(req.error);
+});
+
+/** Write a whole track record (take + settings). */
 export async function putTrack(record) {
-  const { store, done } = await tx(STORE, 'readwrite');
-  store.put(record);
+  const { tracks, misc, done } = await tx2('readwrite');
+  tracks.put(record);
+  misc.delete(META_PREFIX + record.id);
+  await done;
+}
+
+/** Write a track's settings only (everything but `pcm`). The take must
+ *  already be stored by putTrack(); an overlay with no track is ignored. */
+export async function putTrackMeta(id, meta) {
+  const { store, done } = await tx(MISC, 'readwrite');
+  store.put({ id: META_PREFIX + id, meta });
   await done;
 }
 
 export async function deleteTrack(id) {
-  const { store, done } = await tx(STORE, 'readwrite');
-  store.delete(id);
+  const { tracks, misc, done } = await tx2('readwrite');
+  tracks.delete(id);
+  misc.delete(META_PREFIX + id);
   await done;
 }
 
 export async function clearAll() {
-  const { store, done } = await tx(STORE, 'readwrite');
-  store.clear();
+  const { tracks, misc, done } = await tx2('readwrite');
+  tracks.clear();
+  misc.delete(metaRange());
   await done;
 }
 
 export async function getAllTracks() {
-  const { store, done } = await tx(STORE, 'readonly');
-  const all = await new Promise((res, rej) => {
-    const req = store.getAll();
-    req.onsuccess = () => res(req.result || []);
-    req.onerror = () => rej(req.error);
-  });
+  const { tracks, misc, done } = await tx2('readonly');
+  const [all, overlays] = await Promise.all([
+    reqResult(tracks.getAll(), []),
+    reqResult(misc.getAll(metaRange()), []),
+  ]);
   await done.catch(() => {});
+  const byId = new Map(all.map((r) => [r.id, r]));
+  for (const o of overlays) {
+    const rec = byId.get(String(o.id).slice(META_PREFIX.length));
+    if (rec && o.meta && typeof o.meta === 'object') {
+      const { pcm: _ignored, id: _id, ...settings } = o.meta;
+      Object.assign(rec, settings);
+    }
+  }
   all.sort((a, b) => (a.order || 0) - (b.order || 0));
   return all;
 }

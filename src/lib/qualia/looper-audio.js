@@ -1256,6 +1256,11 @@ export function createLooperAudio({ audio, syncStrudel, onStripFault } = {}) {
           cycleOut = Math.round(info.pos / N) * N;                 // NEAREST grid boundary
           if (cycleOut <= snapIn.cycleIn) cycleOut = snapIn.cycleIn + N;   // ≥ one grid unit
           outAbs = stopAbs + (cycleOut - info.pos) / info.cps;
+          // Same cut as the fixed-length take above: a hand-stopped synced take
+          // spans a whole number of cycles too, so at a steady tempo its length
+          // is exactly cycles / cps — not whatever two quantised clock reads
+          // happen to differ by.
+          if (snapIn.cps > 0 && Math.abs(info.cps / snapIn.cps - 1) < 1e-6) exactSec = (cycleOut - snapIn.cycleIn) / snapIn.cps;
         }
       }
 
