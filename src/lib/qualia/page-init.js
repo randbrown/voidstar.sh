@@ -7898,10 +7898,15 @@ export function initQualiaPage() {
   // holds and 'max' is restored on close. Polled on onTick (full rAF rate, not
   // gated by the viz cap) so re-opening is detected even while throttled; acts
   // only on a transition. Tune EDITOR_VIZ_FPS to taste.
+  //
+  // The rig panel is deliberately NOT in this test. It is open for most of a
+  // set (pedalboard, tuner, loops — mini mode and zen included), nobody types
+  // into it, and the cap reaches the projector window and recordings too: with
+  // it counted as an "editor", the whole show ran at 15 fps.
   const EDITOR_VIZ_FPS = 15;
   let _editorViewOpen = null;   // null = unknown, force first sync
   core.onTick(() => {
-    const open = strudel.isOpen() || sequencer.isOpen() || looper.isOpen();
+    const open = strudel.isOpen() || sequencer.isOpen();
     if (open === _editorViewOpen) return;
     _editorViewOpen = open;
     core.setAuxFps(open ? EDITOR_VIZ_FPS : 0);

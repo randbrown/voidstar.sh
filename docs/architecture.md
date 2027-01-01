@@ -119,7 +119,7 @@ cleanest module in the tree. Treat its design as the reference.
 |---|---|---|---|
 | **rAF tick** | display refresh | the whole loop; `dt` clamped to 0.05s | — |
 | **Reactivity tick** | ~60 Hz (`setReactFps`) | `audio.tick`, band smoothing, beat/edge detectors (`onTick`) | A 120/144 Hz panel must not run audio analysis 144×/s and starve the **Strudel cyclist** (which schedules audio events ahead of time). Audio reactivity is pinned to a sane rate independent of display refresh. |
-| **Viz render** | ≤ display, raised when editors open (`setAuxFps`) | `computeChannels → resolveParams → fx.update → fx.render → onFrame` (overlay, recorder) | When the Strudel/sequencer/vocoder editors are open, the page *lowers* the viz framerate to give the main thread back to live coding. |
+| **Viz render** | ≤ display, raised when editors open (`setAuxFps`) | `computeChannels → resolveParams → fx.update → fx.render → onFrame` (overlay, recorder) | While the Strudel or sequencer editor is open, the page *lowers* the viz framerate (15 fps) to give the main thread back to live coding. The rig panel does not count: it is open for most of a set and the cap reaches the projector window and recordings. |
 
 The frame-cap uses **slop scaled to real tick length** so a 60-cap actually hits 60 on a 60 Hz
 panel but can't overshoot on 144 Hz. The `update`/`render` split lets the loop skip render under
