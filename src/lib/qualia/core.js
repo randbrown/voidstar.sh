@@ -387,6 +387,13 @@ export function createCore({ host, mesh, audio, pose, paramsContainer, onFxChang
     const fxOptsBase = {
       paramsContainer,
       applyPreset: (name) => applyFxPreset(name),
+      // A quale whose param rows stand for different things at different
+      // times (Shade's knob slots) may rename or hide them. Looked up when
+      // called, so it always reaches the panel that is up.
+      panel: {
+        relabel:   (id, text)   => activePanel?.relabel(id, text),
+        setHidden: (id, hidden) => activePanel?.setHidden(id, hidden),
+      },
     };
     let opts;
     if (mod.contextType === 'webgl2') {

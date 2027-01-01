@@ -153,9 +153,10 @@ export function buildParamPanel({
     }
     const valSpan = el('span', { class: 'qp-val' });
     valSpan.textContent = fmt(spec, spec.default);
+    const labelText = document.createTextNode(spec.label);
     const labelKids = modDot
-      ? [modDot, document.createTextNode(spec.label), valSpan]
-      : [document.createTextNode(spec.label), valSpan];
+      ? [modDot, labelText, valSpan]
+      : [labelText, valSpan];
     const label = el('label', {}, labelKids);
     // Programmatic-name discoverability: hovering any param label shows its
     // id and the code that drives it (same id qset()/qualia.set() take).
@@ -255,7 +256,7 @@ export function buildParamPanel({
       continue;
     }
 
-    refs[spec.id] = { spec, control, valSpan, clearBtn };
+    refs[spec.id] = { spec, control, valSpan, clearBtn, row, labelText, modRow: null };
     row.append(label, clearBtn ? el('span', { class: 'qp-file-wrap' }, [control, pickBtn, clearBtn]) : control);
     container.append(row);
 
@@ -300,6 +301,7 @@ export function buildParamPanel({
         meterTargets.push({ source: mod.source, fill });
       }
       container.append(modRow);
+      refs[spec.id].modRow = modRow;
     }
   }
 
@@ -377,6 +379,22 @@ export function buildParamPanel({
     if (w) w.value = String(value);
   }
 
+  /** Show another name on a row (a quale whose slots stand for different
+   *  things at different times). The param id, and so the code name, stays. */
+  function relabel(id, text) {
+    const r = refs[id];
+    if (r) r.labelText.nodeValue = (text == null || text === '') ? r.spec.label : String(text);
+  }
+
+  /** Take a row (and its modulator pills) out of the panel, or put it back.
+   *  The param keeps its value and still answers setValue. */
+  function setHidden(id, hidden) {
+    const r = refs[id];
+    if (!r) return;
+    r.row.style.display = hidden ? 'none' : '';
+    if (r.modRow) r.modRow.style.display = hidden ? 'none' : '';
+  }
+
   function destroy() {
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     container.innerHTML = '';
@@ -389,6 +407,8 @@ export function buildParamPanel({
     reset,
     resetModWeights,
     setModWeight,
+    relabel,
+    setHidden,
     destroy,
   };
 }
