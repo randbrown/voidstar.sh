@@ -69,5 +69,22 @@ for (const k of keys) {
   check(`qualia.${k}`, new RegExp(`qualia\\.${esc(k)}\\b`).test(examples));
 }
 
+section('strudel lanes only reach what is in their scope');
+// The lanes are registered in tryRegisterStrudelBindings, a top-level function:
+// a helper declared inside installCodeApi is not visible there and throws a
+// ReferenceError on every hap (qshade once called setShade directly).
+{
+  const a = src.indexOf('export function installCodeApi(');
+  const bStart = src.indexOf('function tryRegisterStrudelBindings(');
+  check('found installCodeApi and the bindings', a >= 0 && bStart > a);
+  const inner = [...src.slice(a, bStart).matchAll(/^ {2}function ([A-Za-z_$][\w$]*)\(/gm)].map((m) => m[1]);
+  const topLevel = new Set([...src.matchAll(/^(?:export )?(?:async )?function ([A-Za-z_$][\w$]*)\(/gm)].map((m) => m[1]));
+  const bEnd = src.indexOf('\n}\n', bStart);
+  const body = src.slice(bStart, bEnd);
+  for (const name of inner.filter((n) => !topLevel.has(n))) {
+    check(`bindings do not call installCodeApi's ${name}()`, !new RegExp(`(^|[^\\w$.])${esc(name)}\\(`).test(body));
+  }
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

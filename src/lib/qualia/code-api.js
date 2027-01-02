@@ -358,8 +358,10 @@ export function installCodeApi(deps) {
     shades: () => knownNames(),
     /** The shade fragment on stage ('' = the built-in); pass a name (fuzzy) to
      *  put that one on stage, switching to the shade quale if needed.
-     *  Resolves to the library name, or null when none fits. */
-    shade: (q) => (q === undefined ? currentFragment() : setShade(q === null ? '' : q)),
+     *  Resolves to the library name, or null when none fits. `{ stage: false }`
+     *  only picks the fragment (what the qshade lane does): shade shows it
+     *  when it next comes up, and the quale on stage is left alone. */
+    shade: (q, opts) => (q === undefined ? currentFragment() : setShade(q === null ? '' : q, opts?.stage !== false)),
     randomQuale: () => {
       // autoPick:false quales (null) don't come up on a random roll.
       const ids = mesh.list()
@@ -1351,7 +1353,7 @@ function tryRegisterStrudelBindings(api, hooks) {
   // without taking the stage. Claims nothing (it never swaps the quale).
   // Names are fuzzy: underscores stand for spaces, and a unique part will do ("sk8").
   define('qshade', (pat) =>
-    lane(pat, (hap) => { setShade(String(laneValue(hap)), false); }));
+    lane(pat, (hap) => { api.shade(String(laneValue(hap)), { stage: false }); }));
 
   // Glitch mode rides a pattern: qglitch("mosh", "<off on off flip>")
   define('qglitch', (name, pat) =>
