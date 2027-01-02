@@ -27,12 +27,17 @@ function readme(): string {
     '',
     'BILLING',
     ...press.billing.map(({ name, use }) => `- ${name}: ${use}`),
-    'Always lowercase "voidstar", including in "Randy Brown\'s voidstar".',
+    '',
+    'BRANDING',
+    press.branding.name,
+    press.branding.shorthand,
+    press.branding.motion,
+    ...press.files.motion.map(({ file, label }) => `- logos/${file} — ${label}`),
     '',
     'PHOTO CREDITS',
     ...photos.map(({ file, credit }) => `- photos/${file}: ${credit || 'uncredited'}`),
     '',
-    'Logos are white-on-transparent; use them on dark backgrounds.',
+    'Use the white PNG logos on dark backgrounds.',
     '',
     'CONTACT',
     ...(press.contact.email ? [`- ${press.contact.email}`] : []),
@@ -43,8 +48,8 @@ function readme(): string {
 }
 
 export const GET: APIRoute = async () => {
-  const { photos, logos, art } = press.files;
-  const groups = [['photos', photos], ['logos', logos], ['art', art]] as const;
+  const { photos, logos, motion, art } = press.files;
+  const groups = [['photos', photos], ['logos', [...logos, ...motion]], ['art', art]] as const;
   const entries: { name: string; data: string | Uint8Array }[] = [{ name: 'README.txt', data: readme() }];
   for (const [dir, list] of groups) {
     for (const { path: p, file } of list) {

@@ -65,6 +65,12 @@ export const press = {
     },
   ],
 
+  branding: {
+    name: "Always write “voidstar” in lowercase, even at the start of a sentence or in “Randy Brown’s voidstar”.",
+    shorthand: 'Use void* as shorthand in artwork, on merch, and in code. Spell out voidstar in credits, listings, and social captions.',
+    motion: 'The gold atom is an optional signature for screens. Use the transparent SVG on dark backgrounds or the GIF for the full wordmark.',
+  },
+
   links: [
     { label: 'YouTube',    handle: '@voidstar0_0',  href: 'https://youtube.com/@voidstar0_0',  desc: 'live sets & art videos' },
     { label: 'Twitch',     handle: 'randbrown',     href: 'https://twitch.tv/randbrown',       desc: 'live streams' },
@@ -137,6 +143,10 @@ export const press = {
       { path: 'src/assets/art/logos_alpha/voidstar_emblem_cosmos_0.png',    file: 'voidstar-emblem.png',      label: 'emblem',        note: 'transparent · 1024²' },
       { path: 'src/assets/art/logos_alpha/voidstar_emblem_text_0.png',      file: 'voidstar-emblem-text.png', label: 'emblem + name', note: 'transparent · 1024²' },
       { path: 'src/assets/art/logos_alpha/voidstar_logo_cosmos_atom_0.png', file: 'voidstar-atom.png',        label: 'atom mark',     note: 'transparent · 1024²' },
+    ],
+    motion: [
+      { path: 'public/images/voidstar-orbit.gif', file: 'voidstar-orbit.gif', label: 'animated wordmark · GIF' },
+      { path: 'public/images/voidstar-atom.svg',  file: 'voidstar-atom.svg',  label: 'animated atom · SVG' },
     ],
     art: [
       { path: 'public/images/ramblin_visioneer_randbrown_0.jpg', file: 'ramblin-visioneer.jpg', label: "ramblin' visioneer", note: 'square · 1254²' },
