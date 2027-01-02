@@ -98,15 +98,17 @@ A fragment that uses none of these still runs on Shadertoy unchanged.
 
 ```js
 stack(
-  qshade("<dunes seascape 8k_intro_sk8>").slow(16), // switch library entries (and to shade)
+  quale("<null shade>").slow(8),                    // the quale lane owns the stage
+  qshade("<dunes seascape 8k_intro_sk8>").slow(16), // which fragment shade shows
   qset("k1", sine.range(0.2, 0.9).segment(16)),     // ride a knob
 )
 qualia.shade("supernova")   // the same, once; qualia.shade() reads, qualia.shades() lists
 ```
 
 `qshade` / `qualia.shade` take a fuzzy name: any case, underscores for spaces, a unique start
-or part (`sk8` finds `8k Intro - Sk8`), `builtin` for the built-in. They switch to the shade
-quale if another is up. `qset("fragment", …)` still works but wants the exact name, with shade
+or part (`sk8` finds `8k Intro - Sk8`), `builtin` for the built-in. `qualia.shade` switches to the
+shade quale if another is up; the `qshade` lane never does (the name waits for the next time
+shade comes up), so it can sit beside `quale("<null shade>")`. `qset("fragment", …)` still works but wants the exact name, with shade
 already on stage. Picking a fragment in the panel prints its `qualia.shade('…')` call in the
 command log (training mode).
 
