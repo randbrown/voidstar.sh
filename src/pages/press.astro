@@ -24,6 +24,8 @@ const toImage = (p: string) => {
 const photos = press.files.photos.map(f => ({ ...f, img: toImage(f.path) }));
 const logos = press.files.logos.map(f => ({ ...f, img: toImage(f.path) }));
 const art = press.files.art.map(f => ({ ...f, src: f.path.replace(/^public/, '') }));
+const motion = press.files.motion.map(f => ({ ...f, src: f.path.replace(/^public/, '') }));
+const [wordmark] = motion;
 const [heroPhoto] = photos;
 
 const { bios, contact } = press;
@@ -45,6 +47,7 @@ const { bios, contact } = press;
           <nav class="press-toc" aria-label="Press kit sections">
             <a href="#bio">bio</a>
             <a href="#billing">billing</a>
+            <a href="#branding">branding</a>
             <a href="#watch">watch</a>
             <a href="#show">the show</a>
             <a href="#rider">rider</a>
@@ -114,9 +117,26 @@ const { bios, contact } = press;
             </div>
           ))}
         </div>
-        <p class="note">
-          Always lowercase <code>voidstar</code> — including in “Randy Brown's voidstar”. Never “VoidStar” or “Void Star”.
-        </p>
+      </section>
+
+      <section class="press-section" id="branding">
+        <h2 class="section-heading"><span class="heading-accent">void*</span> branding</h2>
+        <div class="brand-grid">
+          <picture>
+            <source media="(prefers-reduced-motion: reduce)" srcset="/images/voidstar-orbit.png" />
+            <img src={wordmark.src} alt="Gold three-electron atom beside the lowercase voidstar wordmark"
+                 width="680" height="176" loading="lazy" />
+          </picture>
+          <div>
+            <p>{press.branding.name} {press.branding.shorthand}</p>
+            <p>{press.branding.motion}</p>
+            <div class="brand-downloads">
+              {motion.map(({ src, file, label }) => (
+                <a href={src} download={file} class="asset-dl" aria-label={`Download ${label}`}>{label} ↓</a>
+              ))}
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- Watch -->
@@ -253,7 +273,8 @@ const { bios, contact } = press;
         <p class="note">
           Click any image to view it full size. The zip has every photo, logo, and art file
           plus a README with the bios and photo credits. Please credit photographers where
-          listed. Logos are white-on-transparent — use them on dark backgrounds.
+          listed. Use the white logos on dark backgrounds. The ZIP also includes the
+          <a href="#branding">animated wordmark and atom</a>.
         </p>
       </section>
 
@@ -608,6 +629,24 @@ const { bios, contact } = press;
 }
 .billing-name { font-family: var(--font-mono); font-size: 1.1rem; color: var(--text); }
 .billing-use { font-size: 0.88rem; color: var(--text-muted); line-height: 1.55; }
+
+/* Branding */
+#branding .heading-accent { text-transform: none; }
+.brand-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1.2fr;
+  gap: 1.5rem;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  line-height: 1.6;
+}
+.brand-grid img { display: block; width: 100%; height: auto; border-radius: var(--radius-lg); }
+.brand-grid p + p { margin-top: 0.65rem; }
+.brand-downloads { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; margin-top: 0.5rem; }
+@media (max-width: 820px) {
+  .brand-grid { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+}
 
 /* Watch */
 .watch-grid {

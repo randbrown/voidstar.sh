@@ -283,7 +283,8 @@ Avoid:
 
 **voidstar** is Randy’s artist/project identity for live coding, pedal steel, visual FX, and ambient/avant-garde performance.
 
-Canonical presentation tends toward lowercase:
+Always write `voidstar` in lowercase, including at the start of a sentence and in Randy Brown's voidstar.
+Use `void*` as visual shorthand on artwork, merch, and in code. Keep the full name in credits, listings, and social captions.
 
 ```text
 voidstar
@@ -350,6 +351,13 @@ stained-glass folk art inside a WebGL shader
 ---
 
 ## 6. voidstar visual identity
+
+### press assets
+
+The [press kit](https://voidstar.sh/press/#branding) includes the optional
+[animated atom](../public/images/voidstar-atom.svg) and the
+[animated wordmark](../public/images/voidstar-orbit.gif) used on performance clips.
+The three electrons complete one orbit in about seven seconds.
 
 ### logo concepts
 
@@ -930,7 +938,7 @@ Design/build for qualia lab: a realtime browser-based visual FX instrument for v
 
 - Keep the personal mythology intact.
 - Use `@randbrown` as the canonical personal handle.
-- Keep `voidstar` lowercase unless there is a specific reason not to.
+- Always keep `voidstar` lowercase.
 - Treat `voidstar.sh` as a live performance/software platform.
 - Treat `qualia lab` as a visual instrument, not just an app.
 - Use stained glass structurally in Randyland/Ramblin’ designs.
