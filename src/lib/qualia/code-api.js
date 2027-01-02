@@ -286,7 +286,10 @@ export function installCodeApi(deps) {
     if (core.activeId() === SHADE) return core.field.params.fragment ?? '';
     return loadFxParams(SHADE)?.fragment ?? '';
   }
-  function setShade(q) {
+  // `stage`: also switch to the shade quale if another is up (qualia.shade);
+  // without it (the qshade lane) the name only waits in shade's params for
+  // the next time shade comes up, so a quale() lane keeps the stage.
+  function setShade(q, stage = true) {
     const names = knownNames();
     const name = matchName(names, q);
     if (name === null) {
@@ -296,8 +299,9 @@ export function installCodeApi(deps) {
     if (core.activeId() === SHADE) {
       if ((core.field.params.fragment ?? '') !== name) core.setParam(SHADE, 'fragment', name);
     } else {
-      saveFxParams(SHADE, { ...(loadFxParams(SHADE) || {}), fragment: name });
-      if (setQuale(SHADE) === null) return null;
+      const saved = loadFxParams(SHADE) || {};
+      if (saved.fragment !== name) saveFxParams(SHADE, { ...saved, fragment: name });
+      if (stage && setQuale(SHADE) === null) return null;
     }
     return name;
   }
@@ -1342,13 +1346,12 @@ function tryRegisterStrudelBindings(api, hooks) {
   });
 
   // Saved shade fragments by name on the beat: qshade("<supernova 8k_intro_sk8>").
-  // Switches to the shade quale if another is up, so like quale() it claims
-  // auto-cycle (a timer swapping the quale away would fight it). Names are
-  // fuzzy: underscores stand for spaces, and a unique part will do ("sk8").
-  define('qshade', (pat) => {
-    const claim = yieldClaim('cycle');
-    return lane(pat, (hap) => { if (api.shade(String(laneValue(hap))) !== null) claim(); });
-  });
+  // Only ever touches the shade quale: while another quale is up the name is
+  // kept for when shade next comes up, so it sits beside quale("<null shade>")
+  // without taking the stage. Claims nothing (it never swaps the quale).
+  // Names are fuzzy: underscores stand for spaces, and a unique part will do ("sk8").
+  define('qshade', (pat) =>
+    lane(pat, (hap) => { setShade(String(laneValue(hap)), false); }));
 
   // Glitch mode rides a pattern: qglitch("mosh", "<off on off flip>")
   define('qglitch', (name, pat) =>
